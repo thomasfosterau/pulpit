@@ -4,8 +4,8 @@ rules:
     config:
       # Matches Dependabot's cooldown; pnpm's minimumReleaseAge is 1 day too.
       days: 1
+  # Every action is pinned to a full commit SHA, with its version in a comment.
   unpinned-uses:
     config:
-      # Exact release tags; .github/workflows/actions.lock pins their commits.
       policies:
-        "*": ref-pin
+        "*": hash-pin
