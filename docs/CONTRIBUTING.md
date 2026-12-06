@@ -6,7 +6,6 @@ A pnpm workspace: the kernel (`packages/pulpit`), its optional packages (`packag
 
 - Branch off `trunk` and open a pull request into `trunk`; squash-merge with a conventional prefix (`feat:`, `fix:`, `docs:`, `chore:`). Never commit to `trunk` directly.
 - Open a draft PR as soon as you start, so others can see the work.
-- Keep a change in one PR, however large.
 - Rebase onto `origin/trunk` rather than merging it in.
 - Found something out of scope? File an issue and move on. Keep issue bodies evergreen: edit the body with context, findings and the chosen fix rather than appending comments.
 - Dependabot updates dependencies. Update one by hand only when your change needs it, or for the steps Dependabot can't do ([below](#dependencies)).
