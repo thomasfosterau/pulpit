@@ -6,7 +6,7 @@ Releases use [Changesets](https://github.com/changesets/changesets) and npm [tru
 
 1. Add a changeset with your change (`pnpm changeset`).
 2. On `trunk`, [release.yml](../.github/workflows/release.yml) opens or updates the `chore: version packages` PR (`pnpm run version`: `changeset version`, `vp fmt`, a lockfile refresh).
-3. Merging it starts the `publish` job in the protected `release` environment. After approval it runs `vp run release`, a `vite.config.ts` task (there is no publish script): every package's build, then `vp pm publish -r --access public --no-git-checks -- --ignore-scripts` (each public package whose version isn't on npm yet, in dependency order), then `changeset git-tag`, which tags each new version and reports the tags to the Changesets action; the action pushes them and creates one GitHub release per tag. A failed publish stops before tagging, and a re-run publishes only what is missing.
+3. Merging it starts the `publish` job in the protected `release` environment. It runs `vp run release`, a `vite.config.ts` task (there is no publish script): every package's build, then `vp pm publish -r --access public --no-git-checks -- --ignore-scripts` (each public package whose version isn't on npm yet, in dependency order), then `changeset git-tag`, which tags each new version and reports the tags to the Changesets action; the action pushes them and creates one GitHub release per tag. A failed publish stops before tagging, and a re-run publishes only what is missing.
 
 `vp run release:dry-run` builds and lists what would be published, without publishing or tagging.
 
@@ -19,11 +19,11 @@ An adapter peers on the kernel as `workspace:^`, published as `^<kernel version>
 Repository settings, once:
 
 1. **Settings → Actions → General**: allow GitHub Actions to create and approve pull requests.
-2. **Settings → Environments → `release`**: required reviewer (the owner), deployments from `trunk` only.
+2. **Settings → Environments → `release`**: deployments from `trunk` only; no required reviewers (merging the version PR is the approval).
 3. Protect `trunk`: pull requests and passing CI required.
 
 Per package (npm binds trusted publishers per package, and only to an existing one):
 
 1. Release the kernel first. For an adapter, remove `"private": true` in a PR with a changeset for its first release (`minor` gives `0.1.0`), and update its README status.
-2. Publish the first version by hand: while the release job waits for approval, check out its commit, `vp install --frozen-lockfile`, `vp run release:dry-run`, then `vp run release`, then `git push origin --tags`. The approved job then skips that version and its tag.
-3. With the package's **next** release job waiting, add the trusted publisher on npmjs.com (package → Settings → Trusted Publisher): GitHub Actions, `thomasfosterau` / `pulpit`, workflow `release.yml`, environment `release`, allowed action **`npm publish`**. A new binding expires unless used within 2 days, so approve the job promptly, then revoke any one-time token.
+2. Publish the first version by hand: before merging the version PR that releases it, check out that PR's head commit, `vp install --frozen-lockfile`, `vp run release:dry-run`, then `vp run release`, then `git push origin --tags`. Then merge it: the release job skips that version and its tag.
+3. Before the package's **next** version PR merges, add the trusted publisher on npmjs.com (package → Settings → Trusted Publisher): GitHub Actions, `thomasfosterau` / `pulpit`, workflow `release.yml`, environment `release`, allowed action **`npm publish`**. A new binding expires unless used within 2 days, so merge that version PR promptly, then revoke any one-time token.
