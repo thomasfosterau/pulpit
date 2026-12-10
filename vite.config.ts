@@ -269,13 +269,19 @@ export default defineConfig({
         command: [
           "vp check",
           "vp run check",
-          "vp run -r test:unit",
           "vp run -r build",
           "vp run -r docgen",
           "pnpm audit --audit-level high",
           "vp run -r test:coverage",
           "vp run --filter ./packages/pulpit-drizzle-pg test:integration",
         ],
+        cache: false,
+      },
+      // The `latest` CI leg: only what runs on Node, so the Node-independent
+      // gates run once (create's docs/testing.md).
+      "ci:node": {
+        command:
+          "vp run -r test:coverage && vp run -r build && vp run --filter ./packages/pulpit-drizzle-pg test:integration",
         cache: false,
       },
       // Every package's `check` and the dist-consumer declaration check; list a new package here.
