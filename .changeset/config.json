@@ -3,7 +3,7 @@
   "changelog": ["@changesets/changelog-github", { "repo": "thomasfosterau/pulpit" }],
   "commit": false,
   "format": false,
-  "fixed": [],
+  "fixed": [["@thomasfosterau/*"]],
   "linked": [],
   "access": "public",
   "baseBranch": "trunk",

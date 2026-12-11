@@ -56,3 +56,5 @@ Every external version lives in the `pnpm-workspace.yaml` catalog (`catalogMode:
 ## Changesets
 
 Every change to a published package's behaviour, or to a doc comment that reaches its `.d.ts`, needs a changeset (`pnpm changeset`) naming each package it changes. Docs-, CI- and tooling-only changes need none, and private packages take none. Never version or publish by hand: the Release workflow opens the `chore: version packages` PR and the owner merges it ([PUBLISHING.md](PUBLISHING.md)).
+
+All packages version together: `.changeset/config.json` puts every `@thomasfosterau/*` package in one `fixed` group, so each release gives them all the same version. A package marked `private` is left out until it is made public, then joins at the group's version.
