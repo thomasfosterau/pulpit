@@ -1,5 +1,15 @@
 # @thomasfosterau/pulpit
 
+## 0.4.0
+
+### Minor Changes
+
+- [#484](https://github.com/thomasfosterau/pulpit/pull/484) [`a534f4a`](https://github.com/thomasfosterau/pulpit/commit/a534f4a53033c91d3d56195c4ddfe36f50081b48) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - Require Effect 4.2: the `effect` peer is now `^4.2.0`, and the kernel is built and tested against effect-auth 0.13 and effect-jsonapi 0.28. `Unauthorized` and `Forbidden` are still effect-auth's `Guard` errors, re-exported. `SubtypeResourceHandlersConfig` leaves out effect-jsonapi's new `metaNames`, which the handlers don't forward.
+
+### Patch Changes
+
+- [#486](https://github.com/thomasfosterau/pulpit/pull/486) [`32719b7`](https://github.com/thomasfosterau/pulpit/commit/32719b7dd87a565c0cdc5d2f0fcff140e8a69683) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - Doc comments no longer name Drizzle: the SQL seams they point to are `@thomasfosterau/pulpit-pg`'s, on effect-orm.
+
 ## 0.3.0
 
 ### Minor Changes
