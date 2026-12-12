@@ -178,8 +178,11 @@ export const referenceRowOf = (facts: {
     onNone: (): ReferenceAccess.ReferenceRow => ({}),
     onSome: (visibility): ReferenceAccess.ReferenceRow => ({
       visibility: isVisibility(visibility) ? visibility : "private",
-      followersOf: Option.getOrUndefined(facts.followersOf),
-      groupId: Option.getOrUndefined(facts.groupId),
+      ...Option.match(facts.followersOf, {
+        onNone: () => ({}),
+        onSome: (followersOf) => ({ followersOf }),
+      }),
+      ...Option.match(facts.groupId, { onNone: () => ({}), onSome: (groupId) => ({ groupId }) }),
     }),
   });
 
@@ -207,7 +210,7 @@ export const readScopeDelegated = <A extends Account>(
   Option.match(bridged(knownViewer(viewer), policy), {
     onNone: () => ({ kind: "public" }) as const,
     onSome: (account) =>
-      guards.decideRole(account, "private")
+      guards.decideRole(Option.some(account), "private")
         ? ({ kind: "all" } as const)
         : ({ kind: "member", userId: account.id } as const),
   });

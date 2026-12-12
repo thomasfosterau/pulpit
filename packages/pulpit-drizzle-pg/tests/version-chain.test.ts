@@ -18,9 +18,11 @@ import {
   StaleVersion,
   VersionConflict,
   VersionNotFound,
+  type VersionChainEntry,
 } from "@thomasfosterau/pulpit/VersionChain";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Match from "effect/Match";
@@ -148,15 +150,26 @@ const fakeLeafChain = (
         onSuccess: (snapshot) => ({
           version: snapshot.version,
           action: snapshot.action,
-          timestamp: snapshot.timestamp,
+          timestamp: DateTime.fromDateUnsafe(snapshot.timestamp),
           state: snapshot.state,
           keyed: snapshot.locales ?? {},
         }),
       }),
-    head: memory.head,
-    history: (id, limit) => Effect.mapError(memory.history(id, limit), pg.NodeNotFound),
+    head: (id) => Effect.map(memory.head(id), Option.map(toChainEntry)),
+    history: (id, limit) =>
+      Effect.mapBoth(memory.history(id, limit), {
+        onFailure: pg.NodeNotFound,
+        onSuccess: Arr.map(toChainEntry),
+      }),
   };
 };
+
+/** The kernel's entry as the chain answers it: the timestamp a `DateTime.Utc`. */
+const toChainEntry = (entry: VersionChainEntry) => ({
+  version: entry.version,
+  action: entry.action,
+  timestamp: DateTime.fromDateUnsafe(entry.timestamp),
+});
 
 const harness = (recordsProposedBy: boolean) => {
   const memory = makeInMemoryVersionChain("notes");
