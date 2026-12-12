@@ -65,7 +65,7 @@ import { MAX_SET_VALUES } from "@thomasfosterau/pulpit/Filter";
  * The id codec an application supplies: two batch lookups between pulpit node
  * ids and positive WordPress integers, typically one `= ANY($ids)` read each
  * against a `bigserial` column beside the node table. `E` is the codec's own
- * failure and `R` its requirements (a Drizzle codec's query error and its
+ * failure and `R` its requirements (a SQL codec's query error and its
  * database service).
  *
  * Each method is one read for the whole batch and answers a `HashMap` keyed by

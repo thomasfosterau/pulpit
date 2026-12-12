@@ -4,7 +4,7 @@ The versioned-content kernel. The optional packages build on it; it never import
 
 ## Boundary
 
-- Import only `effect`, `@thomasfosterau/effect-jsonapi` and `@thomasfosterau/effect-auth` (all peers). Never Drizzle, a framework or `node:*`: the stores are the application's.
+- Import only `effect`, `@thomasfosterau/effect-jsonapi` and `@thomasfosterau/effect-auth` (all peers). Never a database library, a framework or `node:*`: the stores are the application's.
 - `./Registry` and `./Content` load in the browser, so they never reach `@thomasfosterau/effect-auth` (its root re-exports `node:crypto` modules), directly or through another kernel module. The rule `pulpit/browser-entries-stay-off-effect-auth` in `fallow-rules.json` enforces it.
 - The in-memory fakes are public as `./testing`, one copy shared by the kernel's suites, the adapters and the applications. It is off the root barrel, imported by no other kernel module, and carries no application vocabulary. Each fake implements its seam's contract in [docs/seams.md](../../docs/seams.md) and enforces only what the real schema does: change a seam's contract and its fake together.
 - **Seams before dependencies.** Write against a seam interface, state its expected shape in docs/seams.md and keep its fake in `./testing`; never vendor code from an unpublished package. effect-auth decisions are reached through `src/internal/delegated-access.ts`; `tests/effect-auth.test.ts` is the parity suite.

@@ -22,8 +22,8 @@
     "skipLibCheck": true,
     "sourceMap": true,
     "strict": true,
-    // Every optional config member Drizzle reads is spelled `?: T | undefined`
-    // because of this flag — see packages/core/src/derive.ts.
+    // An absent optional member and one set to `undefined` are different
+    // types under this flag; an options bag takes the first only.
     "exactOptionalPropertyTypes": true,
     "noUnusedLocals": true,
     "noImplicitOverride": true,

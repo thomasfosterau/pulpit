@@ -4,7 +4,7 @@ A WordPress-compatible (`wp/v2`), read-only REST API over the kernel's chains: t
 
 ## Boundary
 
-- Import only `effect` and `@thomasfosterau/pulpit` (peers). Never Drizzle, a framework, an HTML renderer or `node:*`: rendering is an app-filled `render` seam, integer ids an app-filled `IdCodec`.
+- Import only `effect` and `@thomasfosterau/pulpit` (peers). Never a database library, a framework, an HTML renderer or `node:*`: rendering is an app-filled `render` seam, integer ids an app-filled `IdCodec`.
 - Import the kernel by name through its exports only, in `tests/` as in `src/`; never by a relative path into `packages/pulpit`. The fallow rule `pulpit/adapter-imports-kernel-by-name` matches the raw specifier and misses a dynamic `import()` or a non-normalised path: don't write those. The `.fallowrc.json` zones keep the kernel's `src/internal/` and `tests/` out of reach; the kernel's fakes are `@thomasfosterau/pulpit/testing`.
 - Reuse the kernel's read gates (`SubtypeOps`, `EdgeOps`); never re-spell them. Something missing is a kernel change, not a copy here.
 - **Ids decode before the read gate and encode after it** (`SEC-AUTH-ENUM-001`): a wire id that decodes to nothing answers `404`, exactly as a hidden row. Encode once per response, never per item (`PERF-DB-001`).

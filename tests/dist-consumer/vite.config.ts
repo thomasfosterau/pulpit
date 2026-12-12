@@ -11,7 +11,7 @@ export default defineConfig({
         dependsOn: [
           "@thomasfosterau/pulpit#build",
           "@thomasfosterau/pulpit-wordpress#build",
-          "@thomasfosterau/pulpit-drizzle-pg#build",
+          "@thomasfosterau/pulpit-pg#build",
         ],
         cache: {
           input: [
@@ -27,7 +27,7 @@ export default defineConfig({
             // dependency change.
             { pattern: "!packages/pulpit/node_modules", base: "workspace" as const },
             { pattern: "!packages/pulpit-wordpress/node_modules", base: "workspace" as const },
-            { pattern: "!packages/pulpit-drizzle-pg/node_modules", base: "workspace" as const },
+            { pattern: "!packages/pulpit-pg/node_modules", base: "workspace" as const },
             { pattern: "packages/*/dist/**", base: "workspace" as const },
             { pattern: "pnpm-lock.yaml", base: "workspace" as const },
           ],

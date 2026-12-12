@@ -14,7 +14,7 @@ pnpm add @thomasfosterau/pulpit effect @thomasfosterau/effect-jsonapi @thomasfos
 
 ## Example
 
-A version chain over the in-memory chain from `./testing`; an application binds the same operations to its own `VersionChain` (pulpit-drizzle-pg's, once it publishes).
+A version chain over the in-memory chain from `./testing`; an application binds the same operations to its own `VersionChain` (pulpit-pg's, once it publishes).
 
 ```ts
 import * as Effect from "effect/Effect";

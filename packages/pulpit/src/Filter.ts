@@ -7,14 +7,14 @@
  * built inline (`ownedListFilterE`, `loadListVisibilityFilters`,
  * `publishedFilter`), which ties the rule to one database layer and makes the
  * two readings impossible to compare. Here the set-shaped answer is a small
- * predicate tree, {@link ListFilter}: a Drizzle renderer (the seam
- * effect-drizzle-ext / effect-auth-drizzle fill, see docs/seams.md) turns it into SQL, and
+ * predicate tree, {@link ListFilter}: a SQL renderer (pulpit-pg's, see
+ * docs/seams.md) turns it into SQL, and
  * {@link evaluate} runs it against an in-memory row — which is what lets the
  * unit suite prove the list filter and the row predicate never disagree.
  *
  * `Following` is whatever a seam hands the `in` node: the follower seam's
  * set of followed accounts, or an edge family's members
- * (`EdgeStore.members`); a subquery (`SQLWrapper`) for SQL, a
+ * (`EdgeStore.members`); a subquery for SQL, a
  * set for the in-memory evaluator. The `notIn` node takes the same
  * `Following`, for an exclusion (`EdgeOps.nonMemberFilter`).
  *
@@ -22,7 +22,7 @@
  *
  * | node | SQL |
  * | --- | --- |
- * | `always` | no predicate (`undefined` to Drizzle's `.where`) |
+ * | `always` | no predicate (no `WHERE` term) |
  * | `never` | a predicate no row satisfies (the apps: `id = '00000000-…'`) |
  * | `eq` / `ne` | `col = $v` / `col <> $v` — a `NULL` column satisfies neither |
  * | `in` | `col IN (<seam subquery>)` — a subquery, never a materialised array; a `NULL` column satisfies none |

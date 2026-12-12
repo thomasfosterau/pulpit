@@ -125,7 +125,7 @@ A SQL renderer must honour this contract:
 
 | Node | SQL |
 | --- | --- |
-| `always` | no predicate (`undefined` to Drizzle's `.where`) |
+| `always` | no predicate (no `WHERE` term) |
 | `never` | a predicate no row satisfies |
 | `eq` / `ne` | `col = $v` / `col <> $v`: a `NULL` column satisfies neither, so `evaluate` drops a row whose column is `null` or absent from both |
 | `in` | `col IN (<seam subquery>)`: the subquery a seam hands over (the follower seam's `following`, or `EdgeStore.members`), never a materialised array. A `NULL` column satisfies none, so `evaluate` drops a row whose column is `null` or absent without asking `context.contains` |

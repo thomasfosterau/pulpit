@@ -46,7 +46,7 @@
  * pairing, its `dbTable` anchoring lockstep — are passed in as extra checks
  * rather than restated here.
  *
- * Client-safe (no Drizzle) and module-load-time static.
+ * Client-safe (no database code) and module-load-time static.
  *
  * The module guide: https://github.com/thomasfosterau/pulpit/blob/trunk/docs/content-model.md#registry.
  *

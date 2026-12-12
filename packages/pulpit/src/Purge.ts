@@ -96,7 +96,7 @@ export interface PurgeStore<E, R> {
    * aliases, reports, and each edge with the node at an end. The version
    * rows and the identity row are not this method's: {@link definePurge}
    * deletes them next, through the leaf's `VersionChain.purge` (an identity
-   * delete that cascades, in the Drizzle store, which may take these rows
+   * delete that cascades, in pulpit-pg's store, which may take these rows
    * with it). An id with no rows deletes nothing and returns none.
    */
   readonly eraseNode: (id: string) => Effect.Effect<ErasedReferences, E, R>;

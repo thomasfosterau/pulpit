@@ -1,6 +1,6 @@
 # Publishing
 
-Releases use [Changesets](https://github.com/changesets/changesets) and npm [trusted publishing](https://docs.npmjs.com/trusted-publishers) (OIDC); there is no `NPM_TOKEN`. Packages version independently. `@thomasfosterau/pulpit-wordpress` and `@thomasfosterau/pulpit-drizzle-pg` stay `"private": true` (never versioned or published) until their bootstrap below; `tests/dist-consumer` is ignored.
+Releases use [Changesets](https://github.com/changesets/changesets) and npm [trusted publishing](https://docs.npmjs.com/trusted-publishers) (OIDC); there is no `NPM_TOKEN`. Packages version independently. `@thomasfosterau/pulpit-wordpress` and `@thomasfosterau/pulpit-pg` stay `"private": true` (never versioned or published) until their bootstrap below; `tests/dist-consumer` is ignored.
 
 ## Flow
 

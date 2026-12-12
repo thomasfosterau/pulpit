@@ -13,7 +13,7 @@
  * **source version** (the node version whose source text it translates)
  * and the **method** (`human` or `machine`). Because they are ordinary
  * locale columns they travel through every write path unchanged: the
- * `VersionChain` port's `locales` inputs and `getVersion` (so a Drizzle
+ * `VersionChain` port's `locales` inputs and `getVersion` (so a SQL
  * adapter keeps them on the keyed level's rows, docs/seams.md), a
  * `./Proposals` locale patch, `SubtypeOps.update`, `restoreVersion`. No
  * version is ever rewritten (`VERSION-CHAIN-001/002`): new lineage is a new

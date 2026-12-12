@@ -1,0 +1,304 @@
+/**
+ * @copyright Thomas Foster
+ *
+ * The kernel's `SocialStore` (docs/seams.md → `SocialStore`)
+ * on PostgreSQL: follows, mutes and blocks between accounts,
+ * one relationship table keyed `(kind, from_id, to_id)`. `followingOf` and
+ * `silencedBy` are SQL subqueries, the list filter's `in` sets, never
+ * materialised. Every call runs in the caller's transaction.
+ *
+ * @since 0.0.0
+ */
+
+import type { ColumnRef } from "@thomasfosterau/effect-orm/Column";
+import * as Constraint from "@thomasfosterau/effect-orm/Constraint";
+import { and, asc, desc, eq, inArray, or, sql } from "@thomasfosterau/effect-orm/Expr";
+import { unbound } from "@thomasfosterau/effect-orm/Query";
+import * as Table from "@thomasfosterau/effect-orm/Table";
+import * as Index from "@thomasfosterau/effect-orm/TableIndex";
+import * as Column from "@thomasfosterau/effect-orm-pg/Column";
+import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
+import type { Relationship, RelationshipKind, SocialStore } from "@thomasfosterau/pulpit/Social";
+import * as Arr from "effect/Array";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import type { FilterSet } from "./Filter.ts";
+import type { ClientKey, StoreError } from "./internal/client.ts";
+import { countOf } from "./internal/count.ts";
+import { eraseBatch } from "./internal/erase.ts";
+import { storeTable } from "./internal/family.ts";
+import { selectRows } from "./internal/query.ts";
+import { rawOf, type RawFragment } from "./internal/raw.ts";
+import { timestamptz } from "./internal/tree.ts";
+
+/**
+ * Build the relationship table (`name`, `relationship` by default):
+ * `kind` (`follow | mute | block`, CHECKed), `from_id` and `to_id` (`text`;
+ * referencing `accounts`, cascading, when given: the application's account
+ * key, a `text` column) and `at` (`DEFAULT now()`), primary key `(kind,
+ * from_id, to_id)`, indexed on `(kind, to_id, at DESC)` and `(kind,
+ * from_id, at DESC)`.
+ *
+ * @example
+ * ```ts
+ * import { strictEqual } from "node:assert";
+ * import { Table } from "@thomasfosterau/effect-orm";
+ * import { PgSchema } from "@thomasfosterau/effect-orm-pg";
+ * import { makeRelationshipTable } from "@thomasfosterau/pulpit-pg/Social";
+ *
+ * const relationships = makeRelationshipTable({ schema: PgSchema.make("social") });
+ * strictEqual(Table.getName(relationships.table), "relationship");
+ * ```
+ *
+ * @since 0.0.0
+ */
+export const makeRelationshipTable = (options: {
+  readonly schema: PgSchema;
+  readonly accounts?: ColumnRef<string>;
+  readonly name?: string;
+}) => {
+  const name = options.name ?? "relationship";
+  const { accounts } = options;
+  const account = (column: string) => {
+    const built = Column.text().named(column);
+    return accounts === undefined
+      ? built
+      : built.references(() => accounts, { onDelete: "cascade" });
+  };
+  const table = options.schema.table(
+    name,
+    {
+      kind: Column.literals(["follow", "mute", "block"] as const),
+      fromId: account("from_id"),
+      toId: account("to_id"),
+      at: timestamptz().defaultSql("now()"),
+    },
+    (t) => [
+      Constraint.primaryKey({ name: `${name}_pkey`, columns: [t.kind, t.fromId, t.toId] }),
+      Constraint.check(`${name}_kind`, sql`${t.kind} IN ('follow', 'mute', 'block')`),
+    ],
+  );
+  return storeTable(
+    table,
+    Index.make(`${name}_to`, table, [table.kind, table.toId, Index.key(table.at).desc()]),
+    Index.make(`${name}_from`, table, [table.kind, table.fromId, Index.key(table.at).desc()]),
+  );
+};
+
+/**
+ * The relationship table: {@link makeRelationshipTable}'s.
+ *
+ * @since 0.0.0
+ */
+export type RelationshipTable = ReturnType<typeof makeRelationshipTable>["table"];
+
+const decodeRelated = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ accountId: Schema.String, at: Schema.Date, total: Schema.Int })),
+);
+
+/**
+ * Bind the kernel's `SocialStore` to the relationship table, in the
+ * caller's transaction; its `Following` is an unbound SQL subquery.
+ *
+ * - `addFollow` and `addBlock` first take `pg_advisory_xact_lock` on the
+ *   unordered account pair (its two keys hash the table's schema-qualified
+ *   name with the lesser and the greater account id), so the two are
+ *   atomic against each other. `addFollow` is then one statement, `INSERT …
+ *   SELECT … WHERE NOT EXISTS (a block either way) ON CONFLICT DO NOTHING`,
+ *   answering `blocked` when a block stands; `addBlock` deletes both follows
+ *   and inserts the block in one statement.
+ * - `add` (a mute) is `INSERT … ON CONFLICT DO NOTHING RETURNING`, `remove`
+ *   `DELETE … RETURNING`, `has` and `isFollowing` an `EXISTS` (a failing
+ *   `isFollowing` reads as `false`, failing closed).
+ * - `list` is one page by `from_id` or `to_id`, `ORDER BY at DESC`, then the
+ *   other account's id, with the window total (a page past the end counts
+ *   the rows instead).
+ * - `followingOf(follower)` is `SELECT to_id … WHERE kind = 'follow' AND
+ *   from_id = $follower`, `silencedBy(viewer)` the same over `kind IN
+ *   ('mute', 'block')`.
+ * - `eraseAccount(accountId, limit)` deletes at most `limit` of the rows
+ *   from or to the account and counts them (`PERF-DB-001`).
+ *
+ * @since 0.0.0
+ */
+export const makeSocialStore = <I>(config: {
+  readonly table: RelationshipTable;
+  readonly client: ClientKey<I>;
+}): SocialStore<FilterSet, StoreError, I> => {
+  const { table, client } = config;
+  // The lock's namespace: the table's schema-qualified name, so same-named
+  // relationship tables in two schemas never share a pair's lock.
+  const qualified = Table.qualifiedName(table);
+  const lockKey = `${qualified.includes(".") ? qualified : `public.${qualified}`}:`;
+  const key = (kind: RelationshipKind, from: string, to: string) =>
+    and(eq(table.kind, kind), eq(table.fromId, from), eq(table.toId, to));
+  /** A pair's statement over the raw names, under the pair lock `addFollow` and `addBlock` share. */
+  const underPairLock = <S extends Schema.Decoder<unknown>>(
+    relationship: Relationship,
+    statement: (names: {
+      readonly raw: ReturnType<typeof rawOf>;
+      readonly relationships: ReturnType<ReturnType<typeof rawOf>["table"]>;
+      readonly eitherWay: (kind: RelationshipKind) => RawFragment;
+      readonly at: RawFragment;
+    }) => Effect.Effect<ReadonlyArray<unknown>, StoreError>,
+    row: S,
+  ) =>
+    Effect.gen(function* () {
+      const db = yield* client;
+      const raw = rawOf(db);
+      const { from, to } = relationship;
+      const kindColumn = raw.column(table.kind);
+      const fromColumn = raw.column(table.fromId);
+      const toColumn = raw.column(table.toId);
+      yield* raw.sql`SELECT pg_advisory_xact_lock(hashtext(${lockKey} || least(${from}::text, ${to}::text)), hashtext(${lockKey} || greatest(${from}::text, ${to}::text)))`;
+      return yield* selectRows(
+        statement({
+          raw,
+          relationships: raw.table(table),
+          eitherWay: (kind) =>
+            raw.sql`${kindColumn} = ${kind} AND ((${fromColumn} = ${from} AND ${toColumn} = ${to}) OR (${fromColumn} = ${to} AND ${toColumn} = ${from}))`,
+          at: raw.sql`${relationship.at.toISOString()}::timestamptz`,
+        }),
+        row,
+      );
+    });
+  const toIdsOf = (from: string, kinds: Arr.NonEmptyReadonlyArray<RelationshipKind>): FilterSet =>
+    unbound
+      .select({ id: table.toId })
+      .from(table)
+      .where(and(inArray(table.kind, kinds), eq(table.fromId, from)));
+  const exists = Effect.fnUntraced(function* (kind: RelationshipKind, from: string, to: string) {
+    const db = yield* client;
+    const rows = yield* db
+      .select({ kind: table.kind })
+      .from(table)
+      .where(key(kind, from, to))
+      .limit(1);
+    return Arr.isReadonlyArrayNonEmpty(rows);
+  });
+
+  return {
+    add: (relationship) =>
+      Effect.gen(function* () {
+        const db = yield* client;
+        const written = yield* db
+          .insert(table)
+          .values({
+            kind: relationship.kind,
+            fromId: relationship.from,
+            toId: relationship.to,
+            at: relationship.at,
+          })
+          .onConflictDoNothing()
+          .returning({ kind: table.kind });
+        return Arr.isReadonlyArrayNonEmpty(written);
+      }),
+    addFollow: (relationship) => {
+      const { from, to } = relationship;
+      return Effect.gen(function* () {
+        const outcome = yield* underPairLock(
+          relationship,
+          ({ raw, relationships, eitherWay, at }) => raw.sql`WITH blocked AS (
+            SELECT EXISTS (SELECT 1 FROM ${relationships} WHERE ${eitherWay("block")}) AS blocked
+          ),
+          inserted AS (
+            INSERT INTO ${relationships} (kind, from_id, to_id, at)
+            SELECT 'follow', ${from}, ${to}, ${at}
+            WHERE NOT (SELECT blocked FROM blocked)
+            ON CONFLICT DO NOTHING
+            RETURNING 1
+          )
+          SELECT (SELECT blocked FROM blocked) AS "wasBlocked", EXISTS (SELECT 1 FROM inserted) AS "wasInserted"`,
+          Schema.Struct({ wasBlocked: Schema.Boolean, wasInserted: Schema.Boolean }),
+        );
+        return Option.match(Arr.head(outcome), {
+          onNone: () => "present" as const,
+          onSome: ({ wasBlocked, wasInserted }) =>
+            wasBlocked
+              ? ("blocked" as const)
+              : wasInserted
+                ? ("added" as const)
+                : ("present" as const),
+        });
+      });
+    },
+    addBlock: (relationship) => {
+      const { from, to } = relationship;
+      return Effect.gen(function* () {
+        const rows = yield* underPairLock(
+          relationship,
+          ({ raw, relationships, eitherWay, at }) => raw.sql`WITH unfollowed AS (
+            DELETE FROM ${relationships} WHERE ${eitherWay("follow")}
+          ),
+          blocked AS (
+            INSERT INTO ${relationships} (kind, from_id, to_id, at)
+            VALUES ('block', ${from}, ${to}, ${at})
+            ON CONFLICT DO NOTHING
+            RETURNING 1
+          )
+          SELECT count(*)::int AS n FROM blocked`,
+          Schema.Struct({ n: Schema.Int }),
+        );
+        return (yield* countOf(rows)) > 0;
+      });
+    },
+    remove: (kind, from, to) =>
+      Effect.gen(function* () {
+        const db = yield* client;
+        const gone = yield* db
+          .deleteFrom(table)
+          .where(key(kind, from, to))
+          .returning({ kind: table.kind });
+        return Arr.isReadonlyArrayNonEmpty(gone);
+      }),
+    has: exists,
+    list: ({ kind, side, accountId, limit, offset }) =>
+      Effect.gen(function* () {
+        const db = yield* client;
+        const [mine, other] =
+          side === "from" ? [table.fromId, table.toId] : [table.toId, table.fromId];
+        const where = and(eq(table.kind, kind), eq(mine, accountId));
+        const rows = yield* db
+          .select({
+            accountId: other,
+            at: table.at,
+            total: sql`(count(*) over ())::int`.as(Schema.Int),
+          })
+          .from(table)
+          .where(where)
+          .orderBy(desc(table.at), asc(other))
+          .limit(Math.max(0, Math.trunc(limit)))
+          .offset(Math.max(0, Math.trunc(offset)));
+        const page = yield* Effect.orDie(decodeRelated(rows));
+        const total = yield* Option.match(Arr.head(page), {
+          onSome: ({ total: counted }) => Effect.succeed(counted),
+          onNone: () =>
+            Effect.flatMap(
+              db
+                .select({ n: sql`count(*)::int`.as(Schema.Int) })
+                .from(table)
+                .where(where),
+              countOf,
+            ),
+        });
+        return {
+          rows: Arr.map(page, ({ accountId: id, at: since }) => ({ accountId: id, at: since })),
+          total,
+        };
+      }),
+    isFollowing: (follower, followed) =>
+      Effect.orElseSucceed(exists("follow", follower, followed), () => false),
+    followingOf: (follower) => toIdsOf(follower, ["follow"]),
+    silencedBy: (viewer) => toIdsOf(viewer, ["mute", "block"]),
+    eraseAccount: (accountId, limit) =>
+      Effect.flatMap(client, (db) =>
+        eraseBatch(db, {
+          table,
+          key: [table.kind, table.fromId, table.toId],
+          where: or(eq(table.fromId, accountId), eq(table.toId, accountId)),
+          limit,
+        }),
+      ),
+  };
+};

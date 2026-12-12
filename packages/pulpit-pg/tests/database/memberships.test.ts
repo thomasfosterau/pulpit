@@ -1,0 +1,354 @@
+/**
+ * The membership and group-owner stores against the database,
+ * checked against the kernel's `makeInMemoryMembershipStore` and
+ * `makeInMemoryGroupOwners` over the same calls: active memberships and
+ * pending invitations in one table, every membership read and write over
+ * active rows alone, a direct add activating an invitation, `accept`,
+ * `removeGroup` taking both statuses, `eraseAccount`'s one limit across
+ * both, the `groupsOf` subquery, and `reassignOwner` in bounded batches.
+ * Beyond the fakes, deleting a group or an account cascades.
+ */
+
+import type { Invitation, Membership } from "@thomasfosterau/pulpit/Audience";
+import {
+  makeInMemoryGroupOwners,
+  makeInMemoryMembershipStore,
+} from "@thomasfosterau/pulpit/testing";
+import { eq, sql } from "@thomasfosterau/effect-orm/Expr";
+import * as Arr from "effect/Array";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Order from "effect/Order";
+import * as Schema from "effect/Schema";
+import * as Str from "effect/String";
+import { beforeAll, it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
+import { makeGroupOwners, makeMembershipStore } from "../../src/Memberships.ts";
+import type { FilterSet } from "../../src/Filter.ts";
+import { loose } from "../../src/internal/client.ts";
+import { testDatabase, truncate } from "../fixtures/database.ts";
+import { Db, accounts, groups, memberships } from "../fixtures/tree.ts";
+
+const { transact: run } = testDatabase();
+
+const store = makeMembershipStore({ table: memberships, client: Db });
+const memory = makeInMemoryMembershipStore();
+const owners = makeGroupOwners({
+  table: groups,
+  id: groups.id,
+  owner: groups.ownerId,
+  client: Db,
+});
+const seeded: ReadonlyArray<readonly [string, string]> = [
+  ["g1", "ana"],
+  ["g2", "ana"],
+  ["g3", "ana"],
+  ["g4", "ben"],
+];
+const memoryOwners = makeInMemoryGroupOwners(seeded);
+
+const at = (minute: number) =>
+  DateTime.toDate(DateTime.makeUnsafe(`2026-11-01T12:${String(minute).padStart(2, "0")}:00.000Z`));
+const member = (
+  groupId: string,
+  accountId: string,
+  minute: number,
+  role: Membership["role"] = "member",
+): Membership => ({
+  groupId,
+  accountId,
+  role,
+  at: at(minute),
+});
+const invitation = (
+  groupId: string,
+  accountId: string,
+  invitedBy: string,
+  minute: number,
+): Invitation => ({
+  groupId,
+  accountId,
+  role: "member",
+  invitedBy,
+  at: at(minute),
+});
+
+beforeAll(() =>
+  run(
+    Effect.gen(function* () {
+      yield* truncate;
+      const db = yield* Db;
+      yield* db
+        .insert(accounts)
+        .values(Arr.map(["ana", "ben", "cy", "dee", "eve", "fay", "gus"], (id) => ({ id })));
+      yield* db.insert(groups).values(Arr.map(seeded, ([id, ownerId]) => ({ id, ownerId })));
+    }),
+  ),
+);
+
+type Call<A, E> = {
+  readonly sql: Effect.Effect<A, E, Db>;
+  readonly memory: Effect.Effect<A>;
+};
+/** Each call in turn against both stores, every answer kept. */
+const sequence = <A, E>(calls: ReadonlyArray<Call<A, E>>) =>
+  Effect.forEach(
+    calls,
+    (call) =>
+      Effect.gen(function* () {
+        return { sql: yield* run(call.sql), memory: yield* call.memory };
+      }),
+    { concurrency: 1 },
+  );
+const agree = <A, E>(calls: ReadonlyArray<Call<A, E>>) =>
+  Effect.gen(function* () {
+    const answers = yield* sequence(calls);
+    expect(Arr.map(answers, (a) => a.sql)).toEqual(Arr.map(answers, (a) => a.memory));
+    return Arr.map(answers, (a) => a.sql);
+  });
+
+type Keyed = { readonly groupId: string; readonly accountId: string };
+const byKey = Order.combine(
+  Order.mapInput(Str.Order, (row: Keyed) => row.groupId),
+  Order.mapInput(Str.Order, (row: Keyed) => row.accountId),
+);
+const storedRows = () =>
+  Effect.gen(function* () {
+    const rows = yield* run(
+      Effect.gen(function* () {
+        const db = yield* Db;
+        return yield* db.select().from(memberships);
+      }),
+    );
+    return {
+      active: Arr.sort(
+        Arr.map(
+          Arr.filter(rows, (row) => row.status === "active"),
+          ({ groupId, accountId, role, at: since }) => ({ groupId, accountId, role, at: since }),
+        ),
+        byKey,
+      ),
+      pending: Arr.sort(
+        Arr.map(
+          Arr.filter(rows, (row) => row.status === "pending"),
+          ({ groupId, accountId, role, invitedBy, at: since }) => ({
+            groupId,
+            accountId,
+            role,
+            invitedBy,
+            at: since,
+          }),
+        ),
+        byKey,
+      ),
+    };
+  });
+const expectSameRows = () =>
+  Effect.gen(function* () {
+    const rows = yield* storedRows();
+    expect(rows.active).toEqual(Arr.sort(memory.rows(), byKey));
+    expect(rows.pending).toEqual(Arr.sort(memory.pending(), byKey));
+  });
+/** The groups `set` holds: every group is a row of `groups`, so none is missed. */
+const groupIds = (set: FilterSet) =>
+  run(
+    Effect.gen(function* () {
+      const db = yield* Db;
+      const rows = yield* loose(db)
+        .select({ id: groups.id })
+        .from(groups)
+        .where(sql`${groups.id} IN ${set}`.as(Schema.Boolean))
+        .orderBy(groups.id);
+      return Arr.map(rows, (row) => row.id);
+    }),
+  );
+
+describe("MembershipStore over the database agrees with the in-memory store", () => {
+  it.live("add, invite and a direct add over an invitation", () =>
+    Effect.gen(function* () {
+      const answers = yield* agree([
+        {
+          sql: store.add(member("g1", "ana", 1, "admin")),
+          memory: memory.add(member("g1", "ana", 1, "admin")),
+        },
+        { sql: store.add(member("g1", "ben", 2)), memory: memory.add(member("g1", "ben", 2)) },
+        { sql: store.add(member("g1", "ben", 3)), memory: memory.add(member("g1", "ben", 3)) },
+        {
+          sql: store.invite(invitation("g1", "cy", "ana", 4)),
+          memory: memory.invite(invitation("g1", "cy", "ana", 4)),
+        },
+        {
+          sql: store.invite(invitation("g1", "cy", "ana", 5)),
+          memory: memory.invite(invitation("g1", "cy", "ana", 5)),
+        },
+        {
+          sql: store.invite(invitation("g1", "ben", "ana", 5)),
+          memory: memory.invite(invitation("g1", "ben", "ana", 5)),
+        },
+        {
+          sql: store.invite(invitation("g1", "dee", "ana", 6)),
+          memory: memory.invite(invitation("g1", "dee", "ana", 6)),
+        },
+        {
+          sql: store.invite(invitation("g2", "dee", "ben", 6)),
+          memory: memory.invite(invitation("g2", "dee", "ben", 6)),
+        },
+        { sql: store.add(member("g1", "dee", 7)), memory: memory.add(member("g1", "dee", 7)) },
+      ]);
+      expect(answers).toEqual([true, true, false, true, false, false, true, true, true]);
+      yield* expectSameRows();
+    }),
+  );
+
+  it.live("membership reads take active rows alone; invitationOf reads the pending one", () =>
+    Effect.gen(function* () {
+      yield* agree([
+        { sql: store.roleOf("g1", "ana"), memory: memory.roleOf("g1", "ana") },
+        { sql: store.roleOf("g1", "cy"), memory: memory.roleOf("g1", "cy") },
+      ]);
+      yield* agree([
+        { sql: store.isMember("ben", "g1"), memory: memory.isMember("ben", "g1") },
+        { sql: store.isMember("cy", "g1"), memory: memory.isMember("cy", "g1") },
+      ]);
+      yield* agree([
+        { sql: store.invitationOf("g1", "cy"), memory: memory.invitationOf("g1", "cy") },
+        { sql: store.invitationOf("g1", "ben"), memory: memory.invitationOf("g1", "ben") },
+      ]);
+      expect(yield* run(store.roleOf("g1", "cy"))).toEqual(Option.none());
+      expect(yield* groupIds(store.groupsOf("dee"))).toEqual(
+        Arr.sort(Arr.fromIterable(memory.groupsOf("dee")), Str.Order),
+      );
+      expect(yield* groupIds(store.groupsOf("dee"))).toEqual(["g1"]);
+    }),
+  );
+
+  it.live("list and invitations are one page oldest first, with the total", () =>
+    Effect.gen(function* () {
+      const pages = [
+        { limit: 10, offset: 0 },
+        { limit: 2, offset: 1 },
+        { limit: 5, offset: 9 },
+      ];
+      yield* agree(
+        Arr.map(pages, (page) => ({
+          sql: store.list({ groupId: "g1", ...page }),
+          memory: memory.list({ groupId: "g1", ...page }),
+        })),
+      );
+      yield* agree([
+        ...Arr.map(pages, (page) => ({
+          sql: store.invitations({ by: "group", groupId: "g1", ...page }),
+          memory: memory.invitations({ by: "group", groupId: "g1", ...page }),
+        })),
+        {
+          sql: store.invitations({ by: "account", accountId: "dee", limit: 5, offset: 0 }),
+          memory: memory.invitations({ by: "account", accountId: "dee", limit: 5, offset: 0 }),
+        },
+      ]);
+      expect((yield* run(store.list({ groupId: "g1", limit: 5, offset: 9 }))).total).toBe(3);
+    }),
+  );
+
+  it.live("setRole, remove, accept and removeInvitation change only their status", () =>
+    Effect.gen(function* () {
+      const answers = yield* agree([
+        { sql: store.setRole("g1", "ben", "admin"), memory: memory.setRole("g1", "ben", "admin") },
+        { sql: store.setRole("g1", "ben", "admin"), memory: memory.setRole("g1", "ben", "admin") },
+        { sql: store.setRole("g1", "cy", "admin"), memory: memory.setRole("g1", "cy", "admin") },
+        { sql: store.remove("g1", "cy"), memory: memory.remove("g1", "cy") },
+        { sql: store.accept("g1", "cy", at(20)), memory: memory.accept("g1", "cy", at(20)) },
+        { sql: store.accept("g1", "cy", at(21)), memory: memory.accept("g1", "cy", at(21)) },
+        { sql: store.removeInvitation("g2", "dee"), memory: memory.removeInvitation("g2", "dee") },
+        { sql: store.removeInvitation("g1", "ben"), memory: memory.removeInvitation("g1", "ben") },
+        { sql: store.remove("g1", "ben"), memory: memory.remove("g1", "ben") },
+      ]);
+      expect(answers).toEqual([true, false, false, false, true, false, true, false, true]);
+      yield* expectSameRows();
+    }),
+  );
+
+  it.live("removeGroup takes both statuses; eraseAccount counts both against one limit", () =>
+    Effect.gen(function* () {
+      yield* agree([
+        {
+          sql: store.invite(invitation("g3", "eve", "fay", 30)),
+          memory: memory.invite(invitation("g3", "eve", "fay", 30)),
+        },
+        { sql: store.add(member("g3", "fay", 31)), memory: memory.add(member("g3", "fay", 31)) },
+        {
+          sql: store.invite(invitation("g4", "gus", "fay", 32)),
+          memory: memory.invite(invitation("g4", "gus", "fay", 32)),
+        },
+        { sql: store.add(member("g4", "fay", 33)), memory: memory.add(member("g4", "fay", 33)) },
+        {
+          sql: store.invite(invitation("g2", "fay", "ana", 34)),
+          memory: memory.invite(invitation("g2", "fay", "ana", 34)),
+        },
+      ]);
+      expect(
+        yield* agree([{ sql: store.removeGroup("g3"), memory: memory.removeGroup("g3") }]),
+      ).toEqual([2]);
+      expect(
+        yield* agree([
+          { sql: store.eraseAccount("fay", 2), memory: memory.eraseAccount("fay", 2) },
+          { sql: store.eraseAccount("fay", 2), memory: memory.eraseAccount("fay", 2) },
+          { sql: store.eraseAccount("fay", 2), memory: memory.eraseAccount("fay", 2) },
+        ]),
+      ).toEqual([2, 1, 0]);
+      expect(yield* run(store.eraseAccount("ana", 0))).toBe(0);
+      yield* expectSameRows();
+    }),
+  );
+});
+
+describe("GroupOwnerStore over the database agrees with the in-memory store", () => {
+  it.live(
+    "reassignOwner moves at most limit of the account's groups, by id, until none is left",
+    () =>
+      Effect.gen(function* () {
+        expect(
+          yield* agree([
+            {
+              sql: owners.reassignOwner("ana", "gus", 2),
+              memory: memoryOwners.reassignOwner("ana", "gus", 2),
+            },
+            {
+              sql: owners.reassignOwner("ana", "gus", 2),
+              memory: memoryOwners.reassignOwner("ana", "gus", 2),
+            },
+            {
+              sql: owners.reassignOwner("ana", "gus", 2),
+              memory: memoryOwners.reassignOwner("ana", "gus", 2),
+            },
+          ]),
+        ).toEqual([2, 1, 0]);
+        yield* agree(
+          Arr.map(["g1", "g2", "g3", "g4", "g9"], (id) => ({
+            sql: owners.ownerOf(id),
+            memory: memoryOwners.ownerOf(id),
+          })),
+        );
+        expect(yield* run(owners.reassignOwner("ben", "gus", 0))).toBe(0);
+      }),
+  );
+});
+
+describe("beyond the in-memory fakes", () => {
+  it.live("deleting a group or an account takes its rows (the foreign keys cascade)", () =>
+    Effect.gen(function* () {
+      yield* run(store.add(member("g4", "eve", 40)));
+      yield* run(store.invite(invitation("g2", "eve", "gus", 41)));
+      yield* run(
+        Effect.gen(function* () {
+          const db = yield* Db;
+          yield* db.deleteFrom(groups).where(eq(groups.id, "g4"));
+          yield* db.deleteFrom(accounts).where(eq(accounts.id, "gus"));
+        }),
+      );
+      const rows = yield* storedRows();
+      expect(Arr.filter(rows.active, (row) => row.groupId === "g4")).toEqual([]);
+      expect(Arr.filter(rows.pending, (row) => row.invitedBy === "gus")).toEqual([]);
+    }),
+  );
+});

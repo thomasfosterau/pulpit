@@ -54,8 +54,8 @@
  * The chain is read and written through a {@link VersionChain} the
  * application supplies, one per leaf: the operations above, each holding
  * the invariants, plus a `head` read and the erasure's whole-chain `purge`
- *. In production it is `@thomasfosterau/pulpit-drizzle-pg`
- * delegating to effect-drizzle-ext's `-pg/Chain`, which owns
+ *. In production it is `@thomasfosterau/pulpit-pg`
+ * delegating to effect-orm-pg's `VersionChain`, which owns
  * the discipline over the tables; in the kernel's tests it is
  * `./testing`'s `makeInMemoryVersionChain`, and `./testing`'s
  * `versionChainConformance` is the suite both must pass, so they cannot
@@ -98,7 +98,7 @@ export type VersionAction = typeof VersionAction.Type;
 
 /**
  * One column's value in a leaf's state: a JSON value, or one of the two
- * non-JSON scalars a Drizzle row carries (`Date` for timestamps, `bigint` for
+ * non-JSON scalars a database row carries (`Date` for timestamps, `bigint` for
  * `bigint` columns). A content-addressed document is carried as its
  * `DocumentHash` (`./Documents`' `documentRef`), never as a copy; a document
  * a leaf keeps inline is its parsed JSON.
@@ -311,11 +311,11 @@ export class BrokenChain extends Schema.TaggedError<
 /**
  * One leaf's version chain: the operation-level port the kernel writes and
  * reads every node of that leaf through. `E` is the
- * implementation's own failure (a Drizzle store's query error); `R` its
- * requirements (a Drizzle store's `CurrentTransaction` — no operation opens
- * a transaction itself: the boundary belongs to the caller).
+ * implementation's own failure (a SQL store's query error); `R` its
+ * requirements (a SQL store's database client — no operation opens a
+ * transaction itself: the boundary belongs to the caller).
  *
- * The operations and their error channels are effect-drizzle-ext `-pg/Chain`'s
+ * The operations and their error channels are effect-orm-pg `VersionChain`'s
  * `LeafChain` (`create`, `update`, `restore`, `delete`, `restoreVersion`,
  * `getVersion`, `history`, `head`), in the kernel's own input types, plus
  * `purge`. **Every invariant in the module doc is the implementation's
@@ -398,7 +398,7 @@ export interface VersionChain<E, R> {
   readonly head: (id: string) => Effect.Effect<Option.Option<VersionChainEntry>, E, R>;
   /**
    * Hard-delete the node's whole chain, every level and the identity row
-   * (the Drizzle store: one identity delete that cascades). The erasure's
+   * (pulpit-pg's store: one identity delete that cascades). The erasure's
    * one write (`./Purge`), the documented exception to
    * `VERSION-CHAIN-001/002`; nothing else calls it, and it never deletes
    * part of a chain. A no-op for an id with no versions.

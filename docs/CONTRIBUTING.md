@@ -1,6 +1,6 @@
 # Contributing
 
-A pnpm workspace: the kernel (`packages/pulpit`), its optional packages (`packages/pulpit-drizzle-pg`, `packages/pulpit-wordpress`, private until published) and `tests/dist-consumer`, which type-checks consumer fixtures against every package's emitted declarations. Each package's `AGENTS.md` states its boundary and invariants.
+A pnpm workspace: the kernel (`packages/pulpit`), its optional packages (`packages/pulpit-pg`, `packages/pulpit-wordpress`, private until published) and `tests/dist-consumer`, which type-checks consumer fixtures against every package's emitted declarations. Each package's `AGENTS.md` states its boundary and invariants.
 
 ## Workflow
 
@@ -22,7 +22,7 @@ A pnpm workspace: the kernel (`packages/pulpit`), its optional packages (`packag
 | `vp run -r test:coverage` | The suites under each package's coverage thresholds (`vite.package.ts`); never lower one to pass. |
 | `vp run -r build` | Every package's `dist/`. |
 | `vp run -r docgen` | Type-checks and runs every JSDoc `@example`; output under each package's gitignored `docs/`. |
-| `vp run --filter ./packages/pulpit-drizzle-pg test:integration` | The PostgreSQL suite: set the `PG*` variables (it builds its own database) or `DATABASE_URL_TEST`. |
+| `vp run --filter ./packages/pulpit-pg test:integration` | The PostgreSQL suite: set the `PG*` variables (it builds its own database) or `DATABASE_URL_TEST`. |
 | `vp run fallow:audit` | Fallow's change-set audit, after `test:coverage` writes the map it reads. |
 | `vp run ci` | Everything CI runs, in order, stopping at the first failure (needs the PostgreSQL above). |
 
