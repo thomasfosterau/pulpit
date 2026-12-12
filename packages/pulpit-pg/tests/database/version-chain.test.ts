@@ -1,0 +1,118 @@
+/**
+ * The kernel's `versionChainConformance` against the database: the `notes`
+ * leaf's `VersionChain` port from `makeVersionChains`, over the fixture
+ * tree's real tables. Each case starts from truncated tables, and each
+ * operation runs (and commits) in a transaction of its own; on a server, the
+ * suite's two-concurrent-writers case races two real transactions on the
+ * root version table's `(id, version)` key.
+ *
+ * The harness's faults are real rows: `dropState` deletes the leaf level's
+ * version row (a partial chain), and `raceNextAppend` arms the fixture's race
+ * switch, so the next identity or root version insert for the node fails
+ * with the unique violation a concurrent writer would raise.
+ */
+
+import { Expr } from "@thomasfosterau/effect-orm";
+import { versionChainConformance } from "@thomasfosterau/pulpit/testing";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
+import { makeVersionChains } from "../../src/VersionChain.ts";
+import { testDatabase, truncate, withDb } from "../fixtures/database.ts";
+import { Db, race, tables, tree } from "../fixtures/tree.ts";
+
+const { transact, exec, runPromise, reset } = testDatabase();
+const chains = makeVersionChains({ tree, tables, client: Db });
+const notesVersion = tables.levels.notes.version;
+
+versionChainConformance(
+  {
+    type: "notes",
+    make: async () => {
+      await reset();
+      return {
+        chain: chains.notes,
+        dropState: (id, version) =>
+          Effect.runPromise(
+            exec(
+              withDb((db) =>
+                db
+                  .deleteFrom(notesVersion)
+                  .where(
+                    Expr.and(Expr.eq(notesVersion.id, id), Expr.eq(notesVersion.version, version)),
+                  ),
+              ),
+            ),
+          ),
+        raceNextAppend: (id) =>
+          Effect.runPromise(exec(withDb((db) => db.insert(race).values({ id })))),
+      };
+    },
+    run: runPromise,
+  },
+  { describe, it, expect },
+);
+
+describe("makeVersionChains over the database — beyond the conformance suite", () => {
+  const ID = "00000000-0000-4000-8000-0000000000a1";
+  const actorId = Option.some("u-editor");
+
+  it.live("records actorId and proposedBy on the root version row", () =>
+    Effect.gen(function* () {
+      yield* exec(truncate);
+      yield* transact(chains.notes.create({ id: Option.some(ID), state: { title: "A" }, actorId }));
+      yield* transact(
+        chains.notes.update({
+          id: ID,
+          patch: { title: "B" },
+          actorId,
+          proposedBy: Option.some("u-contributor"),
+        }),
+      );
+      const version = tables.root.version;
+      const rows = yield* transact(
+        withDb((db) =>
+          db
+            .select({
+              version: version.version,
+              actor: version.actor,
+              proposedBy: version.proposedBy,
+            })
+            .from(version)
+            .where(Expr.eq(version.id, ID))
+            .orderBy(version.version),
+        ),
+      );
+      expect(rows).toEqual([
+        { version: 0n, actor: "u-editor", proposedBy: null },
+        { version: 1n, actor: "u-editor", proposedBy: "u-contributor" },
+      ]);
+    }),
+  );
+
+  it.live("purge is scoped to the leaf: another leaf's node with the id survives", () =>
+    Effect.gen(function* () {
+      yield* exec(truncate);
+      yield* transact(chains.links.create({ id: Option.some(ID), state: { href: "/x" }, actorId }));
+      yield* transact(chains.notes.purge(ID));
+      expect(Option.isSome(yield* transact(chains.links.head(ID)))).toBe(true);
+      yield* transact(chains.links.purge(ID));
+      expect(yield* transact(chains.links.head(ID))).toEqual(Option.none());
+    }),
+  );
+
+  it.live("a leaf's port never reads another leaf's node", () =>
+    Effect.gen(function* () {
+      yield* exec(truncate);
+      yield* transact(chains.links.create({ id: Option.some(ID), state: { href: "/x" }, actorId }));
+      expect(yield* transact(chains.notes.head(ID))).toEqual(Option.none());
+      const exit = yield* Effect.exit(
+        transact(chains.notes.update({ id: ID, patch: {}, actorId })),
+      );
+      expect(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "").toContain("NodeNotFound");
+    }),
+  );
+});

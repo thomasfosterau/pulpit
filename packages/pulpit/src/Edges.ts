@@ -67,7 +67,7 @@
  * ## The seam
  *
  * The edges are read and written through an {@link EdgeStore} the
- * application supplies (a Drizzle store over the edge table, joining each
+ * application supplies (a SQL store over the edge table, joining each
  * end's current-version view; see docs/seams.md). Each end
  * reads its nodes through an {@link EndpointView}, which a `./Subtype`
  * `LeafStore` already satisfies.
@@ -451,7 +451,7 @@ export interface EdgeRow {
 
 /**
  * The persistence seam over one edge table. `E` is the store's own failure,
- * `R` its requirements (a Drizzle store's `CurrentTransaction`: like the
+ * `R` its requirements (a SQL store's database client: like the
  * version chain, it never opens a transaction). Every method applies no policy.
  *
  * @since 0.1.0

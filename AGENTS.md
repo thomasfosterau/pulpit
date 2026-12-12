@@ -46,4 +46,4 @@ Follow the shared [testing policy](https://github.com/thomasfosterau/create/blob
 
 The pre-commit hook runs `vp run fallow:audit` and blocks on findings your change introduces; fix them rather than skipping the hook.
 
-`vp install` links the `fallow` skill into `.claude/skills/fallow` from the installed package (approved under `permissions` in `pnpm-workspace.yaml`); drizzle-kit's `drizzle` skill is linked the same way.
+`vp install` links the `fallow` skill into `.claude/skills/fallow` from the installed package (approved under `permissions` in `pnpm-workspace.yaml`).

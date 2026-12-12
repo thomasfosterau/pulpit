@@ -21,10 +21,10 @@ The cross-cutting prose behind the packages: each module's guide (how its export
 | Page | Package | What it covers |
 | --- | --- | --- |
 | [WordPress adapter](wordpress.md) | `@thomasfosterau/pulpit-wordpress` | Status, the id modes, the `wp/v2` read API, the `effect/http` handler, its fakes and the `IdCodec` seam. |
-| [Drizzle / PostgreSQL seams](drizzle-pg.md) | `@thomasfosterau/pulpit-drizzle-pg` | Status, an end-to-end wiring, and each tree-bound seam's tables, statements and guarantees. |
+| [PostgreSQL seams](pulpit-pg.md) | `@thomasfosterau/pulpit-pg` | Status, an end-to-end wiring, and each tree-bound seam's tables, statements and guarantees. |
 
 ## The repository
 
-A pnpm workspace with three packages: `packages/pulpit` (the published kernel), `packages/pulpit-wordpress` (the WordPress adapter) and `packages/pulpit-drizzle-pg` (the Drizzle / PostgreSQL seams), the last two `"private": true` until the owner sets up their publishing, plus `tests/dist-consumer`, a private check of every package's emitted declarations. Each optional package peers on the kernel and the kernel never imports one; every later optional package follows the same layering.
+A pnpm workspace with three packages: `packages/pulpit` (the published kernel), `packages/pulpit-wordpress` (the WordPress adapter) and `packages/pulpit-pg` (the PostgreSQL seams, on effect-orm), the last two `"private": true` until the owner sets up their publishing, plus `tests/dist-consumer`, a private check of every package's emitted declarations. Each optional package peers on the kernel and the kernel never imports one; every later optional package follows the same layering.
 
 The kernel is extracted from two applications, `thomasfosterau/website` (the foundation) and `thomasfosterau/gardeneria` (the newer, multi-tenant copy). Those applications, with in-the-dark and preferenceflow, are its consumers. Its toolchain (pnpm + Vite+ (`vp`), a strict catalog, the TypeScript 6/7 split, the Effect oxlint preset, fallow) is copied from them via `thomasfosterau/effect-drizzle-ext` and `thomasfosterau/effect-jsonapi`, so the library builds against exactly what they run.

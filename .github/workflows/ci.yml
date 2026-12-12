@@ -28,7 +28,7 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=2048
       VITEST_MAX_WORKERS: 2
       VP_RUN_CONCURRENCY_LIMIT: 2
-      # The `postgres` service, for pulpit-drizzle-pg's integration suite.
+      # The `postgres` service, for pulpit-pg's integration suite.
       PGHOST: 127.0.0.1
       PGPORT: "5432"
       PGUSER: postgres

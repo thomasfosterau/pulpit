@@ -75,8 +75,8 @@
  *   kind are decided by effect-auth's `OwnedAccess` / `ReferenceAccess`
  *, through an internal bridge that keeps these seams as the
  *   kernel's signatures;
- * - the **current-version view** ({@link LeafStore}) — a Drizzle store over
- *   effect-drizzle-ext's `makeCurrentVersionView`;
+ * - the **current-version view** ({@link LeafStore}) — a SQL store over
+ *   the tree's current-version views (pulpit-pg's `makeLeafStores`);
  * - the **handlers config** the factory's operations plug into
  *   ({@link subtypeHandlers}) — the record a JSON:API server's resource
  *   handlers are expected to accept (effect-jsonapi's `ResourceHandlers`,

@@ -373,7 +373,7 @@ const entryOf = (row: VersionRow): VersionChainEntry => ({
  * contract (docs/seams.md → `VersionChain`) over an append log, holding
  * every invariant `./VersionChain`'s module doc states, as
  * `versionChainConformance` checks. The log's `(id, version)` pair is
- * unique, as the Drizzle tables' primary key is: an append at a taken pair
+ * unique, as the database tables' primary key is: an append at a taken pair
  * fails `VersionConflict`, which is what makes the expected-version check
  * atomic. An id it is not given is minted sequentially, UUID-shaped.
  *
@@ -637,8 +637,8 @@ export interface ConformanceHarness<E, R> {
  * The version chain's conformance suite: every invariant
  * `./VersionChain`'s module doc states, as cases registered through
  * `runner`, against whatever `harness` makes. The kernel's unit suite runs
- * it against {@link makeInMemoryVersionChain}, and pulpit-drizzle-pg's
- * integration suite against its Drizzle chain, so the two cannot drift.
+ * it against {@link makeInMemoryVersionChain}, and pulpit-pg's database
+ * suite against its effect-orm chain, so the two cannot drift.
  *
  * @example
  * ```ts

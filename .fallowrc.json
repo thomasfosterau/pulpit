@@ -42,28 +42,28 @@
     "packages/pulpit-wordpress/src/testing.ts",
     "packages/pulpit-wordpress/tests/**/*.test.ts",
     "packages/pulpit-wordpress/tests/**/*.types.ts",
-    "packages/pulpit-drizzle-pg/src/index.ts",
-    "packages/pulpit-drizzle-pg/src/VersionChain.ts",
-    "packages/pulpit-drizzle-pg/src/LeafStore.ts",
-    "packages/pulpit-drizzle-pg/src/Filter.ts",
-    "packages/pulpit-drizzle-pg/src/Publication.ts",
-    "packages/pulpit-drizzle-pg/src/Paths.ts",
-    "packages/pulpit-drizzle-pg/src/Collections.ts",
-    "packages/pulpit-drizzle-pg/src/Documents.ts",
-    "packages/pulpit-drizzle-pg/src/Search.ts",
-    "packages/pulpit-drizzle-pg/src/Edges.ts",
-    "packages/pulpit-drizzle-pg/src/Embeddings.ts",
-    "packages/pulpit-drizzle-pg/src/ExternalIds.ts",
-    "packages/pulpit-drizzle-pg/src/Erasure.ts",
-    "packages/pulpit-drizzle-pg/src/Memberships.ts",
-    "packages/pulpit-drizzle-pg/src/Proposals.ts",
-    "packages/pulpit-drizzle-pg/src/Reactions.ts",
-    "packages/pulpit-drizzle-pg/src/Reports.ts",
-    "packages/pulpit-drizzle-pg/src/Social.ts",
-    "packages/pulpit-drizzle-pg/tests/**/*.test.ts",
-    "packages/pulpit-drizzle-pg/tests/**/*.types.ts",
-    "packages/pulpit-drizzle-pg/tests/integration/global-setup.ts",
-    "packages/pulpit-drizzle-pg/vitest.integration.config.ts",
+    "packages/pulpit-pg/src/index.ts",
+    "packages/pulpit-pg/src/VersionChain.ts",
+    "packages/pulpit-pg/src/LeafStore.ts",
+    "packages/pulpit-pg/src/Filter.ts",
+    "packages/pulpit-pg/src/Publication.ts",
+    "packages/pulpit-pg/src/Paths.ts",
+    "packages/pulpit-pg/src/Collections.ts",
+    "packages/pulpit-pg/src/Documents.ts",
+    "packages/pulpit-pg/src/Search.ts",
+    "packages/pulpit-pg/src/Edges.ts",
+    "packages/pulpit-pg/src/Embeddings.ts",
+    "packages/pulpit-pg/src/ExternalIds.ts",
+    "packages/pulpit-pg/src/Erasure.ts",
+    "packages/pulpit-pg/src/Memberships.ts",
+    "packages/pulpit-pg/src/Proposals.ts",
+    "packages/pulpit-pg/src/Reactions.ts",
+    "packages/pulpit-pg/src/Reports.ts",
+    "packages/pulpit-pg/src/Social.ts",
+    "packages/pulpit-pg/tests/**/*.test.ts",
+    "packages/pulpit-pg/tests/**/*.types.ts",
+    "packages/pulpit-pg/tests/integration/global-setup.ts",
+    "packages/pulpit-pg/vitest.integration.config.ts",
     "tests/dist-consumer/src/*.ts",
     "**/vite.config.ts"
   ],
@@ -72,7 +72,7 @@
     "**/coverage/**",
     "packages/pulpit/docs/**",
     "packages/pulpit-wordpress/docs/**",
-    "packages/pulpit-drizzle-pg/docs/**"
+    "packages/pulpit-pg/docs/**"
   ],
   "ignoreDependencies": [
     "@types/node",
@@ -100,7 +100,7 @@
     // hoists no workspace package to the root), so tsc fails with TS2307.
     "@thomasfosterau/pulpit",
     "@thomasfosterau/pulpit-wordpress",
-    "@thomasfosterau/pulpit-drizzle-pg"
+    "@thomasfosterau/pulpit-pg"
   ],
   "rulePacks": ["fallow-rules.json"],
   "rules": {
@@ -133,8 +133,8 @@
         "patterns": ["packages/pulpit-wordpress/**"]
       },
       {
-        "name": "pulpit-drizzle-pg",
-        "patterns": ["packages/pulpit-drizzle-pg/**"]
+        "name": "pulpit-pg",
+        "patterns": ["packages/pulpit-pg/**"]
       },
       {
         "name": "dist-consumer",
@@ -155,12 +155,12 @@
         "allow": ["pulpit"]
       },
       {
-        "from": "pulpit-drizzle-pg",
+        "from": "pulpit-pg",
         "allow": ["pulpit"]
       },
       {
         "from": "dist-consumer",
-        "allow": ["pulpit", "pulpit-wordpress", "pulpit-drizzle-pg"]
+        "allow": ["pulpit", "pulpit-wordpress", "pulpit-pg"]
       }
     ]
   },

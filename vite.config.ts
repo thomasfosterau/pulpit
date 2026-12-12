@@ -6,7 +6,7 @@ import effect from "@enfect/oxlint";
 const releaseBuilds = [
   "@thomasfosterau/pulpit#build",
   "@thomasfosterau/pulpit-wordpress#build",
-  "@thomasfosterau/pulpit-drizzle-pg#build",
+  "@thomasfosterau/pulpit-pg#build",
 ];
 
 export default defineConfig({
@@ -117,36 +117,35 @@ export default defineConfig({
           "typescript/no-unsafe-type-assertion": "off",
         },
       },
-      // pulpit-drizzle-pg's `makeVersionChains` is the type-erasure seam
-      // between effect-drizzle-ext `-pg/Chain`'s per-leaf typed chains and
-      // the kernel's untyped `VersionChain` port. Each leaf's chain is typed
-      // by conditional types over the application's unresolved tree (`S`,
-      // `T`: `ChainState<S, T, K>`, `LeafOf<S>`), and its inputs are
-      // contravariant in them, so TypeScript can relate it to the kernel's
-      // `ChainState` neither way, and the result record's keys exist only at
-      // the type level. The two `// SAFETY:`-commented assertions (the
-      // erased chains, and the ports under the tree's leaf names) are the
-      // whole crossing; `-pg/Chain` crosses the same seam the other way.
-      // pulpit-drizzle-pg's unit suites drive each store over a stand-in for
-      // Drizzle's transaction (`tests/fixtures/canned.ts`): an Effect of
-      // canned rows whose builder methods return itself. A real
-      // `PgTransaction` needs a driver session, and the stand-in shares no
-      // type with it, so the one `// SAFETY:`-commented assertion is the
-      // fixture's whole reason to exist; the SQL it stands in for runs on
-      // PostgreSQL in `tests/integration/`.
-      // Both name `casting-awareness` beside `no-unsafe-type-assertion`: the
-      // same assertions, for the same reason, prompt both.
+      // pulpit-pg's stores are generic over the application's tree, so the
+      // client they yield is the application's database client with its
+      // database erased (`Client.DatabaseClient<any>`): effect-orm checks
+      // every table a builder takes against the database's declared
+      // objects, and a store's tables exist only in the application's
+      // declaration. The one `any` is that erasure, in one type alias, and
+      // `loose` the one `// SAFETY:`-commented assertion that reads its
+      // selects without the scope checks (a row source's relations are
+      // built at run time, so they have no names to check).
       {
-        files: ["packages/pulpit-drizzle-pg/tests/fixtures/canned.ts"],
+        files: ["packages/pulpit-pg/src/internal/client.ts"],
         rules: {
+          "typescript/no-explicit-any": "off",
+          "effect/avoid-any": "off",
           "typescript/no-unsafe-type-assertion": "off",
           "effect/casting-awareness": "off",
           "effect/no-chained-type-assertions": "off",
-          "effect/avoid-any": "off",
         },
       },
+      // pulpit-pg's `makeVersionChains` is the type-erasure seam between
+      // effect-orm-pg `VersionChain`'s per-leaf typed chains and the
+      // kernel's untyped `VersionChain` port. Each leaf's chain is typed by
+      // conditional types over the application's unresolved tree, and its
+      // inputs are contravariant in them, so TypeScript can relate it to the
+      // kernel's `ChainState` neither way, and the result record's keys
+      // exist only at the type level. The `// SAFETY:`-commented assertions
+      // are the whole crossing. Both rules name the same assertions.
       {
-        files: ["packages/pulpit-drizzle-pg/src/VersionChain.ts"],
+        files: ["packages/pulpit-pg/src/VersionChain.ts"],
         rules: {
           "typescript/no-unsafe-type-assertion": "off",
           "effect/casting-awareness": "off",
@@ -163,16 +162,17 @@ export default defineConfig({
           "effect/avoid-ts-ignore": "off",
         },
       },
-      // Two runtime boundaries `effect-run-in-body` asks for ("entrypoint/test
+      // Three runtime boundaries `effect-run-in-body` asks for ("entrypoint/test
       // harness") that `@effect/vitest`'s `it.effect` can't stand in for:
-      // vitest's global setup, which runs before any test, and the drizzle
-      // integration run of the kernel's `versionChainConformance`, whose
-      // harness takes Promises. Its fault-injection helper takes whatever
-      // effect the case hands it, and the setup provides its own layers.
+      // vitest's global setup, which runs before any test; the suites'
+      // database fixture, which boots PGlite once per worker and hands
+      // vitest's Promise hooks their runners; and the database run of the
+      // kernel's `versionChainConformance`, whose harness takes Promises.
       {
         files: [
-          "packages/pulpit-drizzle-pg/tests/integration/global-setup.ts",
-          "packages/pulpit-drizzle-pg/tests/integration/version-chain.test.ts",
+          "packages/pulpit-pg/tests/integration/global-setup.ts",
+          "packages/pulpit-pg/tests/fixtures/database.ts",
+          "packages/pulpit-pg/tests/database/version-chain.test.ts",
         ],
         rules: {
           "effect/effect-run-in-body": "off",
@@ -180,15 +180,17 @@ export default defineConfig({
           "effecttsgo/any-unknown-in-error-context": "off",
         },
       },
-      // pulpit-drizzle-pg's integration global setup is vitest's own entry
-      // point, before any Effect runtime exists: `-pg/testing`'s
-      // `provisionTestDatabase` takes `process.env` itself (its PG* and
-      // DATABASE_URL_TEST resolution), and the setup hands the provisioned
-      // URL to the suites the only way vitest offers, through `process.env`.
-      // Its whole job is the PostgreSQL driver and the Node platform, both of
-      // which the pinned Effect marks unstable.
+      // pulpit-pg's integration global setup is vitest's own entry point,
+      // before any Effect runtime exists: it reads the PG* variables and
+      // hands the database it builds to the suites the only way vitest
+      // offers, through `process.env`. The database fixture reads that
+      // variable back synchronously, because `describe.runIf` takes a flag
+      // when the file is collected, before any Effect runs.
       {
-        files: ["packages/pulpit-drizzle-pg/tests/integration/global-setup.ts"],
+        files: [
+          "packages/pulpit-pg/tests/integration/global-setup.ts",
+          "packages/pulpit-pg/tests/fixtures/database.ts",
+        ],
         rules: {
           "effect/avoid-process-env": "off",
           "effecttsgo/unstable-api-usage": "off",
@@ -273,7 +275,7 @@ export default defineConfig({
           "vp run -r docgen",
           "pnpm audit --audit-level high",
           "vp run -r test:coverage",
-          "vp run --filter ./packages/pulpit-drizzle-pg test:integration",
+          "vp run --filter ./packages/pulpit-pg test:integration",
         ],
         cache: false,
       },
@@ -281,7 +283,7 @@ export default defineConfig({
       // gates run once (create's docs/testing.md).
       "ci:node": {
         command:
-          "vp run -r test:coverage && vp run -r build && vp run --filter ./packages/pulpit-drizzle-pg test:integration",
+          "vp run -r test:coverage && vp run -r build && vp run --filter ./packages/pulpit-pg test:integration",
         cache: false,
       },
       // Every package's `check` and the dist-consumer declaration check; list a new package here.
@@ -291,7 +293,7 @@ export default defineConfig({
         dependsOn: [
           "@thomasfosterau/pulpit#check",
           "@thomasfosterau/pulpit-wordpress#check",
-          "@thomasfosterau/pulpit-drizzle-pg#check",
+          "@thomasfosterau/pulpit-pg#check",
           "@pulpit/dist-consumer#check",
         ],
         cache: false,
