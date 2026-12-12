@@ -23,9 +23,12 @@ import {
   type Precondition,
   type UpdateInput,
   type VersionChain,
+  type VersionChainEntry,
   type VersionSnapshot,
 } from "@thomasfosterau/pulpit/VersionChain";
+import type { VersionChainEntry as ChainEntry } from "@thomasfosterau/effect-drizzle-ext/Annotation";
 import * as Pg from "@thomasfosterau/effect-drizzle-ext-pg/Chain";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
@@ -108,12 +111,19 @@ const writeOptions = (actorId: Option.Option<string>, precondition: Precondition
   expectedVersion: precondition.expectedVersion,
 });
 
+/** An entry in the kernel's shape: the chain's `DateTime.Utc` timestamp as a `Date`. */
+const toEntry = (entry: ChainEntry): VersionChainEntry => ({
+  version: entry.version,
+  action: entry.action,
+  timestamp: DateTime.toDateUtc(entry.timestamp),
+});
+
 /** A snapshot in the kernel's shape: the keyed level as `locales`, omitted when it carries none. */
 const toSnapshot = (snapshot: Pg.ChainSnapshot<ChainState, LocaleStates>): VersionSnapshot => {
   const entry = {
     version: snapshot.version,
     action: snapshot.action,
-    timestamp: snapshot.timestamp,
+    timestamp: DateTime.toDateUtc(snapshot.timestamp),
     state: snapshot.state,
   };
   return R.isEmptyRecord(snapshot.keyed) ? entry : { ...entry, locales: snapshot.keyed };
@@ -236,14 +246,13 @@ export const fromLeafChain = <E, I>(
         ),
       ),
     history: (id, limit) =>
-      chain
-        .history(id, limit)
-        .pipe(
-          Effect.mapError((error) =>
-            Schema.is(Pg.NodeNotFound)(error) ? nodeNotFound(error) : error,
-          ),
+      chain.history(id, limit).pipe(
+        Effect.map((entries) => entries.map(toEntry)),
+        Effect.mapError((error) =>
+          Schema.is(Pg.NodeNotFound)(error) ? nodeNotFound(error) : error,
         ),
-    head: chain.head,
+      ),
+    head: (id) => Effect.map(chain.head(id), Option.map(toEntry)),
     purge: options.purge,
   };
 

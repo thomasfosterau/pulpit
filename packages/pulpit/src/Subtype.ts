@@ -107,7 +107,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 import * as Schema from "effect/Schema";
-import { Forbidden, Unauthorized, type Guard, type Ladder } from "@thomasfosterau/effect-auth";
+import { Guard, type Ladder } from "@thomasfosterau/effect-auth";
 import { ResourceHandlers, type Assemble, type Handlers } from "@thomasfosterau/effect-jsonapi";
 import type { Visibility } from "./Content.ts";
 import {
@@ -264,7 +264,7 @@ export const accessPolicyFromGuards = <Id, User extends ViewerAccount, Rung exte
   const atLeast =
     (rung: Rung | Ladder.Axis<Rung>) =>
     (account: ViewerAccount): boolean =>
-      Str.isNonEmpty(account.id) && ladder.hasAtLeast(account, rung);
+      Str.isNonEmpty(account.id) && ladder.hasAtLeast(Option.some(account), rung);
   return {
     canViewPrivate: atLeast(axes.viewPrivate),
     canViewDeleted: atLeast(axes.viewDeleted),
@@ -337,24 +337,27 @@ export const nobodyFollows = <Following>(nobody: Following): FollowerSeam<Follow
 
 // The two gate failures are effect-auth's own `Guard` errors, so an application's error mapping encodes one class each,
 // whichever library raised it.
-export {
-  /**
-   * No signed-in viewer where one is required: the wire's 401. effect-auth's
-   * `Guard.Unauthorized`, re-exported: it carries a `message` and
-   * an optional `code`.
-   *
-   * @since 0.1.0
-   */
-  Unauthorized,
-  /**
-   * A signed-in viewer below the rung a write needs: the wire's 403. Never
-   * used to hide a row. effect-auth's `Guard.Forbidden`, re-exported: it
-   * carries a `message` and an optional `code`.
-   *
-   * @since 0.1.0
-   */
-  Forbidden,
-};
+/**
+ * No signed-in viewer where one is required: the wire's 401. effect-auth's
+ * `Guard.Unauthorized`, re-exported: it carries a `message` and
+ * an optional `code`.
+ *
+ * @since 0.1.0
+ */
+export const Unauthorized = Guard.Unauthorized;
+/** @since 0.1.0 */
+export type Unauthorized = Guard.Unauthorized;
+
+/**
+ * A signed-in viewer below the rung a write needs: the wire's 403. Never
+ * used to hide a row. effect-auth's `Guard.Forbidden`, re-exported: it
+ * carries a `message` and an optional `code`.
+ *
+ * @since 0.1.0
+ */
+export const Forbidden = Guard.Forbidden;
+/** @since 0.1.0 */
+export type Forbidden = Guard.Forbidden;
 
 /**
  * A list order the leaf does not sort by: a key whose column is not sortable
@@ -3373,7 +3376,7 @@ export interface SubtypeResourceHandlersConfig<
     never,
     Targets
   >,
-  "ops" | "cache"
+  "ops" | "cache" | "metaNames"
 > {
   /**
    * The resource's JSON:API type, which a hidden write's identifier

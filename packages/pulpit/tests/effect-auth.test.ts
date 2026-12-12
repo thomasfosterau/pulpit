@@ -89,10 +89,10 @@ const policy = accessPolicyFromGuards(guards, axes);
 
 /** The same four questions asked of the guard kit's own role gate, `decideRole`. */
 const decided: AccessPolicy = {
-  canViewPrivate: (account) => guards.decideRole(account, axes.viewPrivate),
-  canViewDeleted: (account) => guards.decideRole(account, axes.viewDeleted),
-  canModerate: (account) => guards.decideRole(account, axes.moderate),
-  canWriteCorpus: (account) => guards.decideRole(account, axes.writeCorpus),
+  canViewPrivate: (account) => guards.decideRole(Option.some(account), axes.viewPrivate),
+  canViewDeleted: (account) => guards.decideRole(Option.some(account), axes.viewDeleted),
+  canModerate: (account) => guards.decideRole(Option.some(account), axes.moderate),
+  canWriteCorpus: (account) => guards.decideRole(Option.some(account), axes.writeCorpus),
 };
 
 /** The kernel's `Viewer`, read from the guards' viewer service. */
@@ -154,7 +154,7 @@ describe("canViewOwned ≡ OwnedAccess.canView", () => {
         unapproved: false,
       });
       expect(kernel).toBe(
-        yield* run(owned.canView({ ownerId: OWNER, visibility, draft }), viewer, seam),
+        yield* run(owned.canView({ ownerId: Option.some(OWNER), visibility, draft }), viewer, seam),
       );
     }),
   );
@@ -365,11 +365,11 @@ describe("canViewOwned ≡ OwnedAccess.canView, with an audience seam", () => {
       );
       const auth = yield* runWithAudience(
         owned.canView({
-          ownerId: OWNER,
+          ownerId: Option.some(OWNER),
           visibility,
           draft: !published,
           unapproved: false,
-          groupId: Option.getOrUndefined(group),
+          ...Option.match(group, { onNone: () => ({}), onSome: (groupId) => ({ groupId }) }),
         }),
         viewer,
         audience,
@@ -384,7 +384,11 @@ describe("canViewOwned ≡ OwnedAccess.canView, with an audience seam", () => {
       const viewer: Viewer = Option.some({ id: "u-stranger", role: "user" });
       const row = { ownerId: OWNER, visibility: "group", draft: false, groupId: GROUP } as const;
       expect(yield* canViewOwned(viewer, policy, audience.kernel, { ...row, unapproved })).toBe(
-        yield* runWithAudience(owned.canView({ ...row, unapproved }), viewer, audience),
+        yield* runWithAudience(
+          owned.canView({ ...row, ownerId: Option.some(OWNER), unapproved }),
+          viewer,
+          audience,
+        ),
       );
     }),
   );
@@ -449,7 +453,10 @@ describe("canViewReferenceRow ≡ ReferenceAccess.canView", () => {
         ? {
             visibility: visibility === null || visibility === "secret" ? "private" : visibility,
             groupId: GROUP,
-            followersOf: followersOf === "" ? undefined : followersOf,
+            ...Option.match(
+              Option.filter(Option.fromUndefinedOr(followersOf), (id) => id !== ""),
+              { onNone: () => ({}), onSome: (id) => ({ followersOf: id }) },
+            ),
           }
         : {};
       expect(kernel).toBe(yield* runWithAudience(reference.canView(row), viewer, audience));
@@ -480,7 +487,7 @@ describe("a NULL visibility reaches effect-auth as private, never as no axis (PU
         }),
       ).toBe(false);
       // The fail-open the bridge must never produce: an omitted axis is unscoped.
-      expect(yield* run(reference.canView({ visibility: undefined }), anonymous, seam)).toBe(true);
+      expect(yield* run(reference.canView({}), anonymous, seam)).toBe(true);
     }),
   );
 });

@@ -148,9 +148,9 @@ export const canViewOwnedRow = <A extends Account, R>(
   row: OwnedRowFacts,
 ): Effect.Effect<boolean, never, R> =>
   canViewOwnedDelegated(viewer, policy, followers, {
-    ownerId: Option.getOrUndefined(row.ownerId),
+    ownerId: row.ownerId,
     visibility: row.visibility,
     draft: row.draft,
     unapproved: row.unapproved,
-    groupId: Option.getOrUndefined(row.groupId),
+    ...Option.match(row.groupId, { onNone: () => ({}), onSome: (groupId) => ({ groupId }) }),
   });
