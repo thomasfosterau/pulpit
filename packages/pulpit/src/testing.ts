@@ -85,7 +85,9 @@ import { byCodePoint, rowOrder } from "./internal/list-order.ts";
 import type { AccountErasureStore } from "./Erasure.ts";
 import type { ErasedReferences, PurgeStore } from "./Purge.ts";
 import {
+  sameEmbeddingModel,
   SearchScopeLeak,
+  type EmbeddingModel,
   type EmbeddingStore,
   type RankedHit,
   type SearchBranch,
@@ -2569,12 +2571,17 @@ export interface InMemoryEmbeddingStore extends EmbeddingStore<never, never> {
   readonly queued: () => ReadonlyArray<DocumentHash>;
   /** The written vectors, by hash. */
   readonly vectors: () => HashMap.HashMap<DocumentHash, ReadonlyArray<number>>;
+  /** The model each written vector came from, by hash. */
+  readonly models: () => HashMap.HashMap<DocumentHash, EmbeddingModel>;
+  /** Store a vector as `model`'s, as a write with another model would (a corpus embedded before a model change). */
+  readonly seed: (hash: DocumentHash, vector: ReadonlyArray<number>, model: EmbeddingModel) => void;
 }
 
 /**
  * An in-memory {@link EmbeddingStore}: a queue in insertion order
  * (`enqueue` is idempotent, and a hash with a vector is never queued again),
- * `pending` the oldest `limit` queued, `write` storing each vector and
+ * `pending` the oldest `limit` queued and then the hashes whose vector
+ * came from another model, `write` storing each vector with its model and
  * dequeuing it, and `discard` dequeuing.
  *
  * @since 0.1.0
@@ -2582,25 +2589,43 @@ export interface InMemoryEmbeddingStore extends EmbeddingStore<never, never> {
 export const makeInMemoryEmbeddingStore = (): InMemoryEmbeddingStore => {
   let queue: ReadonlyArray<DocumentHash> = [];
   let vectors = HashMap.empty<DocumentHash, ReadonlyArray<number>>();
+  let models = HashMap.empty<DocumentHash, EmbeddingModel>();
   const dequeue = (hashes: ReadonlyArray<DocumentHash>) => {
     queue = Arr.filter(queue, (hash) => !Arr.contains(hashes, hash));
+  };
+  const store = (hash: DocumentHash, vector: ReadonlyArray<number>, model: EmbeddingModel) => {
+    vectors = HashMap.set(vectors, hash, vector);
+    models = HashMap.set(models, hash, model);
   };
   return {
     enqueue: (hash) =>
       Effect.sync(() => {
         if (!Arr.contains(queue, hash) && !HashMap.has(vectors, hash)) queue = [...queue, hash];
       }),
-    pending: (limit) => Effect.sync(() => Arr.take(queue, Math.max(0, limit))),
-    write: (written) =>
+    pending: (limit, model) =>
       Effect.sync(() => {
-        vectors = Arr.reduce(written, vectors, (acc, { hash, vector }) =>
-          HashMap.set(acc, hash, vector),
+        const stale = Arr.sort(
+          Arr.map(
+            Arr.filter(
+              Arr.fromIterable(models),
+              ([hash, made]) => !sameEmbeddingModel(made, model) && !Arr.contains(queue, hash),
+            ),
+            ([hash]) => hash,
+          ),
+          byCodePoint,
         );
+        return Arr.take([...queue, ...stale], Math.max(0, limit));
+      }),
+    write: (written, model) =>
+      Effect.sync(() => {
+        Arr.forEach(written, ({ hash, vector }) => store(hash, vector, model));
         dequeue(Arr.map(written, ({ hash }) => hash));
       }),
     discard: (hashes) => Effect.sync(() => dequeue(hashes)),
     queued: () => queue,
     vectors: () => vectors,
+    models: () => models,
+    seed: store,
   };
 };
 

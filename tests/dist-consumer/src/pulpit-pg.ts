@@ -115,6 +115,8 @@ import {
 import {
   makeEmbeddingStore,
   makeEmbeddingTables,
+  makeModelIndex,
+  modelMatches,
   type EmbeddingTables,
   type VectorKind,
 } from "@thomasfosterau/pulpit-pg/Embeddings";
@@ -375,7 +377,7 @@ const embeddingTables = makeEmbeddingTables({
   schema,
   name: "block_embedding",
   documents: blocks,
-  vector: { kind: "pgvector", dimensions: 3 },
+  vector: { kind: "pgvector" },
 });
 const embeddingStore = makeEmbeddingStore({
   tables: embeddingTables,
@@ -385,11 +387,17 @@ const embeddingStore = makeEmbeddingStore({
 
 export type _EmbeddingTables = Assert<Equals<typeof embeddingTables, EmbeddingTables>>;
 export type _EmbeddingStore = Assert<Equals<typeof embeddingStore, EmbeddingStore<StoreError, Db>>>;
+const embeddingModel = { model: "embed-test", provider: "test", dimensions: 3 } as const;
+const modelIndex = makeModelIndex(
+  "block_embedding_test_hnsw",
+  embeddingTables,
+  embeddingModel,
+  "cosine",
+);
+export const modelIndexValue = modelIndex;
+export const modelMatchesValue = modelMatches(embeddingTables, embeddingModel);
 export type _VectorKind = Assert<
-  Equals<
-    VectorKind,
-    { readonly kind: "pgvector"; readonly dimensions: number } | { readonly kind: "float8" }
-  >
+  Equals<VectorKind, { readonly kind: "pgvector" } | { readonly kind: "float8" }>
 >;
 
 // ── ./external-ids ───────────────────────────────────────────────────────

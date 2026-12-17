@@ -17,9 +17,7 @@ const sqlType = (table: Table.AnyTable, key: string) => columnOf(table, key).con
 
 describe("vectorLiteral", () => {
   it("is pgvector's text form", () => {
-    expect(vectorLiteral({ kind: "pgvector", dimensions: 3 }, [0.5, -1, 2e-3])).toBe(
-      "[0.5,-1,0.002]",
-    );
+    expect(vectorLiteral({ kind: "pgvector" }, [0.5, -1, 2e-3])).toBe("[0.5,-1,0.002]");
   });
 
   it("is an array literal for float8[], a non-finite component zeroed", () => {
@@ -33,11 +31,11 @@ describe("makeEmbeddingTables", () => {
       schema,
       name: "block_embedding",
       documents,
-      vector: { kind: "pgvector", dimensions: 3 },
+      vector: { kind: "pgvector" },
     });
     expect(Table.getName(pg.queue)).toBe("block_embedding_queue");
     expect(Table.getName(pg.vectors)).toBe("block_embedding_vector");
-    expect(sqlType(pg.vectors, "embedding")).toBe("vector(3)");
+    expect(sqlType(pg.vectors, "embedding")).toBe("vector");
     expect(sqlType(embeddings.vectors, "embedding")).toBe("double precision[]");
   });
 });

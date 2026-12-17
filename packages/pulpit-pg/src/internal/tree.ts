@@ -9,6 +9,7 @@
  */
 
 import type { ColumnRef } from "@thomasfosterau/effect-orm/Column";
+import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import type * as Table from "@thomasfosterau/effect-orm/Table";
 import * as Column from "@thomasfosterau/effect-orm-pg/Column";
 import { columnOf } from "@thomasfosterau/effect-orm-pg/VersionTree";
@@ -23,6 +24,15 @@ export const refOf = <A>(table: Table.AnyTable, key: string): ColumnRef<A> =>
   // SAFETY: the caller names a column `VersionTree.tables` declares with the
   // decoded type `A` (the identity and version `id` a `uuid` string, the
   // version a `bigint`).
+  columnOf(table, key);
+
+/**
+ * A column of a store table, as an expression a condition or an index key
+ * takes.
+ *
+ * @since 0.0.0
+ */
+export const exprOf = (table: Table.AnyTable, key: string): Expr<unknown, string> =>
   columnOf(table, key);
 
 /**

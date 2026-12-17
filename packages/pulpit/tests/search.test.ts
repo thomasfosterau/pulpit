@@ -31,6 +31,7 @@ import {
   hybridSearch,
   RRF_K,
   sweepEmbeddings,
+  type EmbeddingModel,
   type FusedHit,
   type SearchBranch,
 } from "../src/Search.ts";
@@ -402,6 +403,8 @@ describe("a publish-gated leaf's search ranks what list reads", () => {
   });
 });
 
+const model: EmbeddingModel = { model: "embed-test", provider: "test", dimensions: 1 };
+
 describe("the embedding pipeline", () => {
   type Doc = { readonly text: string };
   const setup = (batchSize = 2) => {
@@ -413,6 +416,7 @@ describe("the embedding pipeline", () => {
       embeddings,
       documents,
       embedder: {
+        model,
         embed: (texts: ReadonlyArray<string>) =>
           Effect.sync(() => {
             calls.push(texts);
@@ -468,12 +472,60 @@ describe("the embedding pipeline", () => {
       const { embeddings, documents, pipeline } = setup();
       yield* documents.put({ text: "one" });
       const exit = yield* Effect.exit(
-        embedPending({ ...pipeline, embedder: { embed: () => Effect.succeed([]) } }),
+        embedPending({ ...pipeline, embedder: { model, embed: () => Effect.succeed([]) } }),
       );
       expect(
         Exit.isFailure(exit) && Option.getOrUndefined(Exit.findErrorOption(exit)),
       ).toMatchObject({ _tag: "EmbeddingMismatch", expected: 1, received: 0 });
       expect(HashMap.size(embeddings.vectors())).toBe(0);
+    }),
+  );
+
+  it.effect(
+    "fails EmbeddingDimensionMismatch and writes nothing on a vector of the wrong length",
+    () =>
+      Effect.gen(function* () {
+        const { embeddings, documents, pipeline } = setup();
+        yield* documents.put({ text: "one" });
+        const error = yield* Effect.flip(
+          embedPending({
+            ...pipeline,
+            embedder: { model, embed: () => Effect.succeed([[1, 2]]) },
+          }),
+        );
+        expect(error).toMatchObject({
+          _tag: "EmbeddingDimensionMismatch",
+          model: "embed-test",
+          expected: 1,
+          received: 2,
+        });
+        expect(HashMap.size(embeddings.vectors())).toBe(0);
+      }),
+  );
+
+  it.effect("stores each vector's model, and re-embeds every document when the model changes", () =>
+    Effect.gen(function* () {
+      const { embeddings, documents, calls, pipeline } = setup(10);
+      const [a, b] = yield* Effect.forEach(["one", "three"], (text) => documents.put({ text }), {
+        concurrency: 1,
+      });
+      yield* sweepEmbeddings(pipeline, 10);
+      expect(HashMap.get(embeddings.models(), a?.hash ?? "")).toEqual(Option.some(model));
+      expect(yield* sweepEmbeddings(pipeline, 10)).toEqual({ embedded: 0, discarded: 0 });
+
+      const next = {
+        ...pipeline,
+        embedder: { ...pipeline.embedder, model: { ...model, provider: "gateway" } },
+      };
+      expect(yield* sweepEmbeddings(next, 10)).toEqual({ embedded: 2, discarded: 0 });
+      expect(calls).toEqual([
+        ["one", "three"],
+        ["one", "three"],
+      ]);
+      expect(HashMap.get(embeddings.models(), b?.hash ?? "")).toEqual(
+        Option.some({ ...model, provider: "gateway" }),
+      );
+      expect(yield* sweepEmbeddings(next, 10)).toEqual({ embedded: 0, discarded: 0 });
     }),
   );
 

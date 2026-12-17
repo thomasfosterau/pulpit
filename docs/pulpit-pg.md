@@ -319,18 +319,20 @@ The kernel's `EmbeddingStore` ([seams.md → `SearchBranch` and `EmbeddingStore`
 
 - **`makeEmbeddingTables({ schema, name, documents, vector })`** builds two tables, each keyed by the document's `hash` and referencing the document table `ON DELETE CASCADE`, so purging a document takes its queue row and vector with it:
   - `${name}_queue`: `hash`, `queued_at` (`DEFAULT now()`, indexed) and a nullable `discarded_at`;
-  - `${name}_vector`: `hash` and `embedding`.
-  - `vector` picks the column: `{ kind: "pgvector", dimensions }` is pgvector's `vector(n)`, which a vector `SearchBranch` ranks with `<=>` (a migration must `CREATE EXTENSION vector` first); `{ kind: "float8" }` is `double precision[]`, for a database without the extension.
+  - `${name}_vector`: `hash`, `embedding`, and the model that made it: `model`, `provider`, `dimensions`, a nullable `input_type` and `embedded_at` (`DEFAULT now()`), indexed on `(model, provider, dimensions)`. One vector per document: a re-embed replaces the row.
+  - `vector` picks the column: `{ kind: "pgvector" }` is pgvector's `vector` with no fixed dimensions (declare `Pgvector.extension` in the database), so a model of other dimensions needs no migration; `{ kind: "float8" }` is `double precision[]`, for a database without the extension.
+- **`modelMatches(tables, model)`** is the condition that a vector came from `model`. A vector `SearchBranch` puts it in its `WHERE`, so a ranking never mixes models; a document still holding an older model's vector is left to the other branches until the sweep re-embeds it.
+- **`makeModelIndex(name, tables, model, distance)`** is a partial HNSW index over one model's vectors, cast to its dimensions (`(embedding::vector(n))`, which pgvector needs to index). Declare one per model the application searches, and order the branch by the same cast under `modelMatches`.
 - **`makeEmbeddingStore({ tables, documents, client })`** binds the store, every call in the caller's transaction.
   - **`enqueue(hash)`** inserts the queue row unless the document already has a vector. On a conflict it requeues only a discarded row (`DO UPDATE … WHERE discarded_at IS NOT NULL`), so it is idempotent.
-  - **`pending(limit)`** is one read: the undiscarded queue rows, oldest `queued_at` first, then (the sweep) stored documents with no vector and no queue row, by hash; at most `limit`, and nothing for a limit below one.
-  - **`write(vectors)`** is one CTE: it upserts each vector (`ON CONFLICT (hash) DO UPDATE SET embedding = EXCLUDED.embedding`) and deletes the queue rows it wrote. A vector is bound as its text literal, cast to `vector` or `float8[]`; a non-finite component is written as `0`.
+  - **`pending(limit, model)`** is one read: the undiscarded queue rows, oldest `queued_at` first, then (the sweep) stored documents with no queue row and no vector from `model` (none, or another model's: id, provider, dimensions or input type differ), by hash; at most `limit`, and nothing for a limit below one.
+  - **`write(vectors, model)`** is one CTE: it upserts each vector with its model and `embedded_at = now()` (`ON CONFLICT (hash) DO UPDATE`) and deletes the queue rows it wrote. A vector is bound as its text literal, cast to `vector` or `float8[]`; a non-finite component is written as `0`.
   - **`discard(hashes)`** marks each row discarded, inserting one for a swept document, so `pending` never hands it out again until it is enqueued anew.
   - A string that is no `DocumentHash` names no document.
 
-The database suite runs the same calls through this store and the kernel's `makeInMemoryEmbeddingStore` and checks the queue and vectors agree. It also pins the sweep, the discard and the cascade, which the fake does not model. Its fixture uses `double precision[]`, so CI's `postgres:17` service needs no pgvector; the pgvector column type and literal are checked by unit tests and by the dist-consumer types.
+The database suite runs the same calls through this store and the kernel's `makeInMemoryEmbeddingStore` and checks the queue and vectors agree. It also pins a model change re-embedding every document, the sweep, the discard and the cascade, which the fake does not model. Its fixture uses `double precision[]`, so CI's `postgres:17` service needs no pgvector; the pgvector column type and literal are checked by unit tests and by the dist-consumer types.
 
-**Entry points:** `makeEmbeddingTables`, `EmbeddingTables`, `VectorKind`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
+**Entry points:** `makeEmbeddingTables`, `makeEmbeddingStore`, `modelMatches`, `makeModelIndex`, `EmbeddingTables`, `VectorKind`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
 
 ## `./Collections`
 
