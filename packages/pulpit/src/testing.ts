@@ -63,6 +63,7 @@ import * as R from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { sha256Hex, type BlobHead, type BlobStore } from "./Blobs.ts";
+import type { Contribution, ContributionReview, ContributionStore } from "./Contributions.ts";
 import type { BudgetCounter, BudgetRequest, WriteCountStore } from "./Budgets.ts";
 import { canonicalText, type DocumentHash, type DocumentStore } from "./Documents.ts";
 import {
@@ -3499,5 +3500,57 @@ export const makeInMemoryExternalIdStore = (): InMemoryExternalIdStore => {
         );
       }),
     links: () => links,
+  };
+};
+
+// ── Contributions ────────────────────────────────────────
+
+/**
+ * {@link makeInMemoryContributionStore}'s fake: the seam plus test hooks.
+ *
+ * @since 0.4.0
+ */
+export interface InMemoryContributionStore extends ContributionStore<never, never> {
+  /** Every stored record. */
+  readonly contributions: () => ReadonlyArray<Contribution>;
+  /** Every stored review. */
+  readonly reviews: () => ReadonlyArray<ContributionReview>;
+}
+
+/**
+ * An in-memory {@link ContributionStore}: both tables append-only, ids
+ * minted `c1`, `c2`, …, and `forNode` returning a node's records at or
+ * below `upTo` with every review of them.
+ *
+ * @since 0.4.0
+ */
+export const makeInMemoryContributionStore = (): InMemoryContributionStore => {
+  let contributions: ReadonlyArray<Contribution> = [];
+  let reviews: ReadonlyArray<ContributionReview> = [];
+  let minted = 0;
+  return {
+    mintId: Effect.sync(() => {
+      minted += 1;
+      return `c${minted}`;
+    }),
+    insert: (contribution) =>
+      Effect.sync(() => {
+        contributions = [...contributions, contribution];
+      }),
+    review: (review) =>
+      Effect.sync(() => {
+        reviews = [...reviews, review];
+      }),
+    forNode: (nodeId, upTo) =>
+      Effect.sync(() => {
+        const held = Arr.filter(contributions, (c) => c.nodeId === nodeId && c.version <= upTo);
+        const ids = HashSet.fromIterable(Arr.map(held, (c) => c.id));
+        return {
+          contributions: held,
+          reviews: Arr.filter(reviews, (r) => HashSet.has(ids, r.contributionId)),
+        };
+      }),
+    contributions: () => contributions,
+    reviews: () => reviews,
   };
 };

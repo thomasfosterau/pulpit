@@ -77,6 +77,7 @@ import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
+import type { AgentRef, ContributionInput } from "./Contributions.ts";
 import {
   MAX_PAGE_LIMIT,
   type BeforeWriteEvent,
@@ -240,7 +241,11 @@ export interface TranslationCandidates<E, R> {
  * - `direct`: one `update` per node through the leaf's hooked
  *   `VersionChainOps.update`, attributed to `actorId` and pinned to the head
  *   the sweep read (`expectedVersion`), so a concurrent edit is a conflict,
- *   never overwritten.
+ *   never overwritten. With `contributions`, each landed locale also gets a
+ *   `./Contributions` record (`translated`, as `translator`, by `agent`) at
+ *   the version the update wrote. The record is a second write: run the
+ *   sweep in a transaction where both must land together, since a record
+ *   that fails after its update reports the node as a conflict.
  * - `proposal`: one `./Proposals` `submit` per node, from an instance whose
  *   viewer is the bot; `hasPending`, when given, skips a locale that already
  *   has a pending bot proposal, so a re-run doesn't propose it twice.
@@ -252,6 +257,10 @@ export type TranslationLanding<E, R, LE = unknown> =
       readonly kind: "direct";
       readonly update: (input: UpdateInput) => Effect.Effect<unknown, LE, R>;
       readonly actorId: Option.Option<string>;
+      readonly contributions?: {
+        readonly record: (input: ContributionInput) => Effect.Effect<unknown, LE, R>;
+        readonly agent: AgentRef;
+      };
     }
   | {
       readonly kind: "proposal";
@@ -530,6 +539,29 @@ export const defineTranslation = <E, R, LE>(
     );
   });
 
+  /** The landed locales' contribution records, when the direct landing keeps them. */
+  const recordLanded = (
+    id: string,
+    version: bigint,
+    patch: LocalePatch,
+  ): Effect.Effect<void, LE, R> => {
+    if (landing.kind !== "direct" || landing.contributions === undefined) return Effect.void;
+    const { record, agent } = landing.contributions;
+    return Effect.forEach(
+      R.keys(patch),
+      (locale) =>
+        record({
+          nodeId: id,
+          version,
+          scope: { _tag: "Locale", locale },
+          activity: "translated",
+          role: "translator",
+          agent,
+        }),
+      { concurrency: 1, discard: true },
+    );
+  };
+
   const land = (
     id: string,
     head: VersionSnapshot,
@@ -537,13 +569,16 @@ export const defineTranslation = <E, R, LE>(
   ): Effect.Effect<Option.Option<string>, never, R> => {
     const attempt: Effect.Effect<unknown, LE | Schema.SchemaError, R> =
       landing.kind === "direct"
-        ? landing.update({
-            id,
-            patch: {},
-            locales: patch,
-            actorId: landing.actorId,
-            expectedVersion: head.version,
-          })
+        ? Effect.andThen(
+            landing.update({
+              id,
+              patch: {},
+              locales: patch,
+              actorId: landing.actorId,
+              expectedVersion: head.version,
+            }),
+            recordLanded(id, head.version + 1n, patch),
+          )
         : // A proposal carries its locale patch as JSON: the translator's values
           // and the string lineage columns decode as such, and anything else
           // (a bigint, a `Date`) is refused here, as the proposal's own decode

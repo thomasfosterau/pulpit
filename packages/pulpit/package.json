@@ -64,6 +64,7 @@
     "./Discovery": "./src/Discovery.ts",
     "./Relations": "./src/Relations.ts",
     "./Translation": "./src/Translation.ts",
+    "./Contributions": "./src/Contributions.ts",
     "./Notifications": "./src/Notifications.ts",
     "./ReferenceImport": "./src/ReferenceImport.ts",
     "./testing": "./src/testing.ts"
@@ -189,6 +190,10 @@
       "./Translation": {
         "types": "./dist/Translation.d.ts",
         "default": "./dist/Translation.js"
+      },
+      "./Contributions": {
+        "types": "./dist/Contributions.d.ts",
+        "default": "./dist/Contributions.js"
       },
       "./Notifications": {
         "types": "./dist/Notifications.d.ts",

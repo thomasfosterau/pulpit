@@ -250,7 +250,49 @@ const nightly = Effect.gen(function* () {
 - **Human edits.** `humanLineageHook(declaration)` is a before hook: a write that sets a derived locale's translatable column, but no lineage column, is stamped `human`, keeping its source and source version, so a person's revision still goes stale when the source moves on. `stampHumanLineage` is the same transform for a chain-level `ChainHooks.beforeAppendLocales`.
 - **Documents.** The `Translator` seam takes the source locale's translatable column values as they are. A ProseKit document column is the application's to translate segment by segment, without the model ever seeing its structure (prosekit-utilities).
 
+- **Contribution records.** With `contributions: { record, agent }` on the `direct` landing, each landed locale also gets a `./Contributions` record (`translated`, as `translator`, by that model) at the version the update wrote. The record is a second write, so run the sweep in a transaction where both must land together.
+
 **Entry points:** `defineTranslation`, `TranslationDeclaration`, `TranslationOps`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
+
+## `./Contributions`
+
+AI contribution records: which model did what to which version of a node, and whether a person reviewed it, so a page can disclose exactly where AI was used.
+
+```ts
+import * as Option from "effect/Option";
+import { defineContributions, disclosure, toJsonLd } from "@thomasfosterau/pulpit/Contributions";
+
+const contributions = defineContributions({ store, chain: pagesChain }); // store: the application's ContributionStore
+const agent = {
+  ref: "https://example.com/models/claude",
+  model: "claude-…",
+  provider: "anthropic",
+};
+
+yield *
+  contributions.record({
+    nodeId,
+    version,
+    scope: { _tag: "Locale", locale: "fr" },
+    activity: "translated",
+    role: "translator",
+    agent,
+  });
+yield * contributions.review({ contributionId, outcome: "reviewed", by: accountId });
+
+const records = yield * contributions.at(nodeId, liveVersion); // what applies at the version a reader sees
+disclosure(records, { locale: "fr" }); // { mode: "machine-generated", digitalSourceType: Option.some(…) }
+toJsonLd(pageUrl, records, { locale: "fr" }); // PROV-O + schema.org digitalSourceType
+```
+
+- **A record belongs to a version.** A `Contribution` is one act (`generated`, `translated`, `edited`, `summarised`, `transcribed`, `described`, `suggested`, `classified`) in one role (`author`, `translator`, `editor`), written once at the version it produced and never changed (`VERSION-CHAIN-001`). Its scope is the whole node, one locale, one field (shared, or a locale's) or a passage of a field (a block id or a Web Annotation selector).
+- **The agent** is the application's reference (a model entity's id or IRI) plus a snapshot of the model id and provider, so a record still reads after the entity goes.
+- **Reviews are appended.** `review` adds a `ContributionReview` (`reviewed` or `revised`, by whom, when); the latest one is the record's state.
+- **What applies at a version is computed on read.** `at(nodeId, version)` reads the node's records up to that version and drops any a later record covers (`covers`). A record whose covered content differs between its version and the one asked for reads `revised`, with no reviewer: a person (or a later act) changed it. A record whose own version can't be read reads `revised` too, failing toward disclosure. The rest carry their latest review, or `unreviewed`. A passage is compared as its whole field.
+- **Disclosure.** `disclosure(records, { locale })` rolls up into the IETF AI-Disclosure draft's modes: a record over the whole node, or the reader's whole locale, makes it `machine-generated` while unreviewed and `ai-originated` once reviewed or revised; any other visible record makes it `ai-modified`; none, `none`. A record on another locale doesn't count. `digitalSourceType` is IPTC's `trainedAlgorithmicMedia` or `compositeWithTrainedAlgorithmicMedia`. `toJsonLd` emits the records as PROV-O activities with a qualified association to the `prov:SoftwareAgent` and its `prov:hadRole`.
+- **A privileged read.** `at` reads the chain without a gate, like the translation sweep: gate the node before serving what it returns.
+
+**Entry points:** `defineContributions`, `ContributionStore`, `disclosure`, `toJsonLd`, `effectiveAt`, `covers`. Each export's contract is in its TSDoc.
 
 ## `./ReferenceImport`
 
