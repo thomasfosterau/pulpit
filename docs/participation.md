@@ -250,7 +250,7 @@ const nightly = Effect.gen(function* () {
 - **Human edits.** `humanLineageHook(declaration)` is a before hook: a write that sets a derived locale's translatable column, but no lineage column, is stamped `human`, keeping its source and source version, so a person's revision still goes stale when the source moves on. `stampHumanLineage` is the same transform for a chain-level `ChainHooks.beforeAppendLocales`.
 - **Documents.** The `Translator` seam takes the source locale's translatable column values as they are. A ProseKit document column is the application's to translate segment by segment, without the model ever seeing its structure (prosekit-utilities).
 
-- **Contribution records.** With `contributions: { record, agent }` on the `direct` landing, each landed locale also gets a `./Contributions` record (`translated`, as `translator`, by that model) at the version the update wrote. The record is a second write, so run the sweep in a transaction where both must land together.
+- **Contribution records.** With `contributions: { record, agent }` on the `direct` landing, each landed locale also gets a `./Contributions` record (`translated`, as `translator`, by that model) at the version the update wrote. The record is a second write, so run the sweep in a transaction where both must land together. On the `proposal` landing the records wait for a person: bind `recordAcceptedTranslation({ contributions, agentOf })` as the proposals' `onAccept`, and accepting records each `machine` locale of the proposal's patch (by the agent `agentOf` resolves for the proposal, dated when it was submitted) at the version the accept wrote, reviewed `reviewed` by the acceptor.
 
 **Entry points:** `defineTranslation`, `TranslationDeclaration`, `TranslationOps`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
 
@@ -292,7 +292,7 @@ toJsonLd(pageUrl, records, { locale: "fr" }); // PROV-O + schema.org digitalSour
 - **Disclosure.** `disclosure(records, { locale })` rolls up into the IETF AI-Disclosure draft's modes: a record over the whole node, or the reader's whole locale, makes it `machine-generated` while unreviewed and `ai-originated` once reviewed or revised; any other visible record makes it `ai-modified`; none, `none`. A record on another locale doesn't count. `digitalSourceType` is IPTC's `trainedAlgorithmicMedia` or `compositeWithTrainedAlgorithmicMedia`. `toJsonLd` emits the records as PROV-O activities with a qualified association to the `prov:SoftwareAgent` and its `prov:hadRole`.
 - **A privileged read.** `at` reads the chain without a gate, like the translation sweep: gate the node before serving what it returns.
 
-**Entry points:** `defineContributions`, `ContributionStore`, `disclosure`, `toJsonLd`, `effectiveAt`, `covers`. Each export's contract is in its TSDoc.
+**Entry points:** `defineContributions`, `ContributionStore`, `disclosure`, `toJsonLd`, `effectiveAt`, `covers`; `./Translation`'s `recordAcceptedTranslation` for accepted proposals. Each export's contract is in its TSDoc.
 
 ## `./ReferenceImport`
 

@@ -568,8 +568,14 @@ export type ContributionInput = Omit<Contribution, "id" | "at">;
  * @since 0.4.0
  */
 export interface ContributionOps<E, R> {
-  /** Write one record, stamped now, and return it. */
-  readonly record: (input: ContributionInput) => Effect.Effect<Contribution, E, R>;
+  /**
+   * Write one record and return it, stamped `at` when given (the time of
+   * the act, when it was recorded later, as for an accepted proposal) or
+   * else now.
+   */
+  readonly record: (
+    input: ContributionInput & { readonly at?: Date },
+  ) => Effect.Effect<Contribution, E, R>;
   /** Append a person's review of a record. */
   readonly review: (input: {
     readonly contributionId: string;
@@ -599,8 +605,14 @@ export const defineContributions = <E, R>(definition: {
 }): ContributionOps<E, R> => {
   const { store, chain } = definition;
   return {
-    record: Effect.fn("contributions.record")(function* (input: ContributionInput) {
-      const contribution: Contribution = { ...input, id: yield* store.mintId, at: yield* nowDate };
+    record: Effect.fn("contributions.record")(function* (
+      input: ContributionInput & { readonly at?: Date },
+    ) {
+      const contribution: Contribution = {
+        ...input,
+        id: yield* store.mintId,
+        at: input.at ?? (yield* nowDate),
+      };
       yield* store.insert(contribution);
       return contribution;
     }),

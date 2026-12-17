@@ -76,8 +76,10 @@ import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import type { AgentRef, ContributionInput } from "./Contributions.ts";
+import type { AgentRef, ContributionInput, ContributionOps } from "./Contributions.ts";
+import type { AcceptedProposal } from "./Proposals.ts";
 import {
   MAX_PAGE_LIMIT,
   type BeforeWriteEvent,
@@ -248,7 +250,9 @@ export interface TranslationCandidates<E, R> {
  *   that fails after its update reports the node as a conflict.
  * - `proposal`: one `./Proposals` `submit` per node, from an instance whose
  *   viewer is the bot; `hasPending`, when given, skips a locale that already
- *   has a pending bot proposal, so a re-run doesn't propose it twice.
+ *   has a pending bot proposal, so a re-run doesn't propose it twice. Its
+ *   contribution records are written when a person accepts the proposal:
+ *   bind {@link recordAcceptedTranslation} as the proposals' `onAccept`.
  *
  * @since 0.2.0
  */
@@ -272,6 +276,129 @@ export type TranslationLanding<E, R, LE = unknown> =
       }) => Effect.Effect<unknown, LE, R>;
       readonly hasPending?: (id: string, locale: string) => Effect.Effect<boolean, E, R>;
     };
+
+/** A proposal's locale patch as locale states; none for any other JSON. */
+const decodeLocaleStates = Schema.decodeUnknownOption(
+  Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Json)),
+);
+
+/**
+ * The `onAccept` hook (`./Proposals`) that records a machine translation a
+ * person accepted: for each locale of the proposal's locale patch whose
+ * lineage says `machine`, one `./Contributions` record (`translated`, as
+ * `translator`, by the proposal's agent, dated when it was submitted) at
+ * the version the accept wrote, reviewed `reviewed` by the account that
+ * accepted it. `agentOf` resolves the proposal to the agent that wrote it
+ * (the application knows which model its translation bot ran); none, or a
+ * proposal with no machine locale, records nothing.
+ *
+ * @example
+ * ```ts
+ * import { deepStrictEqual } from "node:assert";
+ * import * as Effect from "effect/Effect";
+ * import * as Option from "effect/Option";
+ * import { defineContributions } from "@thomasfosterau/pulpit/Contributions";
+ * import { makeInMemoryContributionStore } from "@thomasfosterau/pulpit/testing";
+ * import { recordAcceptedTranslation } from "@thomasfosterau/pulpit/Translation";
+ *
+ * const store = makeInMemoryContributionStore();
+ * const contributions = defineContributions({
+ *   store,
+ *   chain: { getVersion: () => Effect.die("unused") },
+ * });
+ * const onAccept = recordAcceptedTranslation({
+ *   contributions,
+ *   agentOf: () =>
+ *     Effect.succeedSome({ ref: "models/translate-1", model: "translate-1", provider: "example" }),
+ * });
+ * const submittedAt = new Date(0);
+ * Effect.runSync(
+ *   onAccept({
+ *     proposal: {
+ *       id: "p1",
+ *       targetId: "n1",
+ *       targetType: "posts",
+ *       authorId: "bot",
+ *       patch: {},
+ *       locales: Option.some({
+ *         fr: { title: "Bonjour", derivedFrom: "en", derivedFromVersion: "0", derivation: "machine" },
+ *       }),
+ *       rationale: Option.some("machine translation"),
+ *       baseVersion: 0n,
+ *       status: "pending",
+ *       submittedAt,
+ *       decidedAt: Option.none(),
+ *       decidedBy: Option.none(),
+ *       decisionNote: Option.none(),
+ *       appliedVersion: Option.none(),
+ *     },
+ *     version: 1n,
+ *     reviewerId: "editor",
+ *   }),
+ * );
+ * deepStrictEqual(
+ *   store.contributions().map((c) => [c.scope, c.version, c.at]),
+ *   [[{ _tag: "Locale", locale: "fr" }, 1n, submittedAt]],
+ * );
+ * deepStrictEqual(store.reviews().map((r) => [r.outcome, r.by]), [["reviewed", "editor"]]);
+ * ```
+ *
+ * @since 0.4.0
+ */
+export const recordAcceptedTranslation =
+  <E, R>(options: {
+    readonly contributions: Pick<ContributionOps<E, R>, "record" | "review">;
+    readonly agentOf: (
+      proposal: AcceptedProposal["proposal"],
+    ) => Effect.Effect<Option.Option<AgentRef>, E, R>;
+    /** The lineage columns; omitted, {@link defaultLineageColumns}. */
+    readonly lineage?: LineageColumns;
+  }) =>
+  (accepted: AcceptedProposal): Effect.Effect<void, E, R> => {
+    const columns = options.lineage ?? defaultLineageColumns;
+    const { proposal, version, reviewerId } = accepted;
+    const machine = Arr.filterMap(
+      R.toEntries(
+        Option.getOrElse(
+          Option.flatMap(proposal.locales, decodeLocaleStates),
+          (): Readonly<Record<string, ChainState>> => ({}),
+        ),
+      ),
+      ([locale, state]) =>
+        Option.exists(lineageOf(columns, state), (found) => found.method === "machine")
+          ? Result.succeed(locale)
+          : Result.failVoid,
+    );
+    if (Arr.isReadonlyArrayEmpty(machine)) return Effect.void;
+    return Effect.flatMap(options.agentOf(proposal), (agent) =>
+      Option.match(agent, {
+        onNone: () => Effect.void,
+        onSome: (found) =>
+          Effect.forEach(
+            machine,
+            (locale) =>
+              Effect.flatMap(
+                options.contributions.record({
+                  nodeId: proposal.targetId,
+                  version,
+                  scope: { _tag: "Locale", locale },
+                  activity: "translated",
+                  role: "translator",
+                  agent: found,
+                  at: proposal.submittedAt,
+                }),
+                (contribution) =>
+                  options.contributions.review({
+                    contributionId: contribution.id,
+                    outcome: "reviewed",
+                    by: reviewerId,
+                  }),
+              ),
+            { concurrency: 1, discard: true },
+          ),
+      }),
+    );
+  };
 
 // ── The declaration ───────────────────────────────────────────────────
 
