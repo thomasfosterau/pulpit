@@ -268,6 +268,7 @@ import {
   fuseRankings,
   hybridSearch,
   type EmbeddingBatch,
+  type EmbeddingDimensionMismatch,
   type EmbeddingMismatch,
   type BranchRequest,
   type FusedHit,
@@ -1603,7 +1604,11 @@ export type _HybridSearch = Assert<
 export type _EmbedPending = Assert<
   Equals<
     ReturnType<typeof embedPending<string, StoreFailure, Transaction>>,
-    Effect.Effect<EmbeddingBatch, StoreFailure | EmbeddingMismatch, Transaction>
+    Effect.Effect<
+      EmbeddingBatch,
+      StoreFailure | EmbeddingMismatch | EmbeddingDimensionMismatch,
+      Transaction
+    >
   >
 >;
 

@@ -405,10 +405,45 @@ export const hybridSearch =
 // ── Embeddings ────────────────────────────────────────────────────────
 
 /**
- * The embedding queue and vector column an application supplies (the apps'
- * `embedding` job table and the document table's nullable `embedding`
- * column). A store seam: no policy, never opens a transaction, fails only
- * with its `E`. See docs/seams.md.
+ * The model a vector came from: its exact id (`embed-v4.0`), the provider
+ * that served it (the same model through another gateway can differ), its
+ * dimensions and, for a model that has one, its input type
+ * (`search_document`). Vectors from two models are not comparable, so a
+ * vector is stored with its model and only the configured model's vectors
+ * are ranked or count as embedded.
+ *
+ * @since 0.4.0
+ */
+export const EmbeddingModel = Schema.Struct({
+  model: Schema.String,
+  provider: Schema.String,
+  dimensions: Schema.Int.check(Schema.isGreaterThan(0)),
+  inputType: Schema.optionalKey(Schema.String),
+});
+/**
+ * The {@link EmbeddingModel} shape.
+ *
+ * @since 0.4.0
+ */
+export type EmbeddingModel = typeof EmbeddingModel.Type;
+
+/**
+ * Whether two models' vectors are comparable: the same model, provider,
+ * dimensions and input type.
+ *
+ * @since 0.4.0
+ */
+export const sameEmbeddingModel = (a: EmbeddingModel, b: EmbeddingModel): boolean =>
+  a.model === b.model &&
+  a.provider === b.provider &&
+  a.dimensions === b.dimensions &&
+  a.inputType === b.inputType;
+
+/**
+ * The embedding queue and vector table an application supplies (the apps'
+ * `embedding` job table and a vector per document, stored with the model
+ * that made it). A store seam: no policy, never opens a transaction, fails
+ * only with its `E`. See docs/seams.md.
  *
  * @since 0.1.0
  */
@@ -416,26 +451,37 @@ export interface EmbeddingStore<E, R> {
   /** Queue a document for embedding (an outbox row the caller's transaction writes); idempotent. */
   readonly enqueue: (hash: DocumentHash) => Effect.Effect<void, E, R>;
   /**
-   * Up to `limit` documents with no vector yet, oldest first: the queued
-   * ones and, for the sweep, any stored document whose vector is still
-   * `NULL`. One bounded read (`LIMIT $limit`).
+   * Up to `limit` documents with no vector from `model` yet, oldest first:
+   * the queued ones and, for the sweep, any stored document whose vector is
+   * missing or came from another model (another id, provider, dimensions or
+   * input type), so changing the configured model re-embeds every document.
+   * One bounded read (`LIMIT $limit`).
    */
-  readonly pending: (limit: number) => Effect.Effect<ReadonlyArray<DocumentHash>, E, R>;
-  /** Write each document's vector and dequeue it, in one statement. */
+  readonly pending: (
+    limit: number,
+    model: EmbeddingModel,
+  ) => Effect.Effect<ReadonlyArray<DocumentHash>, E, R>;
+  /**
+   * Write each document's vector with its model and the time (replacing an
+   * older model's vector) and dequeue it, in one statement.
+   */
   readonly write: (
     vectors: ReadonlyArray<{ readonly hash: DocumentHash; readonly vector: ReadonlyArray<number> }>,
+    model: EmbeddingModel,
   ) => Effect.Effect<void, E, R>;
   /** Dequeue documents that can no longer be embedded (missing, or with no text). */
   readonly discard: (hashes: ReadonlyArray<DocumentHash>) => Effect.Effect<void, E, R>;
 }
 
 /**
- * The embedding model an application supplies: one call for a batch of
- * texts, one vector per text, in order.
+ * The embedding model an application supplies: which model it is, and one
+ * call for a batch of texts, one vector per text, in order.
  *
  * @since 0.1.0
  */
 export interface Embedder<E, R> {
+  /** The model `embed` runs; stored with every vector it makes. */
+  readonly model: EmbeddingModel;
   readonly embed: (
     texts: ReadonlyArray<string>,
   ) => Effect.Effect<ReadonlyArray<ReadonlyArray<number>>, E, R>;
@@ -452,6 +498,21 @@ export class EmbeddingMismatch extends Schema.TaggedError<
   EmbeddingMismatch,
   { readonly brand: unique symbol }
 >()("EmbeddingMismatch", { expected: Schema.Finite, received: Schema.Finite }) {}
+
+/**
+ * The embedder answered with a vector whose length isn't its model's
+ * `dimensions`. Nothing of the batch is written.
+ *
+ * @since 0.4.0
+ */
+export class EmbeddingDimensionMismatch extends Schema.TaggedError<
+  EmbeddingDimensionMismatch,
+  { readonly brand: unique symbol }
+>()("EmbeddingDimensionMismatch", {
+  model: Schema.String,
+  expected: Schema.Finite,
+  received: Schema.Finite,
+}) {}
 
 /**
  * The document store with embedding enqueued on a document's first insert:
@@ -494,20 +555,28 @@ export interface EmbeddingBatch {
 }
 
 /**
- * Embed one batch of pending documents: one `pending` read, one `getMany`,
- * one embedder call and one `write` (`PERF-DB-001`). A pending hash whose
- * document is missing, or whose `text` is none, is discarded rather than
- * retried forever. Fails {@link EmbeddingMismatch} (writing nothing) when
- * the embedder answers with the wrong number of vectors, else with the
- * stores' and the embedder's `E`.
+ * Embed one batch of pending documents: one `pending` read for the
+ * embedder's model, one `getMany`, one embedder call and one `write`
+ * (`PERF-DB-001`), each vector stored with its model. A document whose
+ * vector came from another model is pending again, so a model change
+ * re-embeds the corpus batch by batch. A pending hash whose document is
+ * missing, or whose `text` is none, is discarded rather than retried
+ * forever. Fails {@link EmbeddingMismatch} when the embedder answers with
+ * the wrong number of vectors and {@link EmbeddingDimensionMismatch} when a
+ * vector's length isn't the model's dimensions, writing nothing either way;
+ * else with the stores' and the embedder's `E`.
  *
  * @since 0.1.0
  */
 export const embedPending = <Document, E, R>(
   pipeline: EmbeddingPipeline<Document, E, R>,
-): Effect.Effect<EmbeddingBatch, E | EmbeddingMismatch, R> =>
+): Effect.Effect<EmbeddingBatch, E | EmbeddingMismatch | EmbeddingDimensionMismatch, R> =>
   Effect.gen(function* () {
-    const hashes = yield* pipeline.embeddings.pending(bounded(Option.some(pipeline.batchSize)));
+    const model = pipeline.embedder.model;
+    const hashes = yield* pipeline.embeddings.pending(
+      bounded(Option.some(pipeline.batchSize)),
+      model,
+    );
     if (!Arr.isReadonlyArrayNonEmpty(hashes)) return { embedded: 0, discarded: 0 };
     const found = yield* pipeline.documents.getMany(hashes);
     const textOf = (hash: DocumentHash) => Option.flatMap(HashMap.get(found, hash), pipeline.text);
@@ -521,8 +590,17 @@ export const embedPending = <Document, E, R>(
     if (vectors.length !== texts.length) {
       return yield* new EmbeddingMismatch({ expected: texts.length, received: vectors.length });
     }
+    const wrong = Arr.findFirst(vectors, (vector) => vector.length !== model.dimensions);
+    if (Option.isSome(wrong)) {
+      return yield* new EmbeddingDimensionMismatch({
+        model: model.model,
+        expected: model.dimensions,
+        received: wrong.value.length,
+      });
+    }
     yield* pipeline.embeddings.write(
       Arr.zipWith(texts, vectors, ({ hash }, vector) => ({ hash, vector })),
+      model,
     );
     return { embedded: texts.length, discarded: skipped.length };
   }).pipe(Effect.withSpan("search.embedPending"));
@@ -537,7 +615,7 @@ export const embedPending = <Document, E, R>(
 export const sweepEmbeddings = <Document, E, R>(
   pipeline: EmbeddingPipeline<Document, E, R>,
   maxBatches: number,
-): Effect.Effect<EmbeddingBatch, E | EmbeddingMismatch, R> =>
+): Effect.Effect<EmbeddingBatch, E | EmbeddingMismatch | EmbeddingDimensionMismatch, R> =>
   Effect.gen(function* () {
     const total = yield* Ref.make<EmbeddingBatch>({ embedded: 0, discarded: 0 });
     yield* embedPending(pipeline).pipe(

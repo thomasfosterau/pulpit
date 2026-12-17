@@ -5,7 +5,8 @@
  * oldest first, `write` storing each vector and dequeuing it in one
  * statement, and `discard` dequeuing. Beyond the fake, `pending` also hands
  * the sweep a stored document with no vector and no queue row, and a
- * discarded one never again until it is enqueued anew.
+ * discarded one never again until it is enqueued anew. A model change makes
+ * every document with an older model's vector pending, on both.
  *
  * The fixture stores vectors as `double precision[]`, so the suite needs no
  * extension (CI's `postgres:17` has no pgvector); the pgvector form's SQL is
@@ -13,6 +14,7 @@
  */
 
 import type { DocumentHash } from "@thomasfosterau/pulpit/Documents";
+import type { EmbeddingModel } from "@thomasfosterau/pulpit/Search";
 import { makeInMemoryEmbeddingStore } from "@thomasfosterau/pulpit/testing";
 import * as Table from "@thomasfosterau/effect-orm/Table";
 import * as Arr from "effect/Array";
@@ -36,6 +38,9 @@ const docs = makeDocumentStore({
 const store = makeEmbeddingStore({ tables: embeddings, documents, client: Db });
 const memory = makeInMemoryEmbeddingStore();
 
+const model: EmbeddingModel = { model: "embed-test", provider: "test", dimensions: 3 };
+const next: EmbeddingModel = { ...model, model: "embed-test-2", inputType: "document" };
+
 let hashes: ReadonlyArray<DocumentHash> = [];
 
 beforeAll(() =>
@@ -58,7 +63,8 @@ const both = <A, E>(fromSql: Effect.Effect<A, E, Db>, fromMemory: Effect.Effect<
   });
 
 const enqueueBoth = (hash: string) => both(store.enqueue(hash), memory.enqueue(hash));
-const pendingBoth = (limit: number) => both(store.pending(limit), memory.pending(limit));
+const pendingBoth = (limit: number, by: EmbeddingModel = model) =>
+  both(store.pending(limit, by), memory.pending(limit, by));
 
 describe("EmbeddingStore over PostgreSQL agrees with the in-memory store", () => {
   it.live("enqueue is idempotent, and pending is the queue oldest first, at most limit", () =>
@@ -80,7 +86,7 @@ describe("EmbeddingStore over PostgreSQL agrees with the in-memory store", () =>
       Effect.gen(function* () {
         const [a = "", b = ""] = hashes;
         const written = [{ hash: a, vector: [0.5, -1, 2e-3] }];
-        yield* both(store.write(written), memory.write(written));
+        yield* both(store.write(written, model), memory.write(written, model));
         yield* enqueueBoth(a);
         const pending = yield* pendingBoth(10);
         expect(pending.sql).toEqual(pending.memory);
@@ -108,6 +114,38 @@ describe("EmbeddingStore over PostgreSQL agrees with the in-memory store", () =>
       expect(pending.sql).toEqual(pending.memory);
     }),
   );
+
+  it.live("a new model makes an older model's vector pending, until it is re-embedded", () =>
+    Effect.gen(function* () {
+      const [a = "", , c = ""] = hashes;
+      const pending = yield* pendingBoth(10, next);
+      expect(pending.sql).toEqual(pending.memory);
+      expect(pending.sql).toEqual([c, a]);
+      yield* both(
+        store.write([{ hash: a, vector: [1, 2, 3] }], next),
+        memory.write([{ hash: a, vector: [1, 2, 3] }], next),
+      );
+      const after = yield* pendingBoth(10, next);
+      expect(after.sql).toEqual(after.memory);
+      expect(after.sql).toEqual([c]);
+      const stored = yield* run(
+        Effect.gen(function* () {
+          const db = yield* Db;
+          return yield* db.sql<{
+            readonly model: string;
+            readonly input_type: unknown;
+          }>`SELECT model, input_type FROM ${db.sql(Table.qualifiedName(embeddings.vectors))}`;
+        }),
+      );
+      expect(stored).toEqual([{ model: "embed-test-2", input_type: "document" }]);
+      // Back on the first model, a's vector is stale again.
+      expect(yield* run(store.pending(10, model))).toEqual([c, a]);
+      yield* both(
+        store.write([{ hash: a, vector: [0.5, -1, 2e-3] }], model),
+        memory.write([{ hash: a, vector: [0.5, -1, 2e-3] }], model),
+      );
+    }),
+  );
 });
 
 describe("the sweep (beyond the in-memory fake)", () => {
@@ -118,13 +156,13 @@ describe("the sweep (beyond the in-memory fake)", () => {
         const [, b = "", c = ""] = hashes;
         // c is queued, b was discarded, and d is stored but never enqueued.
         const { hash: d } = yield* run(docs.put({ text: "delta" }));
-        expect(yield* run(store.pending(10))).toEqual([c, d]);
+        expect(yield* run(store.pending(10, model))).toEqual([c, d]);
         yield* run(store.discard([d]));
-        expect(yield* run(store.pending(10))).toEqual([c]);
+        expect(yield* run(store.pending(10, model))).toEqual([c]);
         // Enqueued anew, a discarded document is pending again.
         yield* run(store.enqueue(b));
-        expect(yield* run(store.pending(10))).toEqual([c, b]);
-        expect(yield* run(store.pending(0))).toEqual([]);
+        expect(yield* run(store.pending(10, model))).toEqual([c, b]);
+        expect(yield* run(store.pending(0, model))).toEqual([]);
       }),
   );
 
@@ -137,7 +175,7 @@ describe("the sweep (beyond the in-memory fake)", () => {
           yield* db.sql`DELETE FROM ${db.sql(Table.qualifiedName(documents))} WHERE hash IN (decode(${a}, 'hex'), decode(${c}, 'hex'))`;
         }),
       );
-      expect(yield* run(store.pending(10))).not.toContain(c);
+      expect(yield* run(store.pending(10, model))).not.toContain(c);
       const vectors = yield* run(
         Effect.gen(function* () {
           const db = yield* Db;

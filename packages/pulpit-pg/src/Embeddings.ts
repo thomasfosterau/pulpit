@@ -5,10 +5,14 @@
  * `EmbeddingStore`) on PostgreSQL: the embedding
  * queue and the vectors of one document family (`./Documents`). The
  * vectors live in a table of their own, keyed by the document's hash, so
- * the document table stays as `./Documents` builds it. The vector column is
- * pgvector's `vector(n)` (what a vector `SearchBranch` ranks with `<=>`) or,
- * for a database without the extension, `double precision[]`. Every call
- * runs in the caller's transaction.
+ * the document table stays as `./Documents` builds it, and each vector is
+ * stored with the model that made it. The vector column is pgvector's
+ * `vector` with no fixed dimensions, so a model change of dimensions needs
+ * no migration and the old model's vectors stay until they are re-embedded;
+ * a vector `SearchBranch` ranks only the configured model's rows
+ * (`modelMatches`), served by a partial HNSW index per model
+ * (`makeModelIndex`). For a database without the extension the column is
+ * `double precision[]`. Every call runs in the caller's transaction.
  *
  * @since 0.0.0
  */
@@ -18,8 +22,10 @@ import type * as Table from "@thomasfosterau/effect-orm/Table";
 import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import * as Column from "@thomasfosterau/effect-orm-pg/Column";
 import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
+import * as Expr from "@thomasfosterau/effect-orm/Expr";
+import * as Pgvector from "@thomasfosterau/effect-orm-pg/Pgvector";
 import { DocumentHash } from "@thomasfosterau/pulpit/Documents";
-import type { EmbeddingStore } from "@thomasfosterau/pulpit/Search";
+import type { EmbeddingModel, EmbeddingStore } from "@thomasfosterau/pulpit/Search";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -27,18 +33,17 @@ import type { DocumentTable } from "./Documents.ts";
 import type { ClientKey, StoreError } from "./internal/client.ts";
 import { selectRows } from "./internal/query.ts";
 import { rawOf } from "./internal/raw.ts";
-import { refOf, timestamptz } from "./internal/tree.ts";
+import { exprOf, refOf, timestamptz } from "./internal/tree.ts";
 
 /**
- * How a vector is stored: pgvector's `vector(dimensions)` (declare
- * effect-orm-pg's `Pgvector.extension` in the application's database), or
+ * How a vector is stored: pgvector's `vector`, with no fixed dimensions
+ * (declare effect-orm-pg's `Pgvector.extension` in the application's
+ * database, and a {@link makeModelIndex} per model searched), or
  * `double precision[]`.
  *
  * @since 0.0.0
  */
-export type VectorKind =
-  | { readonly kind: "pgvector"; readonly dimensions: number }
-  | { readonly kind: "float8" };
+export type VectorKind = { readonly kind: "pgvector" } | { readonly kind: "float8" };
 
 /**
  * Build one document family's embedding tables, both keyed by the
@@ -47,7 +52,10 @@ export type VectorKind =
  * - `queue` (`${name}_queue`): `hash`, `queued_at` (`DEFAULT now()`) and
  *   `discarded_at` (nullable: a document `discard` gave up on, never handed
  *   out again until it is enqueued anew), indexed on `queued_at`;
- * - `vectors` (`${name}_vector`): `hash` and `embedding`, of `vector`'s kind.
+ * - `vectors` (`${name}_vector`): `hash`, `embedding` (of `vector`'s kind),
+ *   and the model that made it: `model`, `provider`, `dimensions`,
+ *   `input_type` (nullable) and `embedded_at`, indexed on
+ *   `(model, provider, dimensions)`.
  *
  * Declare `group` in the application's `Database.make`.
  *
@@ -65,7 +73,7 @@ export type VectorKind =
  *   schema,
  *   name: "block_embedding",
  *   documents: documents.table,
- *   vector: { kind: "pgvector", dimensions: 1536 },
+ *   vector: { kind: "pgvector" },
  * });
  * strictEqual(Table.getName(embeddings.queue), "block_embedding_queue");
  * ```
@@ -92,8 +100,13 @@ export const makeEmbeddingTables = (options: {
     hashId: hash(),
     embedding:
       options.vector.kind === "pgvector"
-        ? Column.vector({ dimensions: options.vector.dimensions })
+        ? Column.custom("vector", Schema.String, { dependsOn: [Pgvector.extension] })
         : Column.doublePrecision().array(),
+    model: Column.text().named("model"),
+    provider: Column.text().named("provider"),
+    dimensions: Column.integer().named("dimensions"),
+    inputType: Column.text().named("input_type").nullable(),
+    embeddedAt: timestamptz().named("embedded_at").defaultSql("now()"),
   });
   return {
     vector: options.vector,
@@ -103,6 +116,11 @@ export const makeEmbeddingTables = (options: {
       queue,
       vectors,
       Index.make(`${options.name}_queue_queued_at`, queue, [queue.queuedAt]),
+      Index.make(`${options.name}_vector_model`, vectors, [
+        exprOf(vectors, "model"),
+        exprOf(vectors, "provider"),
+        exprOf(vectors, "dimensions"),
+      ]),
     ),
   };
 };
@@ -113,6 +131,47 @@ export const makeEmbeddingTables = (options: {
  * @since 0.0.0
  */
 export type EmbeddingTables = ReturnType<typeof makeEmbeddingTables>;
+
+/**
+ * The condition that a vector row came from `model`: its id, provider,
+ * dimensions and input type. A vector `SearchBranch` puts it in its
+ * `WHERE`, so one ranking never mixes models and a document whose vector
+ * is from an earlier model is left to the other branches until it is
+ * re-embedded.
+ *
+ * @since 0.0.0
+ */
+export const modelMatches = (tables: EmbeddingTables, model: EmbeddingModel) =>
+  Expr.and(
+    Expr.eq(exprOf(tables.vectors, "model"), model.model),
+    Expr.eq(exprOf(tables.vectors, "provider"), model.provider),
+    Expr.eq(exprOf(tables.vectors, "dimensions"), model.dimensions),
+    model.inputType === undefined
+      ? Expr.isNull(exprOf(tables.vectors, "inputType"))
+      : Expr.eq(exprOf(tables.vectors, "inputType"), model.inputType),
+  );
+
+/**
+ * A partial HNSW index over one model's vectors, cast to its dimensions
+ * (`(embedding::vector(n))`, which pgvector needs to index), for the
+ * `distance` the vector branch orders by. Declare one per model the
+ * application searches, beside {@link makeEmbeddingTables}'s `group`; the
+ * branch orders by the same cast, under {@link modelMatches}.
+ *
+ * @since 0.0.0
+ */
+export const makeModelIndex = <const N extends string>(
+  name: N,
+  tables: EmbeddingTables,
+  model: EmbeddingModel,
+  distance: Pgvector.Distance,
+) =>
+  Pgvector.hnsw(
+    name,
+    tables.vectors,
+    Expr.cast(exprOf(tables.vectors, "embedding"), Column.vector({ dimensions: model.dimensions })),
+    { distance, where: modelMatches(tables, model) },
+  );
 
 const decodeHashes = Schema.decodeUnknownEffect(Schema.Array(DocumentHash));
 
@@ -136,11 +195,12 @@ export const vectorLiteral = (kind: VectorKind, values: ReadonlyArray<number>): 
  * - `enqueue(hash)` inserts the queue row unless the document already has a
  *   vector, and requeues a discarded one (`ON CONFLICT (hash) DO UPDATE …
  *   WHERE discarded_at IS NOT NULL`): idempotent.
- * - `pending(limit)` is one read: the queued, undiscarded hashes oldest
- *   first, then, for the sweep, stored documents with no vector and no queue
- *   row, by hash; at most `limit`.
- * - `write(vectors)` is one statement: it upserts each vector and deletes its
- *   queue row (a CTE).
+ * - `pending(limit, model)` is one read: the queued, undiscarded hashes
+ *   oldest first, then, for the sweep, stored documents with no queue row
+ *   and no vector from `model` (none, or another model's), by hash; at most
+ *   `limit`.
+ * - `write(vectors, model)` is one statement: it upserts each vector with
+ *   its model and `embedded_at = now()` and deletes its queue row (a CTE).
  * - `discard(hashes)` marks each queue row discarded (inserting one for a
  *   swept document), so `pending` never hands it out again.
  *
@@ -170,6 +230,10 @@ export const makeEmbeddingStore = <I>(config: {
       queuedAt: raw.column(refOf(tables.queue, "queuedAt")),
       discardedAt: raw.column(refOf(tables.queue, "discardedAt")),
       vectorHash: raw.column(refOf(tables.vectors, "hashId")),
+      vectorModel: raw.column(refOf(tables.vectors, "model")),
+      vectorProvider: raw.column(refOf(tables.vectors, "provider")),
+      vectorDimensions: raw.column(refOf(tables.vectors, "dimensions")),
+      vectorInputType: raw.column(refOf(tables.vectors, "inputType")),
       documentHash: raw.column(refOf(documents, "hashId")),
     };
   });
@@ -186,7 +250,7 @@ export const makeEmbeddingStore = <I>(config: {
               WHERE ${n.discardedAt} IS NOT NULL`;
           })
         : Effect.void,
-    pending: (limit) =>
+    pending: (limit, model) =>
       limit < 1
         ? Effect.succeed([])
         : Effect.gen(function* () {
@@ -198,7 +262,13 @@ export const makeEmbeddingStore = <I>(config: {
                 UNION ALL
                 SELECT encode(${n.documentHash}, 'hex'), 1, NULL
                 FROM ${n.documents}
-                WHERE NOT EXISTS (SELECT 1 FROM ${n.vectors} WHERE ${n.vectorHash} = ${n.documentHash})
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM ${n.vectors} WHERE ${n.vectorHash} = ${n.documentHash}
+                      AND ${n.vectorModel} = ${model.model}
+                      AND ${n.vectorProvider} = ${model.provider}
+                      AND ${n.vectorDimensions} = ${model.dimensions}
+                      AND ${n.vectorInputType} IS NOT DISTINCT FROM ${model.inputType ?? null}
+                  )
                   AND NOT EXISTS (SELECT 1 FROM ${n.queue} WHERE ${n.queueHash} = ${n.documentHash})
               ) pending
               ORDER BY arm, at, hash
@@ -207,7 +277,7 @@ export const makeEmbeddingStore = <I>(config: {
             );
             return yield* Effect.orDie(decodeHashes(Arr.map(rows, (row) => row.hash)));
           }),
-    write: (written) => {
+    write: (written, model) => {
       const rows = Arr.filter(written, ({ hash }) => isHash(hash));
       if (!Arr.isReadonlyArrayNonEmpty(rows)) return Effect.void;
       return Effect.gen(function* () {
@@ -220,12 +290,15 @@ export const makeEmbeddingStore = <I>(config: {
             rows,
             ({ hash, vector: components }) =>
               n.raw
-                .sql`(decode(${hash}, 'hex'), ${vectorLiteral(tables.vector, components)}::${n.raw.sql.literal(cast)})`,
+                .sql`(decode(${hash}, 'hex'), ${vectorLiteral(tables.vector, components)}::${n.raw.sql.literal(cast)}, ${model.model}, ${model.provider}, ${model.dimensions}, ${model.inputType ?? null}::text, now())`,
           ),
         );
         yield* n.raw.sql`WITH written AS (
-            INSERT INTO ${n.vectors} (hash, embedding) VALUES ${values}
-            ON CONFLICT (hash) DO UPDATE SET embedding = EXCLUDED.embedding
+            INSERT INTO ${n.vectors} (hash, embedding, model, provider, dimensions, input_type, embedded_at)
+            VALUES ${values}
+            ON CONFLICT (hash) DO UPDATE SET embedding = EXCLUDED.embedding, model = EXCLUDED.model,
+              provider = EXCLUDED.provider, dimensions = EXCLUDED.dimensions,
+              input_type = EXCLUDED.input_type, embedded_at = EXCLUDED.embedded_at
             RETURNING hash
           )
           DELETE FROM ${n.queue} WHERE ${n.queueHash} IN (SELECT hash FROM written)`;
