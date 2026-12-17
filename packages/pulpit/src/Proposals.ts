@@ -648,6 +648,29 @@ export interface ProposalsDefinition<Resource, E, R> {
    * it is stored. Omitted, submissions are unthrottled.
    */
   readonly budget?: BoundBudget<E, R>;
+  /**
+   * Run after an accept appends its version and closes the proposal, in the
+   * same transaction, so a failure rolls the accept back. For what the
+   * application keeps about an accepted proposal, such as the AI
+   * contribution records `./Translation`'s `recordAcceptedTranslation`
+   * writes.
+   *
+   * @since 0.4.0
+   */
+  readonly onAccept?: (accepted: AcceptedProposal) => Effect.Effect<void, E, R>;
+}
+
+/**
+ * An accepted proposal, as {@link ProposalsDefinition.onAccept} receives it:
+ * the row as it was pending, the version the accept wrote, and the account
+ * that accepted it.
+ *
+ * @since 0.4.0
+ */
+export interface AcceptedProposal {
+  readonly proposal: ProposalRow;
+  readonly version: bigint;
+  readonly reviewerId: string;
 }
 
 /**
@@ -997,6 +1020,13 @@ export const defineProposals = <Resource, E, R>(
       proposedBy: Option.some(row.authorId),
     });
     yield* close(id, "accepted", account.id, options.note, Option.some(written.version));
+    if (definition.onAccept !== undefined) {
+      yield* definition.onAccept({
+        proposal: row,
+        version: written.version,
+        reviewerId: account.id,
+      });
+    }
     return written;
   });
 

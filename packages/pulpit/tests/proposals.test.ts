@@ -17,6 +17,7 @@
 
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -30,6 +31,7 @@ import {
   InvalidProposalPatch,
   PROPOSAL_FORBIDDEN_KEYS,
   validateProposalPatch,
+  type AcceptedProposal,
 } from "../src/Proposals.ts";
 import {
   defineLocaleLevel,
@@ -270,6 +272,7 @@ describe("defineProposals — the operations", () => {
       toResource: (row: LeafRow) => row,
     });
     const store = makeInMemoryProposalStore({ chain, leaves });
+    const accepted: Array<AcceptedProposal> = [];
     const ops = defineProposals({
       type: "pages",
       target,
@@ -281,6 +284,10 @@ describe("defineProposals — the operations", () => {
       canPropose: () => true,
       attributes: ["title", "body"],
       decode: decodeStrings,
+      onAccept: (event) =>
+        Effect.sync(() => {
+          accepted.push(event);
+        }),
     });
     const actAs = <A, E>(who: Who, effect: Effect.Effect<A, E>) =>
       Effect.suspend(() => {
@@ -303,7 +310,7 @@ describe("defineProposals — the operations", () => {
         actAs(who, ops.submit({ targetId, patch, rationale: Option.some("typo") })),
         (value) => value.id,
       );
-    return { chain, store, target, ops, actAs, page, propose };
+    return { chain, store, target, ops, actAs, page, propose, accepted };
   };
 
   it.effect("submit stamps the head as the base and stores the patch as submitted", () =>
@@ -393,11 +400,15 @@ describe("defineProposals — the operations", () => {
     "accept appends through the target's update as the acceptor, with the proposer as proposedBy",
     () =>
       Effect.gen(function* () {
-        const { chain, store, ops, actAs, page, propose } = setup();
+        const { chain, store, ops, actAs, page, propose, accepted } = setup();
         const id = yield* page("public");
         const proposal = yield* propose(id, { title: "Better" });
         const written = yield* actAs(member, ops.accept(proposal, { note: Option.some("thanks") }));
         expect(written).toEqual({ id, version: 1n });
+        // onAccept sees the proposal as it was pending, the version and the acceptor.
+        expect(
+          Arr.map(accepted, (event) => [event.proposal.id, event.version, event.reviewerId]),
+        ).toEqual([[proposal, 1n, member.id]]);
         const appended = chain.rows().at(-1);
         expect(appended).toMatchObject({
           action: "update",

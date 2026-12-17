@@ -8,6 +8,8 @@
  * - The disclosure roll-up picks the IETF mode per reader locale.
  * - The translation sweep's direct landing records one `translated`
  *   contribution per landed locale, at the version it wrote.
+ * - An accepted bot proposal records its machine locales, reviewed by the
+ *   acceptor and dated when submitted.
  *
  * @module tests/contributions
  */
@@ -30,7 +32,8 @@ import {
   type Scope,
 } from "../src/Contributions.ts";
 import { makeInMemoryContributionStore, makeInMemoryVersionChain } from "../src/testing.ts";
-import { defineTranslation } from "../src/Translation.ts";
+import type { ProposalRow } from "../src/Proposals.ts";
+import { defineTranslation, recordAcceptedTranslation } from "../src/Translation.ts";
 import { defineVersionChain, type ChainState } from "../src/VersionChain.ts";
 import { showValue } from "./fixtures.ts";
 
@@ -281,6 +284,98 @@ describe("the translation sweep", () => {
       expect(disclosure(yield* contributions.at("n-1", 1n), { locale: "fr" }).mode).toBe(
         "machine-generated",
       );
+    }),
+  );
+});
+
+const submittedAt = DateTime.toDateUtc(DateTime.makeUnsafe(1000));
+
+const proposalOf = (locales: ProposalRow["locales"]): ProposalRow => ({
+  id: "p-1",
+  targetId: "n-1",
+  targetType: "pages",
+  authorId: "u-bot",
+  patch: {},
+  locales,
+  rationale: Option.some("machine translation"),
+  baseVersion: 0n,
+  status: "pending",
+  submittedAt,
+  decidedAt: Option.none(),
+  decidedBy: Option.none(),
+  decisionNote: Option.none(),
+  appliedVersion: Option.none(),
+});
+
+const machine = (title: string) => ({
+  title,
+  derivedFrom: "en",
+  derivedFromVersion: "0",
+  derivation: "machine",
+});
+
+describe("an accepted translation proposal", () => {
+  it.effect("records each machine locale, reviewed by the acceptor, dated when submitted", () =>
+    Effect.gen(function* () {
+      const { chain, store, contributions } = fixture();
+      yield* chain.create({
+        id: Option.some("n-1"),
+        state: { slug: "a" },
+        locales: { en: { title: "Hello" } },
+        actorId: Option.none(),
+      });
+      const fr = machine("Bonjour");
+      const de = {
+        title: "Hallo",
+        derivedFrom: "en",
+        derivedFromVersion: "0",
+        derivation: "human",
+      };
+      yield* chain.update({ id: "n-1", patch: {}, locales: { fr, de }, actorId: Option.none() });
+      const onAccept = recordAcceptedTranslation({
+        contributions,
+        agentOf: (proposal) =>
+          Effect.succeed(proposal.authorId === "u-bot" ? Option.some(agent) : Option.none()),
+      });
+      yield* onAccept({
+        proposal: proposalOf(Option.some({ fr, de })),
+        version: 1n,
+        reviewerId: "u-editor",
+      });
+      expect(
+        Arr.map(store.contributions(), ({ version, scope, at }) => ({ version, scope, at })),
+      ).toEqual([{ version: 1n, scope: { _tag: "Locale", locale: "fr" }, at: submittedAt }]);
+      const [only] = yield* contributions.at("n-1", 1n);
+      expect(only?.review).toMatchObject({ state: "reviewed", by: Option.some("u-editor") });
+      expect(disclosure(yield* contributions.at("n-1", 1n), { locale: "fr" }).mode).toBe(
+        "ai-originated",
+      );
+    }),
+  );
+
+  it.effect("records nothing without an agent or a machine locale", () =>
+    Effect.gen(function* () {
+      const { store, contributions } = fixture();
+      const none = recordAcceptedTranslation({
+        contributions,
+        agentOf: () => Effect.succeedNone,
+      });
+      yield* none({
+        proposal: proposalOf(Option.some({ fr: machine("Bonjour") })),
+        version: 1n,
+        reviewerId: "u-editor",
+      });
+      const some = recordAcceptedTranslation({
+        contributions,
+        agentOf: () => Effect.succeedSome(agent),
+      });
+      yield* some({ proposal: proposalOf(Option.none()), version: 1n, reviewerId: "u-editor" });
+      yield* some({
+        proposal: proposalOf(Option.some({ fr: { title: "Bonjour" } })),
+        version: 1n,
+        reviewerId: "u-editor",
+      });
+      expect(store.contributions()).toEqual([]);
     }),
   );
 });
