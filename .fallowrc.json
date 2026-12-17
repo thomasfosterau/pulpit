@@ -22,6 +22,7 @@
     "packages/pulpit/src/Discovery.ts",
     "packages/pulpit/src/Relations.ts",
     "packages/pulpit/src/Translation.ts",
+    "packages/pulpit/src/Contributions.ts",
     "packages/pulpit/src/Notifications.ts",
     "packages/pulpit/src/ReferenceImport.ts",
     "packages/pulpit/src/Blobs.ts",

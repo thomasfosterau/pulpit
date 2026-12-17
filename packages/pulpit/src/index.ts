@@ -211,6 +211,13 @@ export * as Relations from "./Relations.ts";
 export * as Translation from "./Translation.ts";
 
 /**
+ * AI contribution records: which model did what to which version, locale,
+ * field or passage, their reviews, the disclosure roll-up and PROV-O JSON-LD
+ * (`defineContributions`, `disclosure`, `toJsonLd`).
+ */
+export * as Contributions from "./Contributions.ts";
+
+/**
  * Notifications: an outbox of content events written in the triggering
  * write's transaction, a fan-out gated on each subject's read, mute and
  * block and per-account preferences, an inbox, and a delivery seam
