@@ -42,8 +42,10 @@
  *   entry, an eviction wins a tie in every locale, and `delete`, which raises
  *   the generation, evicts every locale with one conditional write. An id's
  *   unlocalised entry is the generation key's own value, exactly as before.
- * - **Never fails.** A KV failure reads as a miss and skips a write: the
- *   cache is an optimisation, and the store stays the source of truth.
+ * - **Fills best-effort, evictions loud.** A KV failure reads as a miss and
+ *   skips a value fill. A write-path tombstone retries three times with
+ *   exponential backoff, then fails {@link CacheEvictionFailed}: a lost eviction can
+ *   disclose a resource its writer has just hidden (`CACHE-AUTH-005`).
  *
  * The KV seam is the application's (a Durable Object, Redis, a SQL table):
  * nothing here imports a platform. Workers KV alone has no conditional
@@ -58,6 +60,7 @@
 
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type { ResourceCacheSeam } from "./Subtype.ts";
 
@@ -97,6 +100,22 @@ export interface VersionedKv<E, R> {
     ttlSeconds: number,
   ) => Effect.Effect<boolean, E, R>;
 }
+
+/**
+ * A write-path tombstone failed after three retries. `key` is the exact KV key and
+ * `version` the resource version the eviction speaks for; `cause` is the KV's
+ * last failure. Value fills and the read path remain best-effort.
+ *
+ * @since 0.4.0
+ */
+export class CacheEvictionFailed extends Schema.TaggedError<
+  CacheEvictionFailed,
+  { readonly brand: unique symbol }
+>()("CacheEvictionFailed", {
+  key: Schema.String,
+  version: Schema.BigInt,
+  cause: Schema.Defect(),
+}) {}
 
 // ── The cache ─────────────────────────────────────────────────────────
 
@@ -152,6 +171,8 @@ export interface ResourceCache<Resource, R> extends ResourceCacheSeam<Resource, 
 
 const valueRank = (version: bigint) => version * 2n;
 
+const evictionRetrySchedule = Schedule.max([Schedule.exponential("50 millis"), Schedule.recurs(3)]);
+
 /**
  * The reference {@link ResourceCacheSeam} over a {@link VersionedKv}.
  *
@@ -199,19 +220,29 @@ export const makeResourceCache = <Resource, E, R>(
   // (UUIDs, slugs) never do.
   const localeKeyOf = (id: string, locale: string) => `${keyOf(id)}\u001f${locale}`;
 
+  const eviction = <A>(key: string, version: bigint, effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.retry(evictionRetrySchedule),
+      Effect.mapError((cause) => new CacheEvictionFailed({ key, version, cause })),
+    );
+
   /**
    * The conditional write at the entry's rank (`2·version`, plus one for a
-   * tombstone, so an eviction wins a tie), a KV failure skipped (the cache
-   * never fails). A tombstone carries the longer TTL.
+   * tombstone, so an eviction wins a tie). A value fill skips a KV failure; a
+   * tombstone retries and then fails `CacheEvictionFailed` and carries the
+   * longer TTL.
    */
-  const write = (id: string, version: bigint, value: Option.Option<Schema.Json>) =>
-    Effect.ignore(
-      kv.putIfNotBehind(
-        keyOf(id),
-        { version: version * 2n + (Option.isNone(value) ? 1n : 0n), value },
-        Option.isNone(value) ? tombstoneTtl : ttl,
-      ),
+  const write = (id: string, version: bigint, value: Option.Option<Schema.Json>) => {
+    const tombstone = Option.isNone(value);
+    const attempt = kv.putIfNotBehind(
+      keyOf(id),
+      { version: valueRank(version) + (tombstone ? 1n : 0n), value },
+      tombstone ? tombstoneTtl : ttl,
     );
+    return tombstone
+      ? Effect.asVoid(eviction(keyOf(id), version, attempt))
+      : Effect.ignore(attempt);
+  };
   const evict = (id: string, version: bigint) => write(id, version, Option.none());
 
   /**
@@ -219,7 +250,8 @@ export const makeResourceCache = <Resource, E, R>(
    * rank first (no value: the generation carries the rank alone, and an
    * eviction already at this version outranks it), then write the entry at
    * the same rank, a tombstone rank when it isn't serveable. Nothing is
-   * written to the entry when the generation is ahead, or its write failed.
+   * written to the entry when the generation is ahead. A fill skips either
+   * write's failure; each tombstone write retries before failing.
    */
   const setLocale = Effect.fnUntraced(function* (
     id: string,
@@ -227,22 +259,23 @@ export const makeResourceCache = <Resource, E, R>(
     version: bigint,
     encoded: Option.Option<Schema.Json>,
   ) {
-    const current = yield* Effect.orElseSucceed(
-      kv.putIfNotBehind(
-        keyOf(id),
-        { version: valueRank(version), value: Option.none() },
-        tombstoneTtl,
-      ),
-      () => false,
+    const tombstone = Option.isNone(encoded);
+    const generation = kv.putIfNotBehind(
+      keyOf(id),
+      { version: valueRank(version), value: Option.none() },
+      tombstoneTtl,
     );
+    const current = yield* tombstone
+      ? eviction(keyOf(id), version, generation)
+      : Effect.orElseSucceed(generation, () => false);
     if (!current) return;
-    yield* Effect.ignore(
-      kv.putIfNotBehind(
-        localeKeyOf(id, locale),
-        { version: valueRank(version) + (Option.isNone(encoded) ? 1n : 0n), value: encoded },
-        Option.isNone(encoded) ? tombstoneTtl : ttl,
-      ),
+    const key = localeKeyOf(id, locale);
+    const attempt = kv.putIfNotBehind(
+      key,
+      { version: valueRank(version) + (tombstone ? 1n : 0n), value: encoded },
+      tombstone ? tombstoneTtl : ttl,
     );
+    yield* tombstone ? Effect.asVoid(eviction(key, version, attempt)) : Effect.ignore(attempt);
   });
 
   const set = (id: string, resource: Resource, version: bigint, locale?: string) => {
@@ -254,6 +287,15 @@ export const makeResourceCache = <Resource, E, R>(
   };
 
   const read = (key: string) => Effect.orElseSucceed(kv.get(key), () => Option.none<KvEntry>());
+
+  const evictOnRead = (key: string, version: bigint) =>
+    Effect.ignore(
+      kv.putIfNotBehind(
+        key,
+        { version: valueRank(version) + 1n, value: Option.none() },
+        tombstoneTtl,
+      ),
+    );
 
   /** Serve a stored value, or evict it (with `evictIt`) when it no longer decodes or serves. */
   const serve = Effect.fnUntraced(function* (
@@ -274,7 +316,7 @@ export const makeResourceCache = <Resource, E, R>(
     const generation = yield* read(keyOf(id));
     if (Option.isNone(generation)) return Option.none<Resource>();
     if (locale === undefined) {
-      return yield* serve(generation.value, evict(id, generation.value.version / 2n));
+      return yield* serve(generation.value, evictOnRead(keyOf(id), generation.value.version / 2n));
     }
     // A locale entry speaks for the id only at the generation's own value rank.
     const entry = yield* read(localeKeyOf(id, locale));
@@ -282,16 +324,7 @@ export const makeResourceCache = <Resource, E, R>(
       return Option.none<Resource>();
     }
     const version = entry.value.version / 2n;
-    return yield* serve(
-      entry.value,
-      Effect.ignore(
-        kv.putIfNotBehind(
-          localeKeyOf(id, locale),
-          { version: valueRank(version) + 1n, value: Option.none() },
-          tombstoneTtl,
-        ),
-      ),
-    );
+    return yield* serve(entry.value, evictOnRead(localeKeyOf(id, locale), version));
   });
 
   return { set, delete: evict, get };

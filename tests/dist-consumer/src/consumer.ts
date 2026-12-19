@@ -295,6 +295,7 @@ import {
   type Tally,
 } from "@thomasfosterau/pulpit/Reactions";
 import {
+  type CacheEvictionFailed,
   makeResourceCache,
   type ResourceCache,
   type ResourceCacheOptions,
@@ -1555,7 +1556,11 @@ export type _PurgeBarrel = Assert<Equals<typeof Purge.definePurge, typeof define
 export type _PurgeOp = Assert<
   Equals<
     ReturnType<PurgeOps<StoreFailure, Transaction>["purge"]>,
-    Effect.Effect<PurgeReport, Unauthorized | Forbidden | NodeNotFound | StoreFailure, Transaction>
+    Effect.Effect<
+      PurgeReport,
+      Unauthorized | Forbidden | NodeNotFound | CacheEvictionFailed | StoreFailure,
+      Transaction
+    >
   >
 >;
 export type _PurgeReportBytes = Assert<Equals<PurgeReport["bytesLeft"], ReadonlyArray<string>>>;
@@ -1570,7 +1575,13 @@ export type _ErasureOp = Assert<
     ReturnType<AccountErasureOps<StoreFailure, Transaction>["erase"]>,
     Effect.Effect<
       ErasureSummary,
-      Unauthorized | Forbidden | TombstoneErasure | StaleVersion | VersionConflict | StoreFailure,
+      | Unauthorized
+      | Forbidden
+      | TombstoneErasure
+      | StaleVersion
+      | VersionConflict
+      | CacheEvictionFailed
+      | StoreFailure,
       Transaction
     >
   >

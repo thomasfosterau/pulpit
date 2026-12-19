@@ -122,6 +122,7 @@ import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import type { GroupOwnerStore, MembershipStore } from "./Audience.ts";
 import type { BlobStore } from "./Blobs.ts";
+import type { CacheEvictionFailed } from "./Cache.ts";
 import { purgeNode } from "./internal/purge-node.ts";
 import type { ReportStore } from "./Moderation.ts";
 import type { ProposalStore } from "./Proposals.ts";
@@ -362,14 +363,21 @@ export interface AccountErasureOps<E, R> {
    * changed something: run it again to resume. A redacting version that
    * loses a race to a concurrent writer fails `StaleVersion` or
    * `VersionConflict`, its batch's transaction rolls back, and a re-run
-   * resumes.
+   * resumes. A failed post-commit cache eviction fails
+   * {@link CacheEvictionFailed}.
    */
   readonly erase: (
     accountId: string,
     options?: { readonly maxBatches?: number },
   ) => Effect.Effect<
     ErasureSummary,
-    Unauthorized | Forbidden | TombstoneErasure | StaleVersion | VersionConflict | E,
+    | Unauthorized
+    | Forbidden
+    | TombstoneErasure
+    | StaleVersion
+    | VersionConflict
+    | CacheEvictionFailed
+    | E,
     R
   >;
 }
@@ -382,8 +390,8 @@ interface Progress extends Omit<ErasureSummary, "accountId"> {
 const isNodeNotFound = Schema.is(NodeNotFound);
 const isVersionNotFound = Schema.is(VersionNotFound);
 
-/** What a step may fail with: the stores' `E`, and a redacting append's lost race. */
-type ErasureError<E> = E | StaleVersion | VersionConflict;
+/** What a step may fail with: the stores' `E`, a redacting append's lost race, and an eviction. */
+type ErasureError<E> = E | StaleVersion | VersionConflict | CacheEvictionFailed;
 
 const emptyChanges: Readonly<Record<string, number>> = {};
 
@@ -504,7 +512,7 @@ export const defineAccountErasure = <E, EB, R>(
         );
 
   /** The family's owned nodes: purged one by one, or their owner record replaced in one batch. */
-  const ownedStep = (family: ErasureFamily<E, R>): Step<E, R> => ({
+  const ownedStep = (family: ErasureFamily<E, R>): Step<ErasureError<E>, R> => ({
     name: `${family.type}.${family.disposition}`,
     run: (accountId, limit) =>
       family.disposition === "purge"
