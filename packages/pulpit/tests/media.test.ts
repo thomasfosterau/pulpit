@@ -4,8 +4,8 @@
  * - The media fields: editorial fields writable and clearable, extracted
  *   fields read-only, EXIF decoding.
  * - The upload pipeline: the extractor's metadata recorded in the version
- *   the bytes are written with, EXIF location kept by default and dropped
- *   under `stripLocation`, a replace re-recording it with the editorial
+ *   the bytes are written with, EXIF location stripped by default and kept
+ *   under `keepLocation`, a replace re-recording it with the editorial
  *   fields carried forward, an extractor failure writing nothing.
  * - Renditions: width buckets (round up, cap, the smallest for a
  *   non-positive request), format negotiation, the declaration checks, and
@@ -163,20 +163,18 @@ describe("mediaResourceFields", () => {
 });
 
 describe("mediaColumns", () => {
-  it("keeps the location by default", () => {
-    expect(mediaColumns(photo, { stripLocation: false })).toEqual({
+  it("strips the location unless keepLocation is true", () => {
+    expect(mediaColumns(photo, { keepLocation: false })).toEqual({
       mediaKind: "image",
       width: 4000,
       height: 3000,
       durationSeconds: null,
-      exif: { cameraModel: "X100V", orientation: 1, location: SYDNEY },
+      exif: { cameraModel: "X100V", orientation: 1 },
     });
-  });
-
-  it("drops only the location under stripLocation", () => {
-    expect(mediaColumns(photo, { stripLocation: true })["exif"]).toEqual({
+    expect(mediaColumns(photo, { keepLocation: true })["exif"]).toEqual({
       cameraModel: "X100V",
       orientation: 1,
+      location: SYDNEY,
     });
   });
 
@@ -190,7 +188,7 @@ describe("mediaColumns", () => {
           durationSeconds: Option.some(184.5),
           exif: Option.none(),
         },
-        { stripLocation: false },
+        { keepLocation: false },
       ),
     ).toEqual({
       mediaKind: "audio",
@@ -204,7 +202,7 @@ describe("mediaColumns", () => {
   it("omits an absent altitude rather than recording undefined", () => {
     const columns = mediaColumns(
       { ...photo, exif: Option.some({ location: { latitude: 1, longitude: 2 } }) },
-      { stripLocation: false },
+      { keepLocation: true },
     );
     expect(columns["exif"]).toEqual({ location: { latitude: 1, longitude: 2 } });
   });
@@ -212,7 +210,7 @@ describe("mediaColumns", () => {
 
 // ── The upload pipeline ───────────────────────────────────────────────
 
-const uploads = (options: { readonly stripLocation?: true } = {}) => {
+const uploads = (options: { readonly keepLocation?: true } = {}) => {
   const { leaf, as } = setup();
   const images = leaf("images");
   const blobs = makeInMemoryBlobStore();
@@ -229,13 +227,13 @@ const uploads = (options: { readonly stripLocation?: true } = {}) => {
     },
   };
   const media = defineMediaUploads(
-    options.stripLocation === true ? { ...declaration, stripLocation: true } : declaration,
+    options.keepLocation === true ? { ...declaration, keepLocation: true } : declaration,
   );
   return { images, media, blobs, extracted, as };
 };
 
 describe("defineMediaUploads", () => {
-  it.effect("records the metadata in the version the bytes land with, location kept", () =>
+  it.effect("records the metadata in the version the bytes land with, location stripped", () =>
     Effect.gen(function* () {
       const { images, media, extracted } = uploads();
       const written = yield* media.create({
@@ -252,21 +250,21 @@ describe("defineMediaUploads", () => {
         width: 4000,
         height: 3000,
         bytesPending: false,
-        exif: { cameraModel: "X100V", orientation: 1, location: SYDNEY },
+        exif: { cameraModel: "X100V", orientation: 1 },
       });
     }),
   );
 
-  it.effect("records no location under stripLocation", () =>
+  it.effect("records the location under keepLocation", () =>
     Effect.gen(function* () {
-      const { images, media } = uploads({ stripLocation: true });
+      const { images, media } = uploads({ keepLocation: true });
       const written = yield* media.create({
         id: Option.none(),
         state: { visibility: "public" },
         upload: upload("jpeg"),
       });
       const head = yield* images.ops.get(written.id);
-      expect(head["exif"]).toEqual({ cameraModel: "X100V", orientation: 1 });
+      expect(head["exif"]).toEqual({ cameraModel: "X100V", orientation: 1, location: SYDNEY });
     }),
   );
 

@@ -22,12 +22,12 @@
  *   it found, and stores the bytes through `./Blobs`' commit-ordered write,
  *   so the version and its metadata land together and the bytes follow the
  *   commit. The transport (multipart, tus) is the application's.
- * - **EXIF location is kept by default**.
- *   A family opts out with `stripLocation: true`, which drops the GPS
- *   fields from what is *recorded*. It does not touch the bytes: an image's
- *   own EXIF block still carries its coordinates unless the application's
- *   transform (or its extractor's re-encode) strips them. See the package
- *   docs/media.md → `./Media` for the trade-off.
+ * - **EXIF location is stripped by default**.
+ *   A family opts in with `keepLocation: true` to record the GPS fields.
+ *   This does not touch the bytes: an image's own EXIF block still carries
+ *   its coordinates unless the application's transform (or its extractor's
+ *   re-encode) strips them. See the package docs/media.md → `./Media` for
+ *   the trade-off.
  * - **A rendition is served only for bytes a node the viewer can read
  *   references** ({@link defineRenditions}): the kernel owns the width
  *   buckets, the format negotiation and that gate, and answers a blob no
@@ -106,8 +106,8 @@ export type GeoLocation = typeof GeoLocation.Type;
 /**
  * The subset of EXIF a media item records: when and with what it was
  * captured, its orientation, and its location. Each field is present only
- * when the extractor found it; `location` is absent too on a family that
- * strips it (`stripLocation`).
+ * when the extractor found it; `location` is absent unless the family
+ * declares `keepLocation`.
  *
  * @since 0.2.0
  */
@@ -218,8 +218,8 @@ const compact = (
 
 /**
  * The columns a media version records for `metadata`: `exif` as a JSON
- * object (`null` when the extractor found none), without `location` when
- * `stripLocation`, and `null` for each measurement it didn't find.
+ * object (`null` when the extractor found none), without `location` unless
+ * `keepLocation` is true, and `null` for each measurement it didn't find.
  *
  * @example
  * ```ts
@@ -234,7 +234,7 @@ const compact = (
  *   durationSeconds: Option.none(),
  *   exif: Option.some({ cameraModel: "X100", location: { latitude: -33.86, longitude: 151.21 } }),
  * };
- * deepStrictEqual(mediaColumns(metadata, { stripLocation: true }), {
+ * deepStrictEqual(mediaColumns(metadata, { keepLocation: false }), {
  *   mediaKind: "image",
  *   width: 1200,
  *   height: 800,
@@ -247,7 +247,7 @@ const compact = (
  */
 export const mediaColumns = (
   metadata: MediaMetadata,
-  options: { readonly stripLocation: boolean },
+  options: { readonly keepLocation: boolean },
 ): ChainState => ({
   mediaKind: metadata.kind,
   width: Option.getOrNull(metadata.width),
@@ -263,7 +263,7 @@ export const mediaColumns = (
         lens: exif.lens,
         orientation: exif.orientation,
         location:
-          options.stripLocation || exif.location === undefined
+          !options.keepLocation || exif.location === undefined
             ? undefined
             : compact({
                 latitude: exif.location.latitude,
@@ -301,8 +301,8 @@ export interface MediaUploadOps<FE, XE, R> {
 
 /**
  * Bind a media leaf's upload pipeline over its file writes: extract the
- * upload's metadata, record it (stripped of its location when the family
- * says so), then write the version and its bytes through `files`' commit
+ * upload's metadata, record it (stripped of its location unless the family
+ * opts in), then write the version and its bytes through `files`' commit
  * ordering. Traced as `media.create` / `media.replace`.
  *
  * @since 0.2.0
@@ -310,13 +310,13 @@ export interface MediaUploadOps<FE, XE, R> {
 export const defineMediaUploads = <FE, XE, R>(definition: {
   readonly files: Pick<FileWriteOps<FE, R>, "create" | "replace">;
   readonly extractor: MetadataExtractor<XE, R>;
-  /** Drop EXIF location from what is recorded (kept by default). */
-  readonly stripLocation?: true;
+  /** Record EXIF location (stripped by default). */
+  readonly keepLocation?: true;
 }): MediaUploadOps<FE, XE, R> => {
   const { files, extractor } = definition;
-  const stripLocation = definition.stripLocation === true;
+  const keepLocation = definition.keepLocation === true;
   const columnsOf = (upload: Upload) =>
-    Effect.map(extractor.extract(upload), (metadata) => mediaColumns(metadata, { stripLocation }));
+    Effect.map(extractor.extract(upload), (metadata) => mediaColumns(metadata, { keepLocation }));
 
   const create = Effect.fn("media.create")(function* (input: {
     readonly id: Option.Option<string>;
