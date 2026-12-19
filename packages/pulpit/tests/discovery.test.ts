@@ -237,22 +237,24 @@ describe("what is discoverable (an owned leaf)", () => {
     }),
   );
 
-  it.effect.each([1, 2, 3, 7])("every page size walks the same nodes (limit %i)", (limit) =>
-    Effect.gen(function* () {
-      const [feed, sitemap] = yield* run(
-        Effect.flatMap(seed(), (discovery) =>
-          Effect.all([walk(discovery.feed, limit), walk(discovery.sitemap, limit)], {
-            concurrency: 1,
-          }),
-        ),
-      );
-      expect(feed).toEqual(expected);
-      expect(Arr.dedupe(sitemap)).toEqual(sitemap);
-      expect(Arr.sort(sitemap, (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0))).toEqual(
-        sitemap,
-      );
-      expect(sitemap.length).toBe(expected.length);
-    }),
+  it.effect.each([1, 2, 3, 7, Number.NaN, Number.POSITIVE_INFINITY])(
+    "every page size walks the same nodes (limit %i)",
+    (limit) =>
+      Effect.gen(function* () {
+        const [feed, sitemap] = yield* run(
+          Effect.flatMap(seed(), (discovery) =>
+            Effect.all([walk(discovery.feed, limit), walk(discovery.sitemap, limit)], {
+              concurrency: 1,
+            }),
+          ),
+        );
+        expect(feed).toEqual(expected);
+        expect(Arr.dedupe(sitemap)).toEqual(sitemap);
+        expect(Arr.sort(sitemap, (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0))).toEqual(
+          sitemap,
+        );
+        expect(sitemap.length).toBe(expected.length);
+      }),
   );
 
   it.effect("an item carries its canonical path and projected metadata", () =>

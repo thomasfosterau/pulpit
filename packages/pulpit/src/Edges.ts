@@ -111,8 +111,8 @@ import { canViewOwnedRow, declaresColumns, ownedFacts } from "./internal/owned-c
 import { canViewReferenceRow, referenceListFilter } from "./internal/reference-columns.ts";
 import {
   Forbidden,
-  MAX_PAGE_LIMIT,
   ownedListFilter,
+  pageWindow,
   readScopeFor,
   Unauthorized,
   type AccessPolicy,
@@ -872,24 +872,6 @@ const validateEnds = <E, R>(type: string, ends: EdgeEnds<E, R>): void => {
   if (Option.isSome(problem)) {
     throw new EdgeDeclarationError({ message: `${type}: ${problem.value}` });
   }
-};
-
-interface EdgePageWindow {
-  readonly limit: number;
-  readonly offset: number;
-  readonly total?: boolean;
-}
-
-/** The request's page window: the limit clamped to `[1, MAX_PAGE_LIMIT]` (`SEC-INPUT-003`), the offset to `≥ 0`. */
-const pageWindow = (request: EdgeListRequest): EdgePageWindow => {
-  const query = {
-    limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
-    offset: Math.max(0, Math.trunc(request.offset)),
-  } satisfies EdgePageWindow;
-  if (request.total === false) {
-    Object.assign(query, { total: false });
-  }
-  return query;
 };
 
 /** The ends a create bounds, in the order their nodes are locked: ascending `nodeId`, so no two creates lock a pair in opposite orders. */

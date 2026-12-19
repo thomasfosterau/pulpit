@@ -52,7 +52,7 @@ import * as Schema from "effect/Schema";
 import { nowDate, signedIn as signedInAs } from "./internal/plain-rows.ts";
 import {
   Forbidden,
-  MAX_PAGE_LIMIT,
+  pageWindow,
   type Page,
   type Unauthorized,
   type Viewer,
@@ -482,17 +482,6 @@ export interface AudienceOps<E, R> {
   ) => Effect.Effect<number, Unauthorized | Forbidden | GroupNotFound | E, R>;
 }
 
-const window = (request: MembersPageRequest): MembersPageRequest => {
-  const query = {
-    limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
-    offset: Math.max(0, Math.trunc(request.offset)),
-  } satisfies MembersPageRequest;
-  if (request.total === false) {
-    Object.assign(query, { total: false });
-  }
-  return query;
-};
-
 const notOwner = (groupId: string, owner: string, accountId: string) =>
   accountId === owner ? Effect.fail(new GroupOwnerMembership({ groupId })) : Effect.void;
 
@@ -596,7 +585,7 @@ export const defineAudience = <Following, E, R>(
     if (account.id !== owner && Option.isNone(yield* store.roleOf(groupId, account.id))) {
       return yield* new GroupNotFound({ groupId });
     }
-    return yield* store.list({ groupId, ...window(request) });
+    return yield* store.list({ groupId, ...pageWindow(request) });
   });
 
   const removeGroup = Effect.fn("audience.removeGroup")(function* (groupId: string) {
@@ -668,14 +657,18 @@ export const defineAudience = <Following, E, R>(
       return yield* new Forbidden({
         message: "Only the group's owner or an admin may list its invitations.",
       });
-    return yield* store.invitations({ by: "group", groupId, ...window(request) });
+    return yield* store.invitations({ by: "group", groupId, ...pageWindow(request) });
   });
 
   const myInvitations = Effect.fn("audience.myInvitations")(function* (
     request: MembersPageRequest,
   ) {
     const account = yield* signedIn;
-    return yield* store.invitations({ by: "account", accountId: account.id, ...window(request) });
+    return yield* store.invitations({
+      by: "account",
+      accountId: account.id,
+      ...pageWindow(request),
+    });
   });
 
   return {

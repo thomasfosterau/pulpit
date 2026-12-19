@@ -171,6 +171,18 @@ describe("defineCollection — mutable order (the default)", () => {
           2,
           [[hiddenItem, 1]],
         ]);
+        for (const value of [Number.NaN, Number.POSITIVE_INFINITY]) {
+          const nonFinite = yield* as(me, collection.list(open, { limit: value, offset: value }));
+          expect([nonFinite.total, nonFinite.rows.map((row) => [row.memberId, row.index])]).toEqual(
+            [
+              2,
+              [
+                [shown, 0],
+                [hiddenItem, 1],
+              ],
+            ],
+          );
+        }
       }),
   );
 

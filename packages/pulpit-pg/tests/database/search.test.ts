@@ -224,9 +224,18 @@ describe("a leaf view's branch agrees with the in-memory branch under the read s
           Option.some({ id: "u-9", role: "admin" }),
           { includeDeleted: false, where: always },
         );
+        const expected = Arr.map([5, 2, 3, 1, 4, 8, 9, 7], (n) => ({ id: id(n) }));
         expect(
           yield* run(branch.search({ query: "a", scope: admin, headFor: never, limit: 100 })),
-        ).toEqual(Arr.map([5, 2, 3, 1, 4, 8, 9, 7], (n) => ({ id: id(n) })));
+        ).toEqual(expected);
+        for (const limit of [Number.NaN, Number.POSITIVE_INFINITY]) {
+          expect(
+            yield* run(branch.search({ query: "a", scope: admin, headFor: never, limit })),
+          ).toEqual(expected);
+        }
+        expect(
+          yield* run(branch.search({ query: "a", scope: admin, headFor: never, limit: 0 })),
+        ).toEqual(Arr.take(expected, 1));
         expect(
           yield* run(branch.search({ query: "a", scope: admin, headFor: never, limit: 2 })),
         ).toEqual([{ id: id(5) }, { id: id(2) }]);

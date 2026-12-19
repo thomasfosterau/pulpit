@@ -227,6 +227,13 @@ describe("defineAudience — the member list", () => {
         [groupAdmin.id, "admin"],
         [member.id, "member"],
       ]);
+      for (const value of [Number.NaN, Number.POSITIVE_INFINITY]) {
+        const nonFinite = yield* as(Option.some(who)).members(GROUP, {
+          limit: value,
+          offset: value,
+        });
+        expect(nonFinite.rows).toEqual(all.rows);
+      }
     }),
   );
 

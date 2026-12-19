@@ -46,7 +46,7 @@ import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import { MAX_SET_VALUES } from "./Filter.ts";
 import { nowDate, signedIn as signedInAs } from "./internal/plain-rows.ts";
-import { MAX_PAGE_LIMIT, type SubtypeOps, type Unauthorized, type Viewer } from "./Subtype.ts";
+import { pageWindow, type SubtypeOps, type Unauthorized, type Viewer } from "./Subtype.ts";
 import type { NodeNotFound } from "./VersionChain.ts";
 import { knownViewerOf } from "./internal/delegated-access.ts";
 
@@ -340,8 +340,7 @@ export const defineReactions = <Resource, E, R>(
     const account = yield* signedIn;
     const rows = yield* reactions.byAccount({
       accountId: account.id,
-      limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
-      offset: Math.max(0, Math.trunc(request.offset)),
+      ...pageWindow(request),
     });
     if (!Arr.isReadonlyArrayNonEmpty(rows)) return rows;
     const readable = yield* target.getMany(Arr.dedupe(Arr.map(rows, (row) => row.nodeId)));

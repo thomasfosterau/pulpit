@@ -58,6 +58,7 @@ import * as Schema from "effect/Schema";
 import { byCodePoint } from "./internal/list-order.ts";
 import {
   MAX_PAGE_LIMIT,
+  pageWindow,
   type Forbidden,
   type LeafRow,
   type Page,
@@ -352,8 +353,7 @@ export const defineCollection = <Parent, Member, E, R>(
         Option.map(HashMap.get(readable, memberId), (resource) => ({ memberId, resource })),
       ),
     );
-    const limit = Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT));
-    const offset = Math.max(0, Math.trunc(request.offset));
+    const { limit, offset } = pageWindow(request);
     return {
       rows: Arr.map(shown.slice(offset, offset + limit), (member, at) => ({
         ...member,

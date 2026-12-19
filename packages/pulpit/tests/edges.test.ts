@@ -398,12 +398,17 @@ describe("ported: an edge joining two reference leaves (gardeneria's anatomy / c
       const huge = yield* actAs(anonymous, ops.list({ limit: 1e9, offset: -5, where: always }));
       expect(huge.rows.map((row) => row.id)).toEqual(ids.map((written) => written.id));
       yield* actAs(anonymous, ops.list({ limit: 0, offset: 1.5, where: always }));
+      for (const value of [Number.NaN, Number.POSITIVE_INFINITY]) {
+        yield* actAs(anonymous, ops.list({ limit: value, offset: value, where: always }));
+      }
       // The store is asked for at most the cap, whatever the request says
       // (SEC-INPUT-003): four rows alone can't tell a clamped limit from none.
       expect(seen.windows()).toEqual([
         { limit: 2, offset: 1 },
         { limit: MAX_PAGE_LIMIT, offset: 0 },
         { limit: 1, offset: 1 },
+        { limit: MAX_PAGE_LIMIT, offset: 0 },
+        { limit: MAX_PAGE_LIMIT, offset: 0 },
       ]);
     }),
   );

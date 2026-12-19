@@ -530,6 +530,16 @@ describe("fan-out tells a recipient only what they may read", () => {
     }),
   );
 
+  it.effect.each([Number.NaN, Number.POSITIVE_INFINITY])(
+    "treats a non-finite sweep limit (%s) as the page cap",
+    (limit) =>
+      Effect.gen(function* () {
+        const { notifications, post, notify } = yield* fanOut();
+        yield* notify([toOther(yield* post("public")), toOther(yield* post("public"))]);
+        expect(yield* notifications.sweep(limit)).toMatchObject({ processed: 2 });
+      }),
+  );
+
   it.effect("a re-added event writes no second inbox entry", () =>
     Effect.gen(function* () {
       const { inbox, notifications, post, notify, outbox } = yield* fanOut();
@@ -562,6 +572,17 @@ describe("the inbox is the viewer's own", () => {
       );
       expect(page.total).toBe(3);
       expect(Arr.map(page.rows, (entry) => entry.event.id)).toEqual(["n-000003", "n-000002"]);
+      for (const value of [Number.NaN, Number.POSITIVE_INFINITY]) {
+        const nonFinite = yield* viewAs(
+          other,
+          notifications.inbox({ unreadOnly: false, limit: value, offset: value }),
+        );
+        expect(Arr.map(nonFinite.rows, (entry) => entry.event.id)).toEqual([
+          "n-000003",
+          "n-000002",
+          "n-000001",
+        ]);
+      }
       expect(yield* viewAs(other, notifications.unreadCount)).toBe(3);
       const ids = Arr.map(outbox.events(), (stored) => stored.id);
       expect(yield* viewAs(Option.some(member), notifications.markRead(ids))).toBe(0);

@@ -411,6 +411,18 @@ describe("defineAccountErasure", () => {
     }),
   );
 
+  it.effect.each([Number.NaN, Number.POSITIVE_INFINITY])(
+    "treats a non-finite batch size (%s) as the page cap",
+    (batchSize) =>
+      Effect.gen(function* () {
+        const world = makeWorld();
+        yield* seed(world);
+        const summary = yield* world.erasure({ batchSize }).erase(GONE);
+        expect(summary.complete).toBe(true);
+        expect(recordedAccounts(world)).not.toContain(GONE);
+      }),
+  );
+
   it.effect(
     "purges the account's owned posts, document included, and anonymises its edit of another's",
     () =>
