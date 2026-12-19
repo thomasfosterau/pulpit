@@ -175,6 +175,11 @@ export const makeModelIndex = <const N extends string>(
 
 const decodeHashes = Schema.decodeUnknownEffect(Schema.Array(DocumentHash));
 
+class InvalidVectorLiteral extends Schema.TaggedError<
+  InvalidVectorLiteral,
+  { readonly brand: unique symbol }
+>()("InvalidVectorLiteral", { message: Schema.String }) {}
+
 /**
  * A vector as its SQL literal's text: `[…]` for pgvector's `vector`,
  * `{…}` for `float8[]`. Every component must be a finite number; a
@@ -184,7 +189,7 @@ const decodeHashes = Schema.decodeUnknownEffect(Schema.Array(DocumentHash));
  */
 export const vectorLiteral = (kind: VectorKind, values: ReadonlyArray<number>): string => {
   if (Arr.some(values, (value) => !Number.isFinite(value))) {
-    throw new Error("vectorLiteral requires finite components");
+    throw new InvalidVectorLiteral({ message: "vectorLiteral requires finite components" });
   }
   const body = Arr.map(values, (value) => String(value)).join(",");
   return kind.kind === "pgvector" ? `[${body}]` : `{${body}}`;

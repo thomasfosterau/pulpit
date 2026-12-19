@@ -8,6 +8,7 @@
 
 import { columnOf } from "@thomasfosterau/effect-orm-pg/VersionTree";
 import { Table } from "@thomasfosterau/effect-orm";
+import * as Arr from "effect/Array";
 import { describe, expect, it } from "vite-plus/test";
 import { makeEmbeddingTables, vectorLiteral } from "../src/Embeddings.ts";
 import { documents, embeddings, schema } from "./fixtures/tree.ts";
@@ -25,13 +26,13 @@ describe("vectorLiteral", () => {
   });
 
   it("rejects non-finite components instead of coercing them", () => {
-    for (const kind of [{ kind: "pgvector" }, { kind: "float8" }] as const) {
-      for (const value of [Number.NaN, Infinity, -Infinity]) {
+    Arr.forEach([{ kind: "pgvector" }, { kind: "float8" }] as const, (kind) => {
+      Arr.forEach([Number.NaN, Infinity, -Infinity], (value) => {
         expect(() => vectorLiteral(kind, [1, value])).toThrow(
           "vectorLiteral requires finite components",
         );
-      }
-    }
+      });
+    });
   });
 });
 
