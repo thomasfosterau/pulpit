@@ -1,5 +1,23 @@
 # @thomasfosterau/pulpit
 
+## 0.4.0
+
+### Minor Changes
+
+- [#522](https://github.com/thomasfosterau/pulpit/pull/522) [`bdaa30a`](https://github.com/thomasfosterau/pulpit/commit/bdaa30a9c0e944ef609e6990b4f7c97f6e9cc182) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - Record AI contributions for accepted translation proposals. `defineProposals` takes an `onAccept` hook, run after an accept in the same transaction; `./Translation`'s `recordAcceptedTranslation` is one, recording each machine-translated locale of the proposal (dated when it was submitted) at the accepted version, reviewed by the acceptor. `ContributionOps.record` takes an optional `at`.
+
+- [#520](https://github.com/thomasfosterau/pulpit/pull/520) [`0810241`](https://github.com/thomasfosterau/pulpit/commit/081024130f7274d2f3e9cc6d231a0eab35ec71c5) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - Add `./Contributions`: AI contribution records (which model did what to which version, locale, field or passage of a node), appended reviews, the records that apply at a version (`defineContributions(...).at`), the IETF AI-Disclosure roll-up (`disclosure`) and PROV-O JSON-LD (`toJsonLd`), over a new `ContributionStore` seam with an in-memory fake in `./testing`. The translation sweep's `direct` landing takes an optional `contributions: { record, agent }` to record each machine translation it lands.
+
+- [#484](https://github.com/thomasfosterau/pulpit/pull/484) [`a534f4a`](https://github.com/thomasfosterau/pulpit/commit/a534f4a53033c91d3d56195c4ddfe36f50081b48) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - Require Effect 4.2: the `effect` peer is now `^4.2.0`, and the kernel is built and tested against effect-auth 0.13 and effect-jsonapi 0.28. `Unauthorized` and `Forbidden` are still effect-auth's `Guard` errors, re-exported. `SubtypeResourceHandlersConfig` leaves out effect-jsonapi's new `metaNames`, which the handlers don't forward.
+
+- [#521](https://github.com/thomasfosterau/pulpit/pull/521) [`c53ff18`](https://github.com/thomasfosterau/pulpit/commit/c53ff1821ae48a2123878ba08831d428697cdaea) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - Record which model made each embedding. `Embedder` now carries an `EmbeddingModel` (`model`, `provider`, `dimensions`, optional `inputType`); `EmbeddingStore.pending` and `write` take it, so a store keeps each vector's model and hands back every document whose vector came from another model, and a model change re-embeds the corpus through the usual sweep. `embedPending` fails `EmbeddingDimensionMismatch` on a vector of the wrong length. Stores and embedders must add the model: `makeInMemoryEmbeddingStore` tracks it (`models()`, `seed`).
+
+- [#524](https://github.com/thomasfosterau/pulpit/pull/524) [`b1d246f`](https://github.com/thomasfosterau/pulpit/commit/b1d246ff13513c717e79d9dfe836bd0b29d223cd) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - Validate embedder vectors before storage. `embedPending` fails `InvalidEmbedding` when a vector contains `NaN` or an infinite component, alongside the existing count and dimension checks, and writes nothing. PostgreSQL vector literals reject non-finite components instead of silently coercing them to `0`.
+
+### Patch Changes
+
+- [#486](https://github.com/thomasfosterau/pulpit/pull/486) [`32719b7`](https://github.com/thomasfosterau/pulpit/commit/32719b7dd87a565c0cdc5d2f0fcff140e8a69683) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - Doc comments no longer name Drizzle: the SQL seams they point to are `@thomasfosterau/pulpit-pg`'s, on effect-orm.
+
 ## 0.3.0
 
 ### Minor Changes
