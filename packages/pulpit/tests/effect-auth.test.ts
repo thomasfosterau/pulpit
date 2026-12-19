@@ -111,7 +111,7 @@ const accounts: ReadonlyArray<readonly [string, Viewer]> = [
 ];
 
 /** One follower seam, handed to both sides: effect-auth's `IsFollower` service IS a `FollowerSeam`. */
-const seamFor = (follows: boolean): FollowerSeam<OwnedAccess.FollowingSet, never> => {
+const seamFor = (follows: boolean): FollowerSeam<OwnedAccess.FollowingSet, never, never> => {
   const following = OwnedAccess.subquery(`following(${String(follows)})`);
   return {
     isFollower: (_followerId, ownerId) => Effect.succeed(follows && ownerId === OWNER),
@@ -122,7 +122,7 @@ const seamFor = (follows: boolean): FollowerSeam<OwnedAccess.FollowingSet, never
 const run = <A>(
   effect: Effect.Effect<A, never, CurrentViewer | OwnedAccess.IsFollower>,
   viewer: Viewer,
-  seam: FollowerSeam<OwnedAccess.FollowingSet, never>,
+  seam: FollowerSeam<OwnedAccess.FollowingSet, never, never>,
 ) =>
   effect.pipe(
     Effect.provideService(CurrentViewer, viewer),
@@ -313,7 +313,7 @@ const audienceFor = (follows: boolean, member: boolean) => {
       following: () => following,
       isMember,
       groups: () => groups,
-    } satisfies FollowerSeam<OwnedAccess.FollowingSet, never>,
+    } satisfies FollowerSeam<OwnedAccess.FollowingSet, never, never>,
     follower: { isFollower, following: () => following },
     member: { isMember, groupsOf: () => groups },
   };
@@ -499,7 +499,7 @@ const ownedRowFacts = (ownerId: string, visibility: "followers" | "private") => 
 });
 
 describe("an empty id names nobody", () => {
-  const seam: FollowerSeam<OwnedAccess.FollowingSet, never> = {
+  const seam: FollowerSeam<OwnedAccess.FollowingSet, never, never> = {
     isFollower: () => Effect.succeed(true),
     following: () => OwnedAccess.nobody,
   };

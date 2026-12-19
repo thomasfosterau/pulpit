@@ -71,7 +71,7 @@ const assignments = <Following, E, R>(seams: {
   readonly edges: EdgeStore<EdgeRow, Following, E, R>;
   readonly viewer: Effect.Effect<Viewer, never, R>;
   readonly policy: AccessPolicy;
-  readonly followers: FollowerSeam<Following, R>;
+  readonly followers: FollowerSeam<Following, E, R>;
 }) =>
   defineEdgeOps({
     type: "note-terms",

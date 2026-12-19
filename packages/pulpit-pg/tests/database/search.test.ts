@@ -104,7 +104,7 @@ describe("a leaf view's branch agrees with the in-memory branch under the read s
     [9, "u-2", { visibility: "public", title: "agate" }, false],
   ];
 
-  const followers: FollowerSeam<FilterSet, unknown> = {
+  const followers: FollowerSeam<FilterSet, never, unknown> = {
     isFollower: (follower, owner) => Effect.succeed(follower === "u-1" && owner === "u-2"),
     following: (follower) =>
       unbound
@@ -112,7 +112,7 @@ describe("a leaf view's branch agrees with the in-memory branch under the read s
         .from(follows)
         .where(Expr.eq(follows.followerId, follower)),
   };
-  const memoryFollowers: FollowerSeam<InMemoryFollowing, unknown> = {
+  const memoryFollowers: FollowerSeam<InMemoryFollowing, never, unknown> = {
     isFollower: followers.isFollower,
     following: (follower) => HashSet.fromIterable(follower === "u-1" ? ["u-2"] : []),
   };

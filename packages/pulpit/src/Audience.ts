@@ -214,8 +214,8 @@ export interface MembershipStore<Following, E, R> {
   }) => Effect.Effect<Page<Omit<Membership, "groupId">>, E, R>;
   /** Delete every membership of the group, pending invitations included; how many rows went. */
   readonly removeGroup: (groupId: string) => Effect.Effect<number, E, R>;
-  /** Whether `accountId` is a member of `groupId`, as the audience seam asks it (never fails). */
-  readonly isMember: (accountId: string, groupId: string) => Effect.Effect<boolean, never, R>;
+  /** Whether `accountId` is a member of `groupId`, as the audience seam asks it. */
+  readonly isMember: (accountId: string, groupId: string) => Effect.Effect<boolean, E, R>;
   /**
    * The groups `accountId` is a member of, as the list filter's `in` set (a
    * subquery: `select group_id from memberships where account_id = $1`,
@@ -301,9 +301,9 @@ export interface GroupOwnerStore<E, R> {
  *
  * @since 0.2.0
  */
-export interface AudienceSeam<Following, R> {
+export interface AudienceSeam<Following, E, R> {
   /** Whether `accountId` is a member of `groupId`. */
-  readonly isMember: (accountId: string, groupId: string) => Effect.Effect<boolean, never, R>;
+  readonly isMember: (accountId: string, groupId: string) => Effect.Effect<boolean, E, R>;
   /** The groups `accountId` is a member of, as the list filter's `in` set. */
   readonly groups: (accountId: string) => Following;
 }
@@ -332,7 +332,7 @@ export interface AudienceSeam<Following, R> {
  */
 export const audienceSeam = <Following, E, R>(
   store: Pick<MembershipStore<Following, E, R>, "isMember" | "groupsOf">,
-): AudienceSeam<Following, R> => ({
+): AudienceSeam<Following, E, R> => ({
   isMember: store.isMember,
   groups: store.groupsOf,
 });

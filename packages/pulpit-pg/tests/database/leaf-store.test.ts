@@ -153,7 +153,7 @@ const lookup = (
   key: string,
 ): ReadonlyArray<string> => R.get(table, key).pipe(Option.getOrElse(() => []));
 
-const sqlSeam: FollowerSeam<FilterSet, unknown> = {
+const sqlSeam: FollowerSeam<FilterSet, never, unknown> = {
   isFollower: (follower, owner) => Effect.succeed(Arr.contains(lookup(followsOf, follower), owner)),
   following: (follower) =>
     unbound
@@ -167,7 +167,7 @@ const sqlSeam: FollowerSeam<FilterSet, unknown> = {
       .from(groupMembers)
       .where(Expr.eq(groupMembers.accountId, account)),
 };
-const memorySeam: FollowerSeam<InMemoryFollowing, unknown> = {
+const memorySeam: FollowerSeam<InMemoryFollowing, never, unknown> = {
   isFollower: sqlSeam.isFollower,
   following: (follower) => HashSet.fromIterable(lookup(followsOf, follower)),
   isMember: (account, group) => Effect.succeed(Arr.contains(lookup(groupsOf, account), group)),
@@ -272,7 +272,7 @@ describe("LeafStore over PostgreSQL agrees with the in-memory store", () => {
         const [, includeDeleted, viewer] = cell;
         const searchScope = <F>(
           columns: HashSet.HashSet<string>,
-          followers: FollowerSeam<F, unknown>,
+          followers: FollowerSeam<F, never, unknown>,
         ) =>
           searchScopeFilter({ access, columns, policy, followers }, viewer, {
             includeDeleted,

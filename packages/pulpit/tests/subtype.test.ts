@@ -64,6 +64,7 @@ import { always, and, eq, evaluate, isIn, ne, never, or, type ListFilter } from 
 import {
   canViewOwned,
   defineSubtype,
+  followersOrNobody,
   InvalidListOrder,
   nobodyFollows,
   ownedAccess,
@@ -1093,6 +1094,101 @@ describe("defineSubtype — an owned leaf", () => {
     );
   });
 });
+
+class RelationshipDown extends Schema.TaggedError<
+  RelationshipDown,
+  { readonly brand: unique symbol }
+>()("RelationshipDown", {}) {}
+
+describe("defineSubtype — relationship seam failures", () => {
+  const outageLeaf = (
+    access: LeafAccess,
+    columns: ReadonlyArray<string>,
+    followers: FollowerSeam<Following, RelationshipDown, never>,
+  ) => {
+    const chain = makeInMemoryVersionChain("posts");
+    const leaves = makeInMemoryLeafStore(chain, { columns, now: NOW });
+    let viewer: Viewer = as(member);
+    const ops = defineSubtype({
+      type: "posts",
+      access,
+      chain,
+      leaves,
+      viewer: Effect.sync(() => viewer),
+      policy: gardeneriaPolicy,
+      followers,
+      toResource: (row: LeafRow) => ({ id: row.id }),
+    });
+    return {
+      ops,
+      create: (state: ChainState) => ops.create({ id: Option.none(), state }),
+      actAs: <A, E>(who: Viewer, effect: Effect.Effect<A, E>) =>
+        Effect.suspend(() => {
+          viewer = who;
+          return effect;
+        }),
+    };
+  };
+
+  it.effect("get fails with the follower store error, not NodeNotFound", () =>
+    Effect.gen(function* () {
+      const error = new RelationshipDown();
+      const leaf = outageLeaf(ownedAccess({ draft: true }), ["title", "visibility", "draft"], {
+        isFollower: () => Effect.fail(error),
+        following: () => HashSet.empty(),
+      });
+      const { id } = yield* leaf.create({
+        title: "A post",
+        visibility: "followers",
+        draft: false,
+      });
+      const failure = yield* Effect.flip(leaf.actAs(as(follower), leaf.ops.get(id)));
+      expect(failure).toBe(error);
+    }),
+  );
+
+  it.effect("get fails with the membership store error, not NodeNotFound", () =>
+    Effect.gen(function* () {
+      const error = new RelationshipDown();
+      const leaf = outageLeaf(
+        ownedAccess({ draft: true, group: true }),
+        ["title", "visibility", "draft", "groupId"],
+        {
+          ...follows,
+          isMember: () => Effect.fail(error),
+          groups: () => HashSet.make("g-1"),
+        },
+      );
+      const { id } = yield* leaf.create({
+        title: "A post",
+        visibility: "group",
+        draft: false,
+        groupId: "g-1",
+      });
+      const failure = yield* Effect.flip(leaf.actAs(as(follower), leaf.ops.get(id)));
+      expect(failure).toBe(error);
+    }),
+  );
+
+  it.effect("followersOrNobody is the explicit fail-closed fallback", () =>
+    Effect.gen(function* () {
+      const error = new RelationshipDown();
+      const seam = followersOrNobody({
+        isFollower: () => Effect.fail(error),
+        following: () => HashSet.make("owner"),
+        isMember: () => Effect.fail(error),
+        groups: () => HashSet.make("group"),
+      });
+      expect(yield* seam.isFollower("fan", "owner")).toBe(false);
+      const isMember = seam.isMember;
+      if (isMember === undefined) return expect.fail("the audience pair was dropped");
+      expect(yield* isMember("fan", "group")).toBe(false);
+      expect(seam.following("fan")).toEqual(HashSet.make("owner"));
+      expect(seam.groups?.("fan")).toEqual(HashSet.make("group"));
+    }),
+  );
+});
+
 /** An owned post at head 1, written by its owner. */
 const atHeadOne = () =>
   Effect.gen(function* () {
@@ -1815,7 +1911,7 @@ const seededLeaf = (
   columns: ReadonlyArray<string>,
   policy: AccessPolicy,
   seeds: ReadonlyArray<Seed>,
-  followers: FollowerSeam<Following, never> = follows,
+  followers: FollowerSeam<Following, never, never> = follows,
 ) => {
   const chain = makeInMemoryVersionChain("leaves");
   const leaves = makeInMemoryLeafStore(chain, { columns, now: NOW });
@@ -2262,7 +2358,7 @@ describe("defineSubtype — get / getMany never serve a row list hides (SEC-AUTH
     it.effect("asks the follower seam only about a string", () =>
       Effect.gen(function* () {
         const asked: Array<unknown> = [];
-        const recording: FollowerSeam<Following, never> = {
+        const recording: FollowerSeam<Following, never, never> = {
           isFollower: (followerId, ownerId) =>
             Effect.sync(() => {
               asked.push(ownerId);
@@ -2321,7 +2417,10 @@ describe("defineSubtype — a `group` row reads to its group's members", () => {
   beforeAll(() =>
     memberships.add({ groupId: "g-1", accountId: follower.id, role: "member", at: NOW }),
   );
-  const audience: FollowerSeam<Following, never> = { ...follows, ...audienceSeam(memberships) };
+  const audience: FollowerSeam<Following, never, never> = {
+    ...follows,
+    ...audienceSeam(memberships),
+  };
   /** A group, another, `null` (a deleted group, its column cleared), a non-string, no key at all. */
   const groupIds: ReadonlyArray<Seeded> = ["g-1", "g-2", null, 7, ABSENT];
   const groupVisibilities: ReadonlyArray<Seeded> = ["public", "group", "private"];
@@ -2549,7 +2648,10 @@ describe("defineSubtype — a pending group invitation reads nothing a `group` r
     () =>
       Effect.gen(function* () {
         const memberships = makeInMemoryMembershipStore();
-        const seam: FollowerSeam<Following, never> = { ...follows, ...audienceSeam(memberships) };
+        const seam: FollowerSeam<Following, never, never> = {
+          ...follows,
+          ...audienceSeam(memberships),
+        };
         const leaf = yield* seededLeaf(
           ownedAccess({ draft: true, group: true }),
           columns,
@@ -2584,7 +2686,7 @@ describe("defineSubtype — an owner column holding no string is no owner", () =
   /** A seam under which each of them follows all of those ids, recording what it is asked. */
   const strings = [nullId.id, undefinedId.id, fortyTwo.id];
   const asked: Array<string> = [];
-  const fans: FollowerSeam<Following, never> = {
+  const fans: FollowerSeam<Following, never, never> = {
     isFollower: (followerId, ownerId) =>
       Effect.sync(() => {
         asked.push(ownerId);
@@ -2655,7 +2757,7 @@ describe("defineSubtype — an owner column holding no string is no owner", () =
     const publicRows = referenceSeeds
       .filter((seed) => seed.state["visibility"] === "public")
       .map(labelOf);
-    const seams: ReadonlyArray<readonly [string, FollowerSeam<Following, never>]> = [
+    const seams: ReadonlyArray<readonly [string, FollowerSeam<Following, never, never>]> = [
       ["each follows the coerced ids", fans],
       ["nobody follows anybody", nobody],
     ];

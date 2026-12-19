@@ -382,7 +382,7 @@ The kernel's `SocialStore` ([seams.md → `SocialStore`](seams.md#socialstorefol
   - **`addFollow` and `addBlock`** first take `pg_advisory_xact_lock` on the unordered account pair: its two keys hash the table's schema-qualified name with the lesser and the greater account id, so same-named tables in two schemas never share a lock. So the two are atomic against each other, and a block racing a follow never leaves the follow standing.
     - `addFollow` is then one statement, `INSERT … SELECT … WHERE NOT EXISTS (a block either way) ON CONFLICT DO NOTHING`. It answers `blocked` when a block stands, `added` when it wrote, and `present` otherwise.
     - `addBlock` deletes both follows and inserts the block in one statement, answering whether the block went in.
-  - **`add`** (a mute) is `INSERT … ON CONFLICT DO NOTHING RETURNING`. **`remove`** is `DELETE … RETURNING`. **`has`** and **`isFollowing`** are an `EXISTS`, and a failing `isFollowing` reads as `false` (failing closed).
+  - **`add`** (a mute) is `INSERT … ON CONFLICT DO NOTHING RETURNING`. **`remove`** is `DELETE … RETURNING`. **`has`** and **`isFollowing`** are an `EXISTS`; a failing `isFollowing` propagates as `StoreError`.
   - **`list`** is one page by `from_id` or `to_id`, `ORDER BY at DESC` then the other account's id, with the window total by default, or one extra row and `more` with `total: false`. A default page past the end counts the rows instead.
   - **`followingOf(follower)`** is the subquery `SELECT to_id … WHERE kind = 'follow' AND from_id = $follower`, and **`silencedBy(viewer)`** the same over `kind IN ('mute', 'block')`. Neither is ever materialised.
   - **`eraseAccount(accountId, limit)`** deletes at most `limit` of the rows from or to the account and counts them (`PERF-DB-001`).
@@ -399,7 +399,7 @@ The kernel's `MembershipStore` and `GroupOwnerStore` ([seams.md → `MembershipS
   - The keys are `text`. `groups` (the application's group id) and `accounts` (its account key), when given, make `group_id`, and `account_id` and `invited_by`, reference them `ON DELETE CASCADE`. Without them there is no foreign key, as in [`./Reactions`](#reactions).
 - **`makeMembershipStore({ table, client })`** binds the store, every call in the caller's transaction. Its `Following` is a SQL subquery.
   - **`add`** is `INSERT … ON CONFLICT (group_id, account_id) DO UPDATE SET status = 'active', role, at, invited_by = NULL WHERE status = 'pending' RETURNING`: a direct add activates a pending invitation, and an active row is untouched.
-  - **`setRole`** is `UPDATE … WHERE … AND role <> $role RETURNING`, **`remove`** `DELETE … RETURNING`, **`roleOf`** one row's role, and **`isMember`** an `EXISTS`; a failing `isMember` reads as `false` (failing closed).
+  - **`setRole`** is `UPDATE … WHERE … AND role <> $role RETURNING`, **`remove`** `DELETE … RETURNING`, **`roleOf`** one row's role, and **`isMember`** an `EXISTS`; a failing `isMember` propagates as `StoreError`.
   - **`list`** and **`invitations`** are one page `ORDER BY at`, then the other key, with the window total by default, or one extra row and `more` with `total: false`; a default page past the end counts the rows instead.
   - **`groupsOf(account)`** is the subquery `SELECT group_id … WHERE account_id = $account AND status = 'active'`, never materialised.
   - **`removeGroup`** deletes both statuses. **`eraseAccount(accountId, limit)`** deletes at most `limit` rows: the account's own rows of both statuses and the pending rows it invited, counted together (`PERF-DB-001`).

@@ -112,8 +112,8 @@ const decodeRelatedPage = Schema.decodeUnknownEffect(
  *   answering `blocked` when a block stands; `addBlock` deletes both follows
  *   and inserts the block in one statement.
  * - `add` (a mute) is `INSERT … ON CONFLICT DO NOTHING RETURNING`, `remove`
- *   `DELETE … RETURNING`, `has` and `isFollowing` an `EXISTS` (a failing
- *   `isFollowing` reads as `false`, failing closed).
+ *   `DELETE … RETURNING`, `has` and `isFollowing` an `EXISTS`; relationship
+ *   failures reach the caller as `StoreError`.
  * - `list` is one page by `from_id` or `to_id`, `ORDER BY at DESC`, then the
  *   other account's id. It reads the window total by default (a page past
  *   the end counts the rows instead), or one extra row and `more` with
@@ -310,8 +310,7 @@ export const makeSocialStore = <I>(config: {
           total: exact,
         } satisfies Page<{ readonly accountId: string; readonly at: Date }>;
       }),
-    isFollowing: (follower, followed) =>
-      Effect.orElseSucceed(exists("follow", follower, followed), () => false),
+    isFollowing: (follower, followed) => exists("follow", follower, followed),
     followingOf: (follower) => toIdsOf(follower, ["follow"]),
     silencedBy: (viewer) => toIdsOf(viewer, ["mute", "block"]),
     eraseAccount: (accountId, limit) =>

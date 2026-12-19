@@ -161,8 +161,8 @@ export interface SocialStore<Following, E, R> {
     readonly offset: number;
     readonly total?: boolean;
   }) => Effect.Effect<Page<{ readonly accountId: string; readonly at: Date }>, E, R>;
-  /** Whether `follower` follows `followed`, as the follower seam asks it (never fails). */
-  readonly isFollowing: (follower: string, followed: string) => Effect.Effect<boolean, never, R>;
+  /** Whether `follower` follows `followed`, as the follower seam asks it. */
+  readonly isFollowing: (follower: string, followed: string) => Effect.Effect<boolean, E, R>;
   /** The accounts `follower` follows, as the list filter's `in` set (a subquery, never an array). */
   readonly followingOf: (follower: string) => Following;
   /** The accounts `viewer` muted or blocked, as the list filter's set (a subquery). */
@@ -212,7 +212,7 @@ export interface AccountVisibility<R> {
  */
 export const socialFollowers = <Following, E, R>(
   store: Pick<SocialStore<Following, E, R>, "isFollowing" | "followingOf">,
-): FollowerSeam<Following, R> => ({
+): FollowerSeam<Following, E, R> => ({
   isFollower: store.isFollowing,
   following: store.followingOf,
 });
