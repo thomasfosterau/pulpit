@@ -11,15 +11,17 @@
  * ## The model
  *
  * - **A relationship is a fact**, keyed `(kind, from, to)` for the kinds
- *   `follow`, `mute` and `block`: no history; asserting one twice is a
- *   no-op, removing it hard-deletes it. Only the actor writes their own
+ *   `follow`, `follow_request`, `mute` and `block`: no history; asserting one
+ *   twice is a no-op, removing it hard-deletes it. Only the actor writes their own
  *   (`from` is always the viewer).
- * - **Following is immediate.** There are no follow requests (a later
- *   slice).
+ * - **Following is immediate by default.** When the application supplies
+ *   {@link AccountVisibility}, a follow first requires a visible target. Its
+ *   optional approval rule marks locked accounts: their follows stay pending
+ *   until the target approves them, and a pending request grants no access.
  * - **A block suppresses interaction only.** Neither side may follow the
  *   other while either blocks the other ({@link InteractionBlocked}), a
- *   block removes both accounts' follows of each other, and other modules
- *   gate an interaction (a reaction, a reply, a mention) on
+ *   block removes both accounts' follows and follow requests of each other,
+ *   and other modules gate an interaction (a reaction, a reply, a mention) on
  *   {@link SocialOps.interactionAllowed}. It hides no content by itself:
  *   {@link SocialOps.silencedFilter} is the opt-in read filter that drops
  *   the authors a viewer muted or blocked from a feed or a thread.
@@ -60,7 +62,7 @@ import { knownViewerOf } from "./internal/delegated-access.ts";
  *
  * @since 0.1.0
  */
-export const RelationshipKind = Schema.Literals(["follow", "mute", "block"]);
+export const RelationshipKind = Schema.Literals(["follow", "follow_request", "mute", "block"]);
 /**
  * The {@link RelationshipKind} literal union.
  *
@@ -69,7 +71,8 @@ export const RelationshipKind = Schema.Literals(["follow", "mute", "block"]);
 export type RelationshipKind = typeof RelationshipKind.Type;
 
 /**
- * One stored relationship: `from` follows, mutes or blocks `to`.
+ * One stored relationship: `from` follows, requests to follow, mutes or
+ * blocks `to`. Only a `follow` row is an approved follow.
  *
  * @since 0.1.0
  */
@@ -106,6 +109,28 @@ export class SelfRelationship extends Schema.TaggedError<
   kind: RelationshipKind,
 }) {}
 
+/**
+ * No such account, or one the viewer may not see: the wire's 404. A hidden
+ * and a missing account answer alike, so the follow gate confirms neither
+ * (`SEC-AUTH-ENUM-001`).
+ *
+ * @since 0.4.0
+ */
+export class AccountNotVisible extends Schema.TaggedError<
+  AccountNotVisible,
+  { readonly brand: unique symbol }
+>()("AccountNotVisible", { accountId: Schema.String }) {}
+
+/**
+ * No pending follow request from the account to the viewer: the wire's 404.
+ *
+ * @since 0.4.0
+ */
+export class FollowRequestNotFound extends Schema.TaggedError<
+  FollowRequestNotFound,
+  { readonly brand: unique symbol }
+>()("FollowRequestNotFound", { accountId: Schema.String }) {}
+
 // ── The seams ─────────────────────────────────────────────────────────
 
 /**
@@ -121,25 +146,39 @@ export interface SocialStore<Following, E, R> {
   /** Insert the relationship (`ON CONFLICT DO NOTHING`); whether a row was written. Used for a mute. */
   readonly add: (relationship: Relationship) => Effect.Effect<boolean, E, R>;
   /**
-   * Insert a follow unless a block stands between the two accounts, either
-   * way: `"added"`, `"present"` (already following) or `"blocked"` (nothing
-   * written). The check and the insert must be **one atomic step against
-   * {@link SocialStore.addBlock} on the same pair**, so a concurrent block
-   * can never leave a follow standing: take a lock on the unordered pair
-   * that `addBlock` also takes (`pg_advisory_xact_lock` on it, in the
-   * caller's transaction), then `INSERT … SELECT … WHERE NOT EXISTS (a
-   * block either way) ON CONFLICT DO NOTHING`.
+   * Insert an approved follow or a pending `follow_request` unless a block
+   * stands between the accounts: `"added"`, `"present"` or `"blocked"`.
+   * An approved follow supersedes a pending request in the same write; a
+   * request over an approved follow is a no-op. The check and write are one
+   * atomic step against {@link SocialStore.addBlock} and
+   * {@link SocialStore.approveFollow}, and removal of either follow kind on
+   * the same pair, under their shared
+   * unordered-pair lock, so a concurrent block never leaves access standing.
    */
   readonly addFollow: (
-    relationship: Relationship,
+    relationship: Relationship & { readonly kind: "follow" | "follow_request" },
   ) => Effect.Effect<"added" | "present" | "blocked", E, R>;
   /**
-   * Insert a block and delete both follows between the two accounts, as one
-   * atomic step against {@link SocialStore.addFollow} on the same pair (the
-   * same pair lock); whether the block row was written.
+   * Approve the pending request `relationship.from` → `relationship.to` by
+   * inserting its approved follow and deleting the request: `"approved"`,
+   * `"present"` (the follow already existed), `"missing"` (no request) or
+   * `"blocked"`. This is one atomic step under the same unordered-pair lock
+   * as {@link SocialStore.addFollow} and {@link SocialStore.addBlock}.
+   */
+  readonly approveFollow: (
+    relationship: Relationship & { readonly kind: "follow" },
+  ) => Effect.Effect<"approved" | "present" | "missing" | "blocked", E, R>;
+  /**
+   * Insert a block and delete both approved follows and pending requests
+   * between the two accounts, as one atomic step against
+   * {@link SocialStore.addFollow} on the same pair (the same pair lock);
+   * whether the block row was written.
    */
   readonly addBlock: (relationship: Relationship) => Effect.Effect<boolean, E, R>;
-  /** Delete the relationship; whether a row went. */
+  /**
+   * Delete the relationship; whether a row went. Removing either follow kind
+   * takes the same unordered-pair lock as the follow writes.
+   */
   readonly remove: (
     kind: RelationshipKind,
     from: string,
@@ -150,8 +189,8 @@ export interface SocialStore<Following, E, R> {
   /**
    * One page of an account's relationships of `kind`, newest first
    * (`at DESC`, then the other account's id): by `from` (whom it follows,
-   * mutes or blocks) or by `to` (who follows it), with the unpaged total by
-   * default, or `more` with `total: false`.
+   * requests to follow, mutes or blocks) or by `to` (those accounts), with
+   * the unpaged total by default, or `more` with `total: false`.
    */
   readonly list: (query: {
     readonly kind: RelationshipKind;
@@ -161,9 +200,9 @@ export interface SocialStore<Following, E, R> {
     readonly offset: number;
     readonly total?: boolean;
   }) => Effect.Effect<Page<{ readonly accountId: string; readonly at: Date }>, E, R>;
-  /** Whether `follower` follows `followed`, as the follower seam asks it. */
+  /** Whether an approved `follow` row stands, as the follower seam asks it. */
   readonly isFollowing: (follower: string, followed: string) => Effect.Effect<boolean, E, R>;
-  /** The accounts `follower` follows, as the list filter's `in` set (a subquery, never an array). */
+  /** The accounts with an approved follow, as the list filter's `in` set (a subquery). */
   readonly followingOf: (follower: string) => Following;
   /** The accounts `viewer` muted or blocked, as the list filter's set (a subquery). */
   readonly silencedBy: (viewer: string) => Following;
@@ -176,9 +215,11 @@ export interface SocialStore<Following, E, R> {
 }
 
 /**
- * Which accounts a viewer may see in a follower or following list: the
- * application's own account visibility (a private profile, a suspended
- * account). Given a page's account ids, the ones to show.
+ * The application's own account visibility (a private profile, a suspended
+ * account). `visible` gates follows and filters follower and following lists.
+ * Without this seam, every signed-in account can follow every other account
+ * immediately: `followers` then protects only against anonymous and blocked
+ * readers.
  *
  * @since 0.1.0
  */
@@ -187,12 +228,22 @@ export interface AccountVisibility<R> {
     viewer: Viewer,
     accountIds: ReadonlyArray<string>,
   ) => Effect.Effect<HashSet.HashSet<string>, never, R>;
+  /**
+   * The visible accounts that require an approved follow (locked accounts).
+   * Omit this rule to make every visible account immediately followable.
+   *
+   * @since 0.4.0
+   */
+  readonly approvalRequired?: (
+    viewer: Viewer,
+    accountIds: ReadonlyArray<string>,
+  ) => Effect.Effect<HashSet.HashSet<string>, never, R>;
 }
 
 /**
  * The follower seam a social store fills (`./Subtype`'s
  * {@link FollowerSeam}), so a `followers` row is readable by the accounts
- * that follow its owner.
+ * with an approved follow of its owner. A pending request grants no access.
  *
  * @example
  * ```ts
@@ -228,7 +279,10 @@ export interface SocialDefinition<Following, E, R> {
   readonly store: SocialStore<Following, E, R>;
   /** The request's viewer. */
   readonly viewer: Effect.Effect<Viewer, never, R>;
-  /** Which accounts the follower and following lists show; omitted, every one. */
+  /**
+   * Account visibility and the optional locked-account rule; omitted, follows
+   * are immediate.
+   */
   readonly accounts?: AccountVisibility<R>;
 }
 
@@ -253,6 +307,17 @@ export interface Related {
 }
 
 /**
+ * The result of a follow: `following` is approved and grants access;
+ * `pending` awaits the target's approval and grants none.
+ *
+ * @since 0.4.0
+ */
+export interface FollowResult {
+  readonly changed: boolean;
+  readonly status: "following" | "pending";
+}
+
+/**
  * The operations {@link defineSocial} produces. Every write is the
  * viewer's own and fails `Unauthorized` when anonymous; asserting a
  * relationship again, or removing one that isn't there, changes nothing
@@ -262,19 +327,43 @@ export interface Related {
  */
 export interface SocialOps<Following, E, R> {
   /**
-   * Follow `accountId`. Fails {@link SelfRelationship} for oneself and
+   * Follow `accountId`, immediately or with a pending request when its
+   * account requires approval. Fails {@link SelfRelationship} for oneself,
+   * {@link AccountNotVisible} for a hidden target and
    * {@link InteractionBlocked} when either account blocks the other.
    */
   readonly follow: (
     accountId: string,
   ) => Effect.Effect<
-    { readonly changed: boolean },
-    Unauthorized | SelfRelationship | InteractionBlocked | E,
+    FollowResult,
+    Unauthorized | SelfRelationship | AccountNotVisible | InteractionBlocked | E,
     R
   >;
+  /** Unfollow `accountId`, or cancel the viewer's pending request to it. */
   readonly unfollow: (
     accountId: string,
   ) => Effect.Effect<{ readonly changed: boolean }, Unauthorized | E, R>;
+  /**
+   * Approve `accountId`'s pending request to the viewer. Fails
+   * {@link FollowRequestNotFound} when no request stands,
+   * {@link AccountNotVisible} when the follower is hidden and
+   * {@link InteractionBlocked} when either account blocks the other.
+   */
+  readonly approveFollow: (
+    accountId: string,
+  ) => Effect.Effect<
+    { readonly changed: boolean },
+    Unauthorized | FollowRequestNotFound | AccountNotVisible | InteractionBlocked | E,
+    R
+  >;
+  /** Reject `accountId`'s pending request to the viewer. */
+  readonly rejectFollow: (
+    accountId: string,
+  ) => Effect.Effect<{ readonly changed: boolean }, Unauthorized | E, R>;
+  /** The viewer's incoming pending follow requests, newest first. */
+  readonly followRequests: (
+    request: SocialPageRequest,
+  ) => Effect.Effect<Page<Related>, Unauthorized | E, R>;
   /** Mute `accountId` (one-way and private). Fails {@link SelfRelationship} for oneself. */
   readonly mute: (
     accountId: string,
@@ -283,8 +372,9 @@ export interface SocialOps<Following, E, R> {
     accountId: string,
   ) => Effect.Effect<{ readonly changed: boolean }, Unauthorized | E, R>;
   /**
-   * Block `accountId`: also removes each account's follow of the other.
-   * Fails {@link SelfRelationship} for oneself.
+   * Block `accountId`: also removes each account's approved follow and
+   * pending request involving the other. Fails {@link SelfRelationship} for
+   * oneself.
    */
   readonly block: (
     accountId: string,
@@ -360,7 +450,7 @@ const notSelf = (kind: RelationshipKind, account: ViewerAccount, to: string) =>
  *   yield* social.follow("u-2");
  *   return yield* social.following("u-1", { limit: 10, offset: 0 });
  * });
- * // No AccountVisibility seam, so the total is the store's.
+ * // No AccountVisibility seam: follows are immediate and the total is the store's.
  * strictEqual(Option.getOrElse(Effect.runSync(program).total, () => 0), 1);
  * ```
  *
@@ -371,6 +461,19 @@ export const defineSocial = <Following, E, R>(
 ): SocialOps<Following, E, R> => {
   const { store } = definition;
   const signedIn = signedInAs(knownViewerOf(definition.viewer));
+
+  const assertVisible = Effect.fnUntraced(function* (account: ViewerAccount, to: string) {
+    const { accounts } = definition;
+    if (accounts === undefined) return;
+    const shown = yield* accounts.visible(Option.some(account), [to]);
+    if (!HashSet.has(shown, to)) return yield* new AccountNotVisible({ accountId: to });
+  });
+
+  const requiresApproval = Effect.fnUntraced(function* (account: ViewerAccount, to: string) {
+    const rule = definition.accounts?.approvalRequired;
+    if (rule === undefined) return false;
+    return HashSet.has(yield* rule(Option.some(account), [to]), to);
+  });
 
   const assert = (kind: RelationshipKind, account: ViewerAccount, to: string) =>
     Effect.flatMap(nowDate, (at) =>
@@ -393,12 +496,53 @@ export const defineSocial = <Following, E, R>(
   const follow = Effect.fn("social.follow")(function* (to: string) {
     const account = yield* signedIn;
     yield* notSelf("follow", account, to);
+    yield* assertVisible(account, to);
+    const kind = (yield* requiresApproval(account, to)) ? "follow_request" : "follow";
     // The block check is part of the store's insert, never a read before
     // it, so a concurrent block can't land in between.
     const at = yield* nowDate;
-    const outcome = yield* store.addFollow({ kind: "follow", from: account.id, to, at });
+    const outcome = yield* store.addFollow({ kind, from: account.id, to, at });
     if (outcome === "blocked") return yield* new InteractionBlocked({ accountId: to });
-    return { changed: outcome === "added" };
+    if (
+      kind === "follow_request" &&
+      outcome === "present" &&
+      (yield* store.has("follow", account.id, to))
+    ) {
+      return { changed: false, status: "following" as const };
+    }
+    return {
+      changed: outcome === "added",
+      status: kind === "follow" ? ("following" as const) : ("pending" as const),
+    };
+  });
+
+  const unfollow = Effect.fn("social.unfollow")(function* (to: string) {
+    const account = yield* signedIn;
+    const following = yield* store.remove("follow", account.id, to);
+    const requested = yield* store.remove("follow_request", account.id, to);
+    return { changed: following || requested };
+  });
+
+  const approveFollow = Effect.fn("social.approveFollow")(function* (from: string) {
+    const account = yield* signedIn;
+    yield* assertVisible(account, from);
+    const at = yield* nowDate;
+    const outcome = yield* store.approveFollow({
+      kind: "follow",
+      from,
+      to: account.id,
+      at,
+    });
+    if (outcome === "missing") {
+      return yield* new FollowRequestNotFound({ accountId: from });
+    }
+    if (outcome === "blocked") return yield* new InteractionBlocked({ accountId: from });
+    return { changed: outcome === "approved" };
+  });
+
+  const rejectFollow = Effect.fn("social.rejectFollow")(function* (from: string) {
+    const account = yield* signedIn;
+    return { changed: yield* store.remove("follow_request", from, account.id) };
   });
 
   const mute = Effect.fn("social.mute")(function* (to: string) {
@@ -410,7 +554,7 @@ export const defineSocial = <Following, E, R>(
   const block = Effect.fn("social.block")(function* (to: string) {
     const account = yield* signedIn;
     yield* notSelf("block", account, to);
-    // A block ends both follows between the two accounts, in the same atomic step.
+    // A block ends both follows and requests between the accounts in one atomic step.
     const at = yield* nowDate;
     return { changed: yield* store.addBlock({ kind: "block", from: account.id, to, at }) };
   });
@@ -446,12 +590,12 @@ export const defineSocial = <Following, E, R>(
       };
     });
 
-  const ownList = (kind: RelationshipKind, operation: string) =>
+  const ownList = (kind: RelationshipKind, side: "from" | "to", operation: string) =>
     Effect.fn(`social.${operation}`)(function* (request: SocialPageRequest) {
       const account = yield* signedIn;
       return yield* store.list({
         kind,
-        side: "from",
+        side,
         accountId: account.id,
         ...pageWindow(request),
       });
@@ -467,15 +611,18 @@ export const defineSocial = <Following, E, R>(
 
   return {
     follow,
-    unfollow: retract("follow", "unfollow"),
+    unfollow,
+    approveFollow,
+    rejectFollow,
+    followRequests: ownList("follow_request", "to", "followRequests"),
     mute,
     unmute: retract("mute", "unmute"),
     block,
     unblock: retract("block", "unblock"),
     followers: publicList("to", "followers"),
     following: publicList("from", "following"),
-    muted: ownList("mute", "muted"),
-    blocked: ownList("block", "blocked"),
+    muted: ownList("mute", "from", "muted"),
+    blocked: ownList("block", "from", "blocked"),
     interactionAllowed,
     silencedFilter,
   };

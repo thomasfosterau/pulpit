@@ -105,8 +105,9 @@ export const groupArm = <Following>(
  * `visibility = 'followers' AND (<followersOfColumn> = <viewer> OR
  * <followersOfColumn> IN (<following>))` when the leaf declares that column
  * and the view carries it: the account the column names and its
- * followers read its `followers` rows. Its `private` rows stay the
- * view-private rung's alone. A `group` row lists for the members of the
+ * approved followers read its `followers` rows; a pending follow request is
+ * absent from the following set and opens nothing. Its `private` rows stay
+ * the view-private rung's alone. A `group` row lists for the members of the
  * group its declared `groupColumn` names ({@link groupArm}).
  * Never throws.
  *
@@ -151,8 +152,9 @@ export const referenceListFilter = <Following>(
  * column shows the row; otherwise it shows when its visibility is exactly
  * `public`, to the view-private rung, or, when it is exactly `followers` and
  * the leaf declares a followers column the view carries, to the signed-in
- * account that column names and to its followers, as the follower seam
- * answers. A `group` row shows to the members of the group its
+ * account that column names and to its approved followers, as the follower
+ * seam answers; a pending request answers false and opens nothing. A `group`
+ * row shows to the members of the group its
  * declared `groupColumn` (one the view carries) names, as the audience
  * seam's `isMember` answers. That account's `private` rows stay
  * the view-private rung's alone. A visibility outside the enum (a `NULL`

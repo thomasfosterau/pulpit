@@ -41,18 +41,27 @@ const page = { limit: 10, offset: 0 };
 const ids = (rows: ReadonlyArray<{ readonly accountId: string }>) =>
   rows.map((row) => row.accountId);
 
-const setup = (visible?: (ids: ReadonlyArray<string>) => ReadonlyArray<string>) => {
+const setup = (
+  visible?: (ids: ReadonlyArray<string>) => ReadonlyArray<string>,
+  approvalRequired?: (ids: ReadonlyArray<string>) => ReadonlyArray<string>,
+) => {
   const store = makeInMemorySocialStore();
   let viewer: Viewer = Option.none();
   const base = { store, viewer: Effect.sync(() => viewer) };
   const social = defineSocial(
-    visible === undefined
+    visible === undefined && approvalRequired === undefined
       ? base
       : {
           ...base,
           accounts: {
             visible: (_: Viewer, accountIds: ReadonlyArray<string>) =>
-              Effect.succeed(HashSet.fromIterable(visible(accountIds))),
+              Effect.succeed(HashSet.fromIterable(visible?.(accountIds) ?? accountIds)),
+            ...(approvalRequired === undefined
+              ? {}
+              : {
+                  approvalRequired: (_: Viewer, accountIds: ReadonlyArray<string>) =>
+                    Effect.succeed(HashSet.fromIterable(approvalRequired(accountIds))),
+                }),
           },
         },
   );
@@ -68,8 +77,14 @@ describe("defineSocial — follows, mutes and blocks", () => {
   it.effect("follows immediately and idempotently, and lists both sides newest first", () =>
     Effect.gen(function* () {
       const { social, as } = setup();
-      expect(yield* as("u-a", social.follow("u-b"))).toEqual({ changed: true });
-      expect(yield* as("u-a", social.follow("u-b"))).toEqual({ changed: false });
+      expect(yield* as("u-a", social.follow("u-b"))).toEqual({
+        changed: true,
+        status: "following",
+      });
+      expect(yield* as("u-a", social.follow("u-b"))).toEqual({
+        changed: false,
+        status: "following",
+      });
       yield* as("u-c", social.follow("u-b"));
       const followers = yield* social.followers("u-b", page);
       expect([followers.total, Arr.sort(ids(followers.rows), Order.String)]).toEqual([
@@ -126,7 +141,10 @@ describe("defineSocial — follows, mutes and blocks", () => {
       expect(ids((yield* as("u-a", social.blocked(page))).rows)).toEqual(["u-b"]);
       yield* as("u-a", social.unblock("u-b"));
       expect(yield* social.interactionAllowed("u-b", "u-a")).toBe(true);
-      expect(yield* as("u-b", social.follow("u-a"))).toEqual({ changed: true });
+      expect(yield* as("u-b", social.follow("u-a"))).toEqual({
+        changed: true,
+        status: "following",
+      });
     }),
   );
 
@@ -157,13 +175,87 @@ describe("defineSocial — follows, mutes and blocks", () => {
 
   it.effect("answers a subject the viewer can't see as one with no relationships", () =>
     Effect.gen(function* () {
-      const { social, as } = setup((accountIds) => accountIds.filter((id) => id !== "u-hidden"));
-      yield* as("u-a", social.follow("u-hidden"));
-      yield* as("u-hidden", social.follow("u-a"));
+      const { store, social } = setup((accountIds) => accountIds.filter((id) => id !== "u-hidden"));
+      yield* store.addFollow({ kind: "follow", from: "u-a", to: "u-hidden", at: NOW });
+      yield* store.addFollow({ kind: "follow", from: "u-hidden", to: "u-a", at: NOW });
       const missing = yield* social.followers("u-nobody", page);
       expect(yield* social.followers("u-hidden", page)).toEqual(missing);
       expect(yield* social.following("u-hidden", page)).toEqual(missing);
       expect(missing).toEqual({ rows: [], total: Option.none() });
+    }),
+  );
+
+  it.effect("refuses a hidden target and a hidden follower at approval, writing no follow", () =>
+    Effect.gen(function* () {
+      const { store, social, as } = setup(
+        (accountIds) => accountIds.filter((id) => id !== "u-hidden"),
+        (accountIds) => accountIds.filter((id) => id === "u-b"),
+      );
+      expect(yield* tagOf(as("u-a", social.follow("u-hidden")))).toEqual(
+        Option.some("AccountNotVisible"),
+      );
+      expect(store.rows()).toEqual([]);
+      expect(yield* as("u-hidden", social.follow("u-b"))).toEqual({
+        changed: true,
+        status: "pending",
+      });
+      expect(yield* tagOf(as("u-b", social.approveFollow("u-hidden")))).toEqual(
+        Option.some("AccountNotVisible"),
+      );
+      expect(yield* socialFollowers(store).isFollower("u-hidden", "u-b")).toBe(false);
+      expect(store.rows().map((row) => row.kind)).toEqual(["follow_request"]);
+    }),
+  );
+
+  it.effect("keeps a locked account's follow pending until the target approves it", () =>
+    Effect.gen(function* () {
+      const { store, social, as } = setup(undefined, (accountIds) =>
+        accountIds.filter((id) => id === "u-b"),
+      );
+      const followers = socialFollowers(store);
+      expect(yield* as("u-a", social.follow("u-b"))).toEqual({
+        changed: true,
+        status: "pending",
+      });
+      expect(yield* as("u-a", social.follow("u-b"))).toEqual({
+        changed: false,
+        status: "pending",
+      });
+      expect(yield* followers.isFollower("u-a", "u-b")).toBe(false);
+      expect(HashSet.size(followers.following("u-a"))).toBe(0);
+      expect(ids((yield* as("u-b", social.followRequests(page))).rows)).toEqual(["u-a"]);
+      expect(yield* as("u-b", social.approveFollow("u-a"))).toEqual({ changed: true });
+      expect(yield* followers.isFollower("u-a", "u-b")).toBe(true);
+      expect(store.rows().map((row) => row.kind)).toEqual(["follow"]);
+      expect(yield* as("u-a", social.follow("u-b"))).toEqual({
+        changed: false,
+        status: "following",
+      });
+      expect(yield* tagOf(as("u-b", social.approveFollow("u-a")))).toEqual(
+        Option.some("FollowRequestNotFound"),
+      );
+    }),
+  );
+
+  it.effect("rejects, cancels and blocks pending requests without granting access", () =>
+    Effect.gen(function* () {
+      const { store, social, as } = setup(undefined, (accountIds) =>
+        accountIds.filter((id) => id === "u-b"),
+      );
+      yield* as("u-a", social.follow("u-b"));
+      expect(yield* as("u-b", social.rejectFollow("u-a"))).toEqual({ changed: true });
+      expect(yield* as("u-b", social.rejectFollow("u-a"))).toEqual({ changed: false });
+      expect(yield* socialFollowers(store).isFollower("u-a", "u-b")).toBe(false);
+      yield* as("u-a", social.follow("u-b"));
+      expect(yield* as("u-a", social.unfollow("u-b"))).toEqual({ changed: true });
+      expect(store.rows()).toEqual([]);
+      yield* as("u-a", social.follow("u-b"));
+      yield* as("u-b", social.block("u-a"));
+      expect(store.rows().map((row) => row.kind)).toEqual(["block"]);
+      expect(yield* socialFollowers(store).isFollower("u-a", "u-b")).toBe(false);
+      expect(yield* tagOf(as("u-b", social.approveFollow("u-a")))).toEqual(
+        Option.some("InteractionBlocked"),
+      );
     }),
   );
 
@@ -249,14 +341,23 @@ describe("the silenced-authors read filter (opt-in)", () => {
 });
 
 describe("socialFollowers fills the follower seam end to end", () => {
-  it.effect("lets a follower read a followers row, and only while following", () =>
+  it.effect("lets only an approved follower read a followers row, and only while following", () =>
     Effect.gen(function* () {
       const store = makeInMemorySocialStore();
       const chain = makeInMemoryVersionChain("posts");
       const leaves = makeInMemoryLeafStore(chain, { columns: ["visibility"], now: NOW });
       let viewer: Viewer = Option.some(member);
       const viewerOf = Effect.sync(() => viewer);
-      const social = defineSocial({ store, viewer: viewerOf });
+      const social = defineSocial({
+        store,
+        viewer: viewerOf,
+        accounts: {
+          visible: (_: Viewer, accountIds: ReadonlyArray<string>) =>
+            Effect.succeed(HashSet.fromIterable(accountIds)),
+          approvalRequired: (_: Viewer, accountIds: ReadonlyArray<string>) =>
+            Effect.succeed(HashSet.fromIterable(accountIds.filter((id) => id === member.id))),
+        },
+      });
       const posts = defineSubtype({
         type: "posts",
         access: ownedAccess(),
@@ -276,7 +377,12 @@ describe("socialFollowers fills the follower seam end to end", () => {
         );
       expect(yield* tagOf(posts.get(id))).toEqual(Option.some("NodeNotFound"));
       expect(yield* listed()).toEqual([]);
-      yield* social.follow(member.id);
+      expect(yield* social.follow(member.id)).toEqual({ changed: true, status: "pending" });
+      expect(yield* tagOf(posts.get(id))).toEqual(Option.some("NodeNotFound"));
+      expect(yield* listed()).toEqual([]);
+      viewer = Option.some(member);
+      yield* social.approveFollow(otherMember.id);
+      viewer = Option.some(otherMember);
       expect(yield* posts.get(id)).toBe(id);
       expect(yield* listed()).toEqual([id]);
       // A block by the owner ends the follow, and the row hides again.

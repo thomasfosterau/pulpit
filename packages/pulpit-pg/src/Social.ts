@@ -35,9 +35,9 @@ import { timestamptz } from "./internal/tree.ts";
 
 /**
  * Build the relationship table (`name`, `relationship` by default):
- * `kind` (`follow | mute | block`, CHECKed), `from_id` and `to_id` (`text`;
- * referencing `accounts`, cascading, when given: the application's account
- * key, a `text` column) and `at` (`DEFAULT now()`), primary key `(kind,
+ * `kind` (`follow | follow_request | mute | block`, CHECKed), `from_id` and
+ * `to_id` (`text`; referencing `accounts`, cascading, when given: the
+ * application's account key, a `text` column) and `at` (`DEFAULT now()`), primary key `(kind,
  * from_id, to_id)`, indexed on `(kind, to_id, at DESC)` and `(kind,
  * from_id, at DESC)`.
  *
@@ -70,14 +70,17 @@ export const makeRelationshipTable = (options: {
   const table = options.schema.table(
     name,
     {
-      kind: Column.literals(["follow", "mute", "block"] as const),
+      kind: Column.literals(["follow", "follow_request", "mute", "block"] as const),
       fromId: account("from_id"),
       toId: account("to_id"),
       at: timestamptz().defaultSql("now()"),
     },
     (t) => [
       Constraint.primaryKey({ name: `${name}_pkey`, columns: [t.kind, t.fromId, t.toId] }),
-      Constraint.check(`${name}_kind`, sql`${t.kind} IN ('follow', 'mute', 'block')`),
+      Constraint.check(
+        `${name}_kind`,
+        sql`${t.kind} IN ('follow', 'follow_request', 'mute', 'block')`,
+      ),
     ],
   );
   return storeTable(
@@ -104,16 +107,17 @@ const decodeRelatedPage = Schema.decodeUnknownEffect(
  * Bind the kernel's `SocialStore` to the relationship table, in the
  * caller's transaction; its `Following` is an unbound SQL subquery.
  *
- * - `addFollow` and `addBlock` first take `pg_advisory_xact_lock` on the
- *   unordered account pair (its two keys hash the table's schema-qualified
- *   name with the lesser and the greater account id), so the two are
- *   atomic against each other. `addFollow` is then one statement, `INSERT …
- *   SELECT … WHERE NOT EXISTS (a block either way) ON CONFLICT DO NOTHING`,
- *   answering `blocked` when a block stands; `addBlock` deletes both follows
- *   and inserts the block in one statement.
+ * - `addFollow`, `approveFollow`, `addBlock` and removal of either follow kind
+ *   first take `pg_advisory_xact_lock` on the unordered account pair (its two
+ *   keys hash the table's schema-qualified name with the lesser and greater
+ *   account id), so their checks and writes are atomic against one another.
+ *   `addFollow` writes an approved follow or pending request unless blocked;
+ *   `approveFollow` turns an existing request into an approved follow;
+ *   `addBlock` deletes both follows and requests in both directions.
  * - `add` (a mute) is `INSERT … ON CONFLICT DO NOTHING RETURNING`, `remove`
- *   `DELETE … RETURNING`, `has` and `isFollowing` an `EXISTS`; relationship
- *   failures reach the caller as `StoreError`.
+ *   `DELETE … RETURNING`, `has` and `isFollowing` an `EXISTS` (the latter over
+ *   approved `follow` rows alone); relationship failures reach the caller as
+ *   `StoreError`.
  * - `list` is one page by `from_id` or `to_id`, `ORDER BY at DESC`, then the
  *   other account's id. It reads the window total by default (a page past
  *   the end counts the rows instead), or one extra row and `more` with
@@ -137,21 +141,22 @@ export const makeSocialStore = <I>(config: {
   const lockKey = `${qualified.includes(".") ? qualified : `public.${qualified}`}:`;
   const key = (kind: RelationshipKind, from: string, to: string) =>
     and(eq(table.kind, kind), eq(table.fromId, from), eq(table.toId, to));
-  /** A pair's statement over the raw names, under the pair lock `addFollow` and `addBlock` share. */
+  /** A pair's statement over the raw names, under the pair lock the follow writes share. */
   const underPairLock = <S extends Schema.Decoder<unknown>>(
-    relationship: Relationship,
+    pair: Pick<Relationship, "from" | "to">,
     statement: (names: {
       readonly raw: ReturnType<typeof rawOf>;
       readonly relationships: ReturnType<ReturnType<typeof rawOf>["table"]>;
+      readonly direct: (kind: RelationshipKind) => RawFragment;
       readonly eitherWay: (kind: RelationshipKind) => RawFragment;
-      readonly at: RawFragment;
+      readonly at: (at: Date) => RawFragment;
     }) => Effect.Effect<ReadonlyArray<unknown>, StoreError>,
     row: S,
   ) =>
     Effect.gen(function* () {
       const db = yield* client;
       const raw = rawOf(db);
-      const { from, to } = relationship;
+      const { from, to } = pair;
       const kindColumn = raw.column(table.kind);
       const fromColumn = raw.column(table.fromId);
       const toColumn = raw.column(table.toId);
@@ -160,9 +165,11 @@ export const makeSocialStore = <I>(config: {
         statement({
           raw,
           relationships: raw.table(table),
+          direct: (kind) =>
+            raw.sql`${kindColumn} = ${kind} AND ${fromColumn} = ${from} AND ${toColumn} = ${to}`,
           eitherWay: (kind) =>
             raw.sql`${kindColumn} = ${kind} AND ((${fromColumn} = ${from} AND ${toColumn} = ${to}) OR (${fromColumn} = ${to} AND ${toColumn} = ${from}))`,
-          at: raw.sql`${relationship.at.toISOString()}::timestamptz`,
+          at: (at) => raw.sql`${at.toISOString()}::timestamptz`,
         }),
         row,
       );
@@ -199,18 +206,31 @@ export const makeSocialStore = <I>(config: {
         return Arr.isReadonlyArrayNonEmpty(written);
       }),
     addFollow: (relationship) => {
-      const { from, to } = relationship;
+      const { from, to, kind } = relationship;
       return Effect.gen(function* () {
         const outcome = yield* underPairLock(
           relationship,
-          ({ raw, relationships, eitherWay, at }) => raw.sql`WITH blocked AS (
+          ({ raw, relationships, direct, eitherWay, at }) => raw.sql`WITH blocked AS (
             SELECT EXISTS (SELECT 1 FROM ${relationships} WHERE ${eitherWay("block")}) AS blocked
+          ),
+          existing AS (
+            SELECT EXISTS (SELECT 1 FROM ${relationships} WHERE ${direct(kind)}) AS present,
+                   EXISTS (SELECT 1 FROM ${relationships} WHERE ${direct("follow")}) AS following
           ),
           inserted AS (
             INSERT INTO ${relationships} (kind, from_id, to_id, at)
-            SELECT 'follow', ${from}, ${to}, ${at}
+            SELECT ${kind}, ${from}, ${to}, ${at(relationship.at)}
             WHERE NOT (SELECT blocked FROM blocked)
+              AND NOT (SELECT present FROM existing)
+              AND (${kind} = 'follow' OR NOT (SELECT following FROM existing))
             ON CONFLICT DO NOTHING
+            RETURNING 1
+          ),
+          removed AS (
+            DELETE FROM ${relationships}
+            WHERE ${direct("follow_request")}
+              AND ${kind} = 'follow'
+              AND NOT (SELECT blocked FROM blocked)
             RETURNING 1
           )
           SELECT (SELECT blocked FROM blocked) AS "wasBlocked", EXISTS (SELECT 1 FROM inserted) AS "wasInserted"`,
@@ -227,17 +247,70 @@ export const makeSocialStore = <I>(config: {
         });
       });
     },
+    approveFollow: (relationship) => {
+      const { from, to } = relationship;
+      return Effect.gen(function* () {
+        const outcome = yield* underPairLock(
+          relationship,
+          ({ raw, relationships, direct, eitherWay, at }) => raw.sql`WITH blocked AS (
+            SELECT EXISTS (SELECT 1 FROM ${relationships} WHERE ${eitherWay("block")}) AS blocked
+          ),
+          request AS (
+            SELECT EXISTS (SELECT 1 FROM ${relationships} WHERE ${direct("follow_request")}) AS present
+          ),
+          existing AS (
+            SELECT EXISTS (SELECT 1 FROM ${relationships} WHERE ${direct("follow")}) AS present
+          ),
+          inserted AS (
+            INSERT INTO ${relationships} (kind, from_id, to_id, at)
+            SELECT 'follow', ${from}, ${to}, ${at(relationship.at)}
+            WHERE (SELECT present FROM request)
+              AND NOT (SELECT blocked FROM blocked)
+              AND NOT (SELECT present FROM existing)
+            ON CONFLICT DO NOTHING
+            RETURNING 1
+          ),
+          removed AS (
+            DELETE FROM ${relationships}
+            WHERE ${direct("follow_request")}
+              AND (SELECT present FROM request)
+              AND NOT (SELECT blocked FROM blocked)
+            RETURNING 1
+          )
+          SELECT (SELECT blocked FROM blocked) AS "wasBlocked",
+                 (SELECT present FROM request) AS "hadRequest",
+                 EXISTS (SELECT 1 FROM inserted) AS "wasInserted"`,
+          Schema.Struct({
+            wasBlocked: Schema.Boolean,
+            hadRequest: Schema.Boolean,
+            wasInserted: Schema.Boolean,
+          }),
+        );
+        return Option.match(Arr.head(outcome), {
+          onNone: () => "missing" as const,
+          onSome: ({ wasBlocked, hadRequest, wasInserted }) =>
+            wasBlocked
+              ? ("blocked" as const)
+              : !hadRequest
+                ? ("missing" as const)
+                : wasInserted
+                  ? ("approved" as const)
+                  : ("present" as const),
+        });
+      });
+    },
     addBlock: (relationship) => {
       const { from, to } = relationship;
       return Effect.gen(function* () {
         const rows = yield* underPairLock(
           relationship,
           ({ raw, relationships, eitherWay, at }) => raw.sql`WITH unfollowed AS (
-            DELETE FROM ${relationships} WHERE ${eitherWay("follow")}
+            DELETE FROM ${relationships}
+            WHERE ${eitherWay("follow")} OR ${eitherWay("follow_request")}
           ),
           blocked AS (
             INSERT INTO ${relationships} (kind, from_id, to_id, at)
-            VALUES ('block', ${from}, ${to}, ${at})
+            VALUES ('block', ${from}, ${to}, ${at(relationship.at)})
             ON CONFLICT DO NOTHING
             RETURNING 1
           )
@@ -247,15 +320,27 @@ export const makeSocialStore = <I>(config: {
         return (yield* countOf(rows)) > 0;
       });
     },
-    remove: (kind, from, to) =>
-      Effect.gen(function* () {
-        const db = yield* client;
-        const gone = yield* db
-          .deleteFrom(table)
-          .where(key(kind, from, to))
-          .returning({ kind: table.kind });
+    remove: (kind, from, to) => {
+      if (kind !== "follow" && kind !== "follow_request") {
+        return Effect.gen(function* () {
+          const db = yield* client;
+          const gone = yield* db
+            .deleteFrom(table)
+            .where(key(kind, from, to))
+            .returning({ kind: table.kind });
+          return Arr.isReadonlyArrayNonEmpty(gone);
+        });
+      }
+      return Effect.gen(function* () {
+        const gone = yield* underPairLock(
+          { from, to },
+          ({ raw, relationships, direct }) =>
+            raw.sql`DELETE FROM ${relationships} WHERE ${direct(kind)} RETURNING kind`,
+          Schema.Struct({ kind: Schema.String }),
+        );
         return Arr.isReadonlyArrayNonEmpty(gone);
-      }),
+      });
+    },
     has: exists,
     list: ({ kind, side, accountId, limit, offset, total }) =>
       Effect.gen(function* () {

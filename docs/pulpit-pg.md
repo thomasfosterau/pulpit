@@ -388,19 +388,20 @@ The database suite runs the same calls through this store and the kernel's `make
 
 ## `./Social`
 
-The kernel's `SocialStore` ([seams.md → `SocialStore`](seams.md#socialstorefollowing-e-r-the-relationship-table)): follows, mutes and blocks between accounts. Its `Following` is a SQL subquery, the list filter's `in` set (the `followers` visibility predicate reads it).
+The kernel's `SocialStore` ([seams.md → `SocialStore`](seams.md#socialstorefollowing-e-r-the-relationship-table)): approved follows, pending follow requests, mutes and blocks between accounts. Its `Following` is a SQL subquery over approved `follow` rows alone, the list filter's `in` set (the `followers` visibility predicate reads it); a pending request grants no access.
 
-- **`makeRelationshipTable({ schema, accounts?, name? })`** (`relationship` by default) has the columns `kind` (`follow | mute | block`, CHECKed), `from_id`, `to_id` and `at` (`DEFAULT now()`). Its primary key is `(kind, from_id, to_id)`, and it is indexed on `(kind, to_id, at DESC)` and `(kind, from_id, at DESC)`. `accounts` is the application's `text` account key: given, both account columns reference it `ON DELETE CASCADE`; without it they have no foreign key and `eraseAccount` clears them (as [`./Reactions`](#reactions) does).
+- **`makeRelationshipTable({ schema, accounts?, name? })`** (`relationship` by default) has the columns `kind` (`follow | follow_request | mute | block`, CHECKed), `from_id`, `to_id` and `at` (`DEFAULT now()`). Its primary key is `(kind, from_id, to_id)`, and it is indexed on `(kind, to_id, at DESC)` and `(kind, from_id, at DESC)`. `accounts` is the application's `text` account key: given, both account columns reference it `ON DELETE CASCADE`; without it they have no foreign key and `eraseAccount` clears them (as [`./Reactions`](#reactions) does).
 - **`makeSocialStore({ table, client })`** binds the store, every call in the caller's transaction:
-  - **`addFollow` and `addBlock`** first take `pg_advisory_xact_lock` on the unordered account pair: its two keys hash the table's schema-qualified name with the lesser and the greater account id, so same-named tables in two schemas never share a lock. So the two are atomic against each other, and a block racing a follow never leaves the follow standing.
-    - `addFollow` is then one statement, `INSERT … SELECT … WHERE NOT EXISTS (a block either way) ON CONFLICT DO NOTHING`. It answers `blocked` when a block stands, `added` when it wrote, and `present` otherwise.
-    - `addBlock` deletes both follows and inserts the block in one statement, answering whether the block went in.
-  - **`add`** (a mute) is `INSERT … ON CONFLICT DO NOTHING RETURNING`. **`remove`** is `DELETE … RETURNING`. **`has`** and **`isFollowing`** are an `EXISTS`; a failing `isFollowing` propagates as `StoreError`.
+  - **`addFollow`, `approveFollow`, `addBlock` and removal of either follow kind** first take `pg_advisory_xact_lock` on the unordered account pair: its two keys hash the table's schema-qualified name with the lesser and the greater account id, so same-named tables in two schemas never share a lock. Their checks and writes are therefore atomic against one another, and a block racing a follow never leaves access standing.
+    - `addFollow` inserts a `follow` or `follow_request` unless a block stands either way, answering `blocked`, `added` or `present`. An approved follow supersedes a pending request in the same statement; a request over an approved follow is a no-op.
+    - `approveFollow` inserts the approved follow and deletes the pending request only when that request exists, answering `approved`, `present`, `missing` or `blocked`.
+    - `addBlock` deletes both approved follows and pending requests in both directions and inserts the block in one statement, answering whether the block went in.
+  - **`add`** (a mute) is `INSERT … ON CONFLICT DO NOTHING RETURNING`. Other **`remove`** calls are `DELETE … RETURNING`. **`has`** and **`isFollowing`** are an `EXISTS`, the latter over `kind = 'follow'` alone; a failure propagates as `StoreError`.
   - **`list`** is one page by `from_id` or `to_id`, `ORDER BY at DESC` then the other account's id, with the window total by default, or one extra row and `more` with `total: false`. A default page past the end counts the rows instead.
   - **`followingOf(follower)`** is the subquery `SELECT to_id … WHERE kind = 'follow' AND from_id = $follower`, and **`silencedBy(viewer)`** the same over `kind IN ('mute', 'block')`. Neither is ever materialised.
-  - **`eraseAccount(accountId, limit)`** deletes at most `limit` of the rows from or to the account and counts them (`PERF-DB-001`).
+  - **`eraseAccount(accountId, limit)`** deletes at most `limit` of the rows from or to the account, pending requests included, and counts them (`PERF-DB-001`).
 
-The database suite runs the same calls through this store and the kernel's `makeInMemorySocialStore` and checks every answer, every page and both subqueries' sets agree. It also races a block against a follow in two real transactions, and checks that deleting an account cascades.
+The database suite runs the same calls through this store and the kernel's `makeInMemorySocialStore` and checks every answer, every page and both subqueries' sets agree, including pending request approval and removal. It also races a block against a follow in two real transactions, and checks that deleting an account cascades.
 
 ## `./Memberships`
 
