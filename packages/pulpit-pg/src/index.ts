@@ -21,7 +21,8 @@
  * `./ExternalIds`), the `CollectionStore` over one membership table per
  * ordered family (`Collections`, `./Collections`), the `ReactionStore`
  * over a reaction table (`Reactions`, `./Reactions`), the `ReportStore`
- * over a member report table (`Reports`, `./Reports`), the
+ * over a member report table (`Reports`, `./Reports`), the `WriteCountStore`
+ * over a family's own rows (`Budgets`, `./Budgets`), the
  * `SocialStore` over a relationship table (`Social`, `./Social`), the
  * `MembershipStore` and `GroupOwnerStore` over a group membership table and
  * the application's group table (`Memberships`, `./Memberships`), and the
@@ -60,6 +61,9 @@ export * as Reactions from "./Reactions.ts";
 
 /** The kernel's `ReportStore`: member reports against a tree's nodes, the moderation queue. */
 export * as Reports from "./Reports.ts";
+
+/** The kernel's `WriteCountStore`: a locked count over a family's own rows. */
+export * as Budgets from "./Budgets.ts";
 
 /** The kernel's `SocialStore`: follows, mutes and blocks between accounts. */
 export * as Social from "./Social.ts";

@@ -69,7 +69,7 @@ reactions.tally(pageOfPostIds); // HashMap<postId, { counts, total }>
 
 ## `./Budgets`
 
-Write budgets: every family that takes user content needs a write throttle, and gardeneria re-adds one per family (a count-then-insert in the write's transaction). A budget is declared once per family and action: at most `limit` writes per account in any window of `windowSeconds`.
+Write budgets: every family that takes user content needs a write throttle, and gardeneria re-adds one per family (a locked count-then-insert in the write's transaction). A budget is declared once per family and action: at most `limit` writes per account in any window of `windowSeconds`.
 
 `WriteBudget.exempt` is a bare `?: (policy) => (account) => boolean`: omit the key for the default (the moderate rung) rather than passing `undefined`.
 
@@ -80,7 +80,7 @@ import { bindBudget, budgetHook, countingCounter } from "@thomasfosterau/pulpit/
 const budget = bindBudget({
   type: "comments",
   budget: { limit: 10, windowSeconds: 3600 }, // ten comments an hour
-  counter: countingCounter(commentCounts), // count(*) over the family's own rows
+  counter: countingCounter(commentCounts), // lock the key, then count(*) over the family's own rows
   policy,
 });
 const comments = defineSubtype({
@@ -95,10 +95,10 @@ const reports = defineReports({ /* … */ budget }); // throttles file
 - **A distinct refusal.** Over budget, the write fails `WriteRejected` with the reason `RATE_LIMITED`; `isRateLimited(error)` tells it apart from every other refusal, so the wire answers 429 rather than 422.
 - **Who spends.** Each account has its own budget per family and action. An account the budget's `exempt` rung admits (`(policy) => policy.canModerate` by default) spends nothing, and neither does an anonymous viewer, whom the write's own gate refuses.
 - **The window** is rolling: a write counts from the instant it was made until `windowSeconds` later. The clock is Effect's `Clock`, so a test fixes it with `TestClock`.
-- **One counter seam, two shapes**. `countingCounter(store)` is gardeneria's count within the write's transaction: one indexed `count(*)` of the account's writes since the window opened, with the write's own row as the spend. It is exact but not atomic: two concurrent transactions can both count `limit - 1` and both write. A family that must hold its limit under concurrency fills `BudgetCounter.take` with an atomic counter instead (a Durable Object, a row taken `FOR UPDATE`); see [Seams](seams.md#seams).
+- **Atomic by default**. `countingCounter(store)` calls `store.lock({ type, action, accountId })` before one indexed `count(*)` of the account's writes since the window opened, with the write's own row as the spend. `@thomasfosterau/pulpit-pg/Budgets`' `makeWriteCountStore` supplies the lock as `pg_advisory_xact_lock`; under READ COMMITTED, a waiter sees the preceding transaction's committed row. REPEATABLE READ and SERIALIZABLE need a counter row instead, as [Seams](seams.md#budgetcountere-r-and-writecountstoree-r-the-write-budget-counter) explains. `unlockedCountingCounter(store)` is the old check-then-act behavior, available only as an explicit opt-in with its race documented. A stateful `BudgetCounter.take` (a Durable Object or a row taken `FOR UPDATE`) remains another atomic shape.
 - **A malformed budget** (a `limit` or `windowSeconds` that isn't a positive safe integer) throws `BudgetDeclarationError` when it is bound, never as an Effect failure.
 
-**Entry points:** `WriteBudget`, `bindBudget`, `BoundBudget`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
+**Entry points:** `WriteBudget`, `bindBudget`, `BoundBudget`, `countingCounter`, `unlockedCountingCounter`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
 
 ## `./Social`
 

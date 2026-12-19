@@ -149,6 +149,14 @@ export const reactions = reactionsFamily.table;
 const reportsFamily = makeReportTable({ schema, identity: tables.root.identity });
 export const reports = reportsFamily.table;
 
+export const budgetWrites = schema.table("budget_write", {
+  id: Column.uuid().primaryKey(),
+  type: Column.text(),
+  action: Column.text(),
+  accountId: Column.text().named("account_id"),
+  createdAt: timestamptz().named("created_at"),
+});
+
 /** The block documents' embedding queue and vectors: `double precision[]`, so no extension is needed. */
 export const embeddings = makeEmbeddingTables({
   schema,
@@ -230,6 +238,7 @@ export const fixtureDatabase = Database.make(
   membershipsFamily,
   reactionsFamily,
   reportsFamily,
+  budgetWrites,
   embeddings.group,
   ownersFamily,
   follows,

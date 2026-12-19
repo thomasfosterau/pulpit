@@ -23,8 +23,9 @@ The module guide for [`@thomasfosterau/pulpit-pg`](../packages/pulpit-pg/README.
 - **Landed:** the `MembershipStore` and `GroupOwnerStore` ([`./Memberships`](#memberships)), checked against the kernel's in-memory stores on PostgreSQL.
 - **Landed:** the erasure seams, `PurgeStore` and `AccountErasureStore` ([`./Erasure`](#erasure)), checked against the kernel's in-memory stores on PostgreSQL, the purge as the whole chain or nothing and the redaction marker.
 - **Landed:** the `ReportStore` ([`./Reports`](#reports)), checked against the kernel's in-memory store on PostgreSQL, its lock against a second transaction and the purge cascade.
+- **Landed:** the `WriteCountStore` ([`./Budgets`](#budgets)), with its advisory lock checked by `limit + 1` concurrent spends on a PostgreSQL server.
 - **Tests:** each store's database suite (`tests/database/`) runs on PGlite, PostgreSQL compiled to WebAssembly, under `test:unit`, and on a PostgreSQL server under `test:integration`; the cases that hold two connections at once run on the server only.
-- **Next:** the other stores that aren't tree-bound (budgets, working copies and the notification tables, unranked); dropping the local guards once effect-orm ships them.
+- **Next:** the other stores that aren't tree-bound (working copies and the notification tables, unranked); dropping the local guards once effect-orm ships them.
 
 ## End to end
 
@@ -291,6 +292,18 @@ The kernel's `ReportStore` ([seams.md → `ReportStore`](seams.md#reportstoree-r
   - An id that is no canonical UUID names no report.
 
 The database suite checks every method against the kernel's `makeInMemoryReportStore` over the same writes, the CHECKs, the lock against a second transaction's `FOR UPDATE NOWAIT`, and the purge cascade.
+
+## `./Budgets`
+
+The kernel's `WriteCountStore` ([seams.md → `WriteCountStore`](seams.md#budgetcountere-r-and-writecountstoree-r-the-write-budget-counter)), over a family's own rows.
+
+- **`makeWriteCountStore({ table, accountId, createdAt, type?, action?, client })`** binds the application's table and its author/timestamp columns, plus the type/action columns when one table holds several families or actions. Index the filtered columns, with the timestamp last.
+- **`lock`** takes `pg_advisory_xact_lock` on a hash of the table's schema-qualified name and the full `(type, action, accountId)` key, held until the caller's transaction ends. **`countSince`** then counts the matching rows at or after `since`; the write's own row is the spend.
+- Under READ COMMITTED, a waiter's count sees the row committed before its lock wait ended. REPEATABLE READ and SERIALIZABLE keep the transaction's earlier snapshot, so they need a counter row rather than this counting shape.
+
+The database suite checks counts and windows against the kernel's in-memory store. Its server-only case fires `limit + 1` concurrent spends and asserts exactly `limit` succeed and commit rows.
+
+**Entry points:** `makeWriteCountStore`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
 
 ## `./Edges`
 

@@ -23,8 +23,10 @@ import {
   countingCounter,
   isRateLimited,
   RATE_LIMITED,
+  unlockedCountingCounter,
   type BudgetCounter,
   type WriteBudget,
+  type WriteCountStore,
 } from "../src/Budgets.ts";
 import { defineReports } from "../src/Moderation.ts";
 import { defineProposals, InvalidProposalPatch } from "../src/Proposals.ts";
@@ -153,7 +155,7 @@ describe("bindBudget — the limit and its window", () => {
   });
 });
 
-describe("countingCounter — count within the transaction", () => {
+describe("countingCounter — lock, then count within the transaction", () => {
   it.effect(
     "admits while fewer than `limit` writes were made in the window, and spends nothing itself",
     () =>
@@ -184,6 +186,40 @@ describe("countingCounter — count within the transaction", () => {
         });
         expect(counted).toBe(0);
       }),
+  );
+
+  it.effect("locks the whole key before counting; the unlocked opt-in only counts", () =>
+    Effect.gen(function* () {
+      const events: Array<string> = [];
+      const store: WriteCountStore<never, never> = {
+        lock: (key) =>
+          Effect.sync(() => {
+            events.push(`lock:${key.type}:${key.action}:${key.accountId}`);
+          }),
+        countSince: (query) =>
+          Effect.sync(() => {
+            events.push(`count:${query.type}:${query.action}:${query.accountId}`);
+            return 0;
+          }),
+      };
+      const request = {
+        type: "comments",
+        action: "create",
+        accountId: member.id,
+        since: EPOCH,
+        now: NOW,
+        limit: 1,
+      };
+      expect(yield* countingCounter(store).take(request)).toBe(true);
+      expect(yield* unlockedCountingCounter({ countSince: store.countSince }).take(request)).toBe(
+        true,
+      );
+      expect(events).toEqual([
+        `lock:comments:create:${member.id}`,
+        `count:comments:create:${member.id}`,
+        `count:comments:create:${member.id}`,
+      ]);
+    }),
   );
 });
 const leaf = (limit: number) => {
