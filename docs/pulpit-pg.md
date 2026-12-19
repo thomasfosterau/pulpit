@@ -326,7 +326,7 @@ The kernel's `EmbeddingStore` ([seams.md → `SearchBranch` and `EmbeddingStore`
 - **`makeEmbeddingStore({ tables, documents, client })`** binds the store, every call in the caller's transaction.
   - **`enqueue(hash)`** inserts the queue row unless the document already has a vector. On a conflict it requeues only a discarded row (`DO UPDATE … WHERE discarded_at IS NOT NULL`), so it is idempotent.
   - **`pending(limit, model)`** is one read: the undiscarded queue rows, oldest `queued_at` first, then (the sweep) stored documents with no queue row and no vector from `model` (none, or another model's: id, provider, dimensions or input type differ), by hash; at most `limit`, and nothing for a limit below one.
-  - **`write(vectors, model)`** is one CTE: it upserts each vector with its model and `embedded_at = now()` (`ON CONFLICT (hash) DO UPDATE`) and deletes the queue rows it wrote. A vector is bound as its text literal, cast to `vector` or `float8[]`; a non-finite component is written as `0`.
+  - **`write(vectors, model)`** is one CTE: it upserts each vector with its model and `embedded_at = now()` (`ON CONFLICT (hash) DO UPDATE`) and deletes the queue rows it wrote. A vector is bound as its text literal, cast to `vector` or `float8[]`; a non-finite component is a defect, never coerced to `0`.
   - **`discard(hashes)`** marks each row discarded, inserting one for a swept document, so `pending` never hands it out again until it is enqueued anew.
   - A string that is no `DocumentHash` names no document.
 

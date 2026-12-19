@@ -20,8 +20,18 @@ describe("vectorLiteral", () => {
     expect(vectorLiteral({ kind: "pgvector" }, [0.5, -1, 2e-3])).toBe("[0.5,-1,0.002]");
   });
 
-  it("is an array literal for float8[], a non-finite component zeroed", () => {
-    expect(vectorLiteral({ kind: "float8" }, [1, Number.NaN, Infinity])).toBe("{1,0,0}");
+  it("is an array literal for float8[]", () => {
+    expect(vectorLiteral({ kind: "float8" }, [0.5, -1, 2e-3])).toBe("{0.5,-1,0.002}");
+  });
+
+  it("rejects non-finite components instead of coercing them", () => {
+    for (const kind of [{ kind: "pgvector" }, { kind: "float8" }] as const) {
+      for (const value of [Number.NaN, Infinity, -Infinity]) {
+        expect(() => vectorLiteral(kind, [1, value])).toThrow(
+          "vectorLiteral requires finite components",
+        );
+      }
+    }
   });
 });
 
