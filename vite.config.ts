@@ -274,7 +274,7 @@ export default defineConfig({
           "vp run -r build",
           "vp run -r docgen",
           "pnpm audit --audit-level high",
-          "vp run -r test:coverage",
+          "vp run --filter './packages/*' test:coverage",
           "vp run --filter ./packages/pulpit-pg test:integration",
         ],
         cache: false,
@@ -283,7 +283,7 @@ export default defineConfig({
       // gates run once (create's docs/testing.md).
       "ci:node": {
         command:
-          "vp run -r test:coverage && vp run -r build && vp run --filter ./packages/pulpit-pg test:integration",
+          "vp run --filter './packages/*' test:coverage && vp run -r build && vp run --filter ./packages/pulpit-pg test:integration",
         cache: false,
       },
       // Every package's `check` and the dist-consumer declaration check; list a new package here.
