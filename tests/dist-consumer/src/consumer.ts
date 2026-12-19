@@ -270,6 +270,7 @@ import {
   type EmbeddingBatch,
   type EmbeddingDimensionMismatch,
   type EmbeddingMismatch,
+  type InvalidEmbedding,
   type BranchRequest,
   type FusedHit,
   type FusionOptions,
@@ -1606,7 +1607,7 @@ export type _EmbedPending = Assert<
     ReturnType<typeof embedPending<string, StoreFailure, Transaction>>,
     Effect.Effect<
       EmbeddingBatch,
-      StoreFailure | EmbeddingMismatch | EmbeddingDimensionMismatch,
+      StoreFailure | EmbeddingMismatch | EmbeddingDimensionMismatch | InvalidEmbedding,
       Transaction
     >
   >

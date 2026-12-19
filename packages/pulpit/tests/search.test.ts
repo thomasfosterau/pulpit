@@ -503,6 +503,51 @@ describe("the embedding pipeline", () => {
       }),
   );
 
+  it.effect("fails EmbeddingDimensionMismatch and writes nothing on a short vector", () =>
+    Effect.gen(function* () {
+      const { embeddings, documents, pipeline } = setup();
+      yield* documents.put({ text: "one" });
+      const error = yield* Effect.flip(
+        embedPending({
+          ...pipeline,
+          embedder: { model, embed: () => Effect.succeed([[]]) },
+        }),
+      );
+      expect(error).toMatchObject({
+        _tag: "EmbeddingDimensionMismatch",
+        model: "embed-test",
+        expected: 1,
+        received: 0,
+      });
+      expect(HashMap.size(embeddings.vectors())).toBe(0);
+    }),
+  );
+
+  it.effect("fails InvalidEmbedding and writes nothing on non-finite components", () =>
+    Effect.forEach(
+      [Number.NaN, Infinity, -Infinity],
+      (component) =>
+        Effect.gen(function* () {
+          const { embeddings, documents, pipeline } = setup();
+          const { hash } = yield* documents.put({ text: "one" });
+          const error = yield* Effect.flip(
+            embedPending({
+              ...pipeline,
+              embedder: { model, embed: () => Effect.succeed([[component]]) },
+            }),
+          );
+          expect(error).toMatchObject({
+            _tag: "InvalidEmbedding",
+            hash,
+            reason: "vector contains a non-finite component",
+          });
+          expect(HashMap.size(embeddings.vectors())).toBe(0);
+          expect(embeddings.queued()).toEqual([hash]);
+        }),
+      { concurrency: 1, discard: true },
+    ),
+  );
+
   it.effect("stores each vector's model, and re-embeds every document when the model changes", () =>
     Effect.gen(function* () {
       const { embeddings, documents, calls, pipeline } = setup(10);

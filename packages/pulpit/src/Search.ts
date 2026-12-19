@@ -49,7 +49,7 @@ import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import { onDocumentInsert, type DocumentHash, type DocumentStore } from "./Documents.ts";
+import { DocumentHash, onDocumentInsert, type DocumentStore } from "./Documents.ts";
 import type { ListFilter } from "./Filter.ts";
 import { byCodePoint } from "./internal/list-order.ts";
 import { MAX_PAGE_LIMIT } from "./Subtype.ts";
@@ -475,7 +475,9 @@ export interface EmbeddingStore<E, R> {
 
 /**
  * The embedding model an application supplies: which model it is, and one
- * call for a batch of texts, one vector per text, in order.
+ * call for a batch of texts, one vector per text, in order. Each vector has
+ * `model.dimensions` components, all finite; `embedPending` checks both
+ * before anything is written.
  *
  * @since 0.1.0
  */
@@ -513,6 +515,17 @@ export class EmbeddingDimensionMismatch extends Schema.TaggedError<
   expected: Schema.Finite,
   received: Schema.Finite,
 }) {}
+
+/**
+ * The embedder answered with a vector containing a component that isn't
+ * finite. Nothing of the batch is written.
+ *
+ * @since 0.4.0
+ */
+export class InvalidEmbedding extends Schema.TaggedError<
+  InvalidEmbedding,
+  { readonly brand: unique symbol }
+>()("InvalidEmbedding", { hash: DocumentHash, reason: Schema.String }) {}
 
 /**
  * The document store with embedding enqueued on a document's first insert:
@@ -562,15 +575,20 @@ export interface EmbeddingBatch {
  * re-embeds the corpus batch by batch. A pending hash whose document is
  * missing, or whose `text` is none, is discarded rather than retried
  * forever. Fails {@link EmbeddingMismatch} when the embedder answers with
- * the wrong number of vectors and {@link EmbeddingDimensionMismatch} when a
- * vector's length isn't the model's dimensions, writing nothing either way;
- * else with the stores' and the embedder's `E`.
+ * the wrong number of vectors, {@link EmbeddingDimensionMismatch} when a
+ * vector's length isn't the model's dimensions, and {@link InvalidEmbedding}
+ * when a component isn't finite, writing nothing in every case; else with
+ * the stores' and the embedder's `E`.
  *
  * @since 0.1.0
  */
 export const embedPending = <Document, E, R>(
   pipeline: EmbeddingPipeline<Document, E, R>,
-): Effect.Effect<EmbeddingBatch, E | EmbeddingMismatch | EmbeddingDimensionMismatch, R> =>
+): Effect.Effect<
+  EmbeddingBatch,
+  E | EmbeddingMismatch | EmbeddingDimensionMismatch | InvalidEmbedding,
+  R
+> =>
   Effect.gen(function* () {
     const model = pipeline.embedder.model;
     const hashes = yield* pipeline.embeddings.pending(
@@ -598,6 +616,16 @@ export const embedPending = <Document, E, R>(
         received: wrong.value.length,
       });
     }
+    const invalid = Arr.findFirst(
+      Arr.zipWith(texts, vectors, ({ hash }, vector) => ({ hash, vector })),
+      ({ vector }) => Arr.some(vector, (component) => !Number.isFinite(component)),
+    );
+    if (Option.isSome(invalid)) {
+      return yield* new InvalidEmbedding({
+        hash: invalid.value.hash,
+        reason: "vector contains a non-finite component",
+      });
+    }
     yield* pipeline.embeddings.write(
       Arr.zipWith(texts, vectors, ({ hash }, vector) => ({ hash, vector })),
       model,
@@ -615,7 +643,11 @@ export const embedPending = <Document, E, R>(
 export const sweepEmbeddings = <Document, E, R>(
   pipeline: EmbeddingPipeline<Document, E, R>,
   maxBatches: number,
-): Effect.Effect<EmbeddingBatch, E | EmbeddingMismatch | EmbeddingDimensionMismatch, R> =>
+): Effect.Effect<
+  EmbeddingBatch,
+  E | EmbeddingMismatch | EmbeddingDimensionMismatch | InvalidEmbedding,
+  R
+> =>
   Effect.gen(function* () {
     const total = yield* Ref.make<EmbeddingBatch>({ embedded: 0, discarded: 0 });
     yield* embedPending(pipeline).pipe(
