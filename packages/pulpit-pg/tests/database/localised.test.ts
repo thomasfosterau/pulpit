@@ -137,6 +137,55 @@ describe("the localised LeafStore agrees with the in-memory one", () => {
     }),
   );
 
+  it.live("listLocalised omits the node total and reports the next-row boundary", () =>
+    Effect.gen(function* () {
+      const cases = [
+        { offset: 0, rows: 1, more: true },
+        { offset: 2, rows: 1, more: false },
+        { offset: 3, rows: 0, more: false },
+      ];
+      yield* Effect.forEach(
+        cases,
+        ({ offset, rows, more }) =>
+          Effect.gen(function* () {
+            const query = {
+              where: always,
+              orderBy: [],
+              limit: 1,
+              offset,
+              locales: ["fr", "en"],
+              total: false,
+            } as const;
+            const fromSql = yield* run(store.listLocalised(query));
+            const fromMemory = yield* memory.listLocalised(query);
+            expect({
+              rows: Arr.map(fromSql.rows, agreed),
+              total: fromSql.total,
+              more: fromSql.more,
+            }).toEqual({
+              rows: Arr.map(fromMemory.rows, agreed),
+              total: fromMemory.total,
+              more: fromMemory.more,
+            });
+            expect(fromSql.rows).toHaveLength(rows);
+            expect(fromSql.more).toBe(more);
+            expect(fromSql.total).toBeUndefined();
+          }),
+        { concurrency: 1 },
+      );
+      const empty = {
+        where: always,
+        orderBy: [],
+        limit: 1,
+        offset: 0,
+        locales: [],
+        total: false,
+      } as const;
+      expect(yield* run(store.listLocalised(empty))).toEqual({ rows: [], more: false });
+      expect(yield* memory.listLocalised(empty)).toEqual({ rows: [], more: false });
+    }),
+  );
+
   it.live("pins the fixture's shape, so agreement is never two empty pages", () =>
     Effect.gen(function* () {
       const all = yield* run(store.list({ where: always, orderBy: [], limit: 100, offset: 0 }));

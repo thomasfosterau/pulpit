@@ -596,14 +596,16 @@ export interface ProposalStore<E, R> {
   }) => Effect.Effect<number, E, R>;
   /**
    * The page under `where`, newest first (`submitted_at DESC, id DESC`,
-   * a total order), with the unpaged total. `where` reads the columns
-   * `authorId`, `targetId`, `targetType`, `status` and `targetOwnerId`
-   * (the target's owner, `core.node_owner`, or `NULL`).
+   * a total order), with the unpaged total by default, or `more` with
+   * `total: false`. `where` reads the columns `authorId`, `targetId`,
+   * `targetType`, `status` and `targetOwnerId` (the target's owner,
+   * `core.node_owner`, or `NULL`).
    */
   readonly list: (query: {
     readonly where: ListFilter<never>;
     readonly limit: number;
     readonly offset: number;
+    readonly total?: boolean;
   }) => Effect.Effect<Page<ProposalListing>, E, R>;
 }
 
@@ -731,6 +733,7 @@ export interface ProposalOps<E, R> {
     readonly status: Option.Option<ProposalStatus>;
     readonly limit: number;
     readonly offset: number;
+    readonly total?: boolean;
   }) => Effect.Effect<Page<ProposalView>, E, R>;
   /**
    * A pending proposal with the full verdict, behind the target's write
@@ -973,10 +976,11 @@ export const defineProposals = <Resource, E, R>(
     readonly status: Option.Option<ProposalStatus>;
     readonly limit: number;
     readonly offset: number;
+    readonly total?: boolean;
   }) {
     const viewer = yield* knownViewerOf(definition.viewer);
     const page = yield* proposals.list(plainRowQuery(type, readFilter(viewer), request));
-    return { rows: Arr.map(page.rows, viewOf), total: page.total };
+    return { ...page, rows: Arr.map(page.rows, viewOf) };
   });
 
   const review = Effect.fn(`${type}.proposals.review`)(function* (id: string) {

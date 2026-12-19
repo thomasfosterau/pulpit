@@ -215,6 +215,28 @@ describe("EdgeStore over PostgreSQL agrees with the in-memory store", () => {
     }),
   );
 
+  it.live("list can omit the window total and report more", () =>
+    Effect.gen(function* () {
+      const query = { where: always, limit: 2, offset: 1, total: false } as const;
+      const fromSql = yield* run(store.list(query));
+      const fromMemory = yield* memory.list(query);
+      expect({
+        rows: Arr.map(fromSql.rows, columnsOf),
+        total: fromSql.total,
+        more: fromSql.more,
+      }).toEqual({
+        rows: Arr.map(fromMemory.rows, columnsOf),
+        total: fromMemory.total,
+        more: fromMemory.more,
+      });
+      expect(fromSql.more).toBe(true);
+      expect(fromSql.total).toBeUndefined();
+      const past = { ...query, offset: 50 };
+      expect(yield* run(store.list(past))).toEqual({ rows: [], more: false });
+      expect(yield* memory.list(past)).toEqual({ rows: [], more: false });
+    }),
+  );
+
   it.live.each(filters)("countAt at each node: %s", (filter) =>
     Effect.gen(function* () {
       const [, where] = filter;

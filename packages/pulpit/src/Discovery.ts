@@ -422,6 +422,7 @@ export const defineDiscovery = <Row extends LeafRow, Resource, Following, E, R>(
       .list({
         limit,
         offset: 0,
+        total: false,
         includeDeleted: false,
         where:
           request.locale === undefined ? where : and<Following>(where, localeArm([request.locale])),
@@ -449,7 +450,7 @@ export const defineDiscovery = <Row extends LeafRow, Resource, Following, E, R>(
       ),
     );
     const next =
-      read.total > read.rows.length
+      read.more === true
         ? yield* Effect.transposeOption(
             Option.map(Arr.last(read.rows), ({ row }) =>
               Effect.map(
@@ -469,7 +470,7 @@ export const defineDiscovery = <Row extends LeafRow, Resource, Following, E, R>(
   const sitemap = Effect.fn(`${type}.discovery.sitemap`)(function* (request: DiscoveryRequest) {
     const where = request.after === undefined ? always : gt("id", request.after.id);
     const read = yield* page(request, where, [], clampLimit(request.limit));
-    const more = read.total > read.rows.length;
+    const more = read.more === true;
     const runs = byNode(read.rows);
     // A localised page that may end part-way through its last node ends
     // before that node; a page holding only that node reads all of it.

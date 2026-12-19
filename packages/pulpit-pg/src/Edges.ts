@@ -24,6 +24,7 @@ import * as Column from "@thomasfosterau/effect-orm-pg/Column";
 import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
 import { columnOf, VersionTreeError } from "@thomasfosterau/effect-orm-pg/VersionTree";
 import type { CloseValidity, EdgeRow, EdgeStore, EdgeValues } from "@thomasfosterau/pulpit/Edges";
+import type { Page } from "@thomasfosterau/pulpit/Subtype";
 import { MAX_SET_VALUES, type ListFilter } from "@thomasfosterau/pulpit/Filter";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -175,7 +176,8 @@ const touchedOne = <A, E, R>(rows: Effect.Effect<ReadonlyArray<A>, E, R>) =>
  * - `list`, `countAt`, `members` and `countBy` read the edge table INNER
  *   JOINed with each end's rows on `alias.id = edge.<end column>`, the
  *   filter rendered over the edge's columns (bare) and each end's
- *   (`alias.column`). `list` orders `created_at, id` with the window total.
+ *   (`alias.column`). `list` orders `created_at, id` with the window total by
+ *   default, or one extra row and `more` with `total: false`.
  * - `countAt` first locks the node: `SELECT 1 FROM <identity> WHERE id =
  *   $node FOR NO KEY UPDATE` (docs/seams.md: not `FOR UPDATE`, which would
  *   block every insert keyed to the node), under the caller's READ
@@ -271,24 +273,38 @@ export const makeEdgeStore = <I>(config: {
             return Arr.head(yield* asEdgeRows(rows));
           })
         : Effect.succeedNone,
-    list: ({ where, limit, offset }) =>
+    list: ({ where, limit, offset, total }) =>
       Effect.gen(function* () {
         const db = yield* client;
         const joined = joinedOf(db);
+        const take = Math.max(0, limit);
+        const skip = Math.max(0, offset);
+        if (total === false) {
+          const rows = yield* joined
+            .select(edgeFields)
+            .where(joined.predicate(where))
+            .orderBy(asc(createdAt), asc(id))
+            .limit(take + 1)
+            .offset(skip);
+          return {
+            rows: yield* asEdgeRows(rows.slice(0, take)),
+            more: rows.length > take,
+          } satisfies Page<EdgeRow>;
+        }
         const rows = yield* joined
           .select({ ...edgeFields, pageTotal })
           .where(joined.predicate(where))
           .orderBy(asc(createdAt), asc(id))
-          .limit(Math.max(0, limit))
-          .offset(Math.max(0, offset));
-        const total = Option.getOrElse(
+          .limit(take)
+          .offset(skip);
+        const exact = Option.getOrElse(
           Option.map(Arr.head(rows), (row) => row.pageTotal),
           () => 0,
         );
         return {
           rows: yield* asEdgeRows(Arr.map(rows, ({ pageTotal: _total, ...row }) => row)),
-          total,
-        };
+          total: exact,
+        } satisfies Page<EdgeRow>;
       }),
     countAt: ({ column: field, nodeId, where }) =>
       Effect.gen(function* () {

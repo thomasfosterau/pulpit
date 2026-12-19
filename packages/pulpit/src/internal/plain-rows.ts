@@ -43,6 +43,7 @@ export const plainRowQuery = <Status extends string>(
     readonly status: Option.Option<Status>;
     readonly limit: number;
     readonly offset: number;
+    readonly total?: boolean;
   },
 ) => ({
   where: and<never>(
@@ -56,4 +57,5 @@ export const plainRowQuery = <Status extends string>(
   ),
   limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
   offset: Math.max(0, Math.trunc(request.offset)),
+  ...(request.total === false ? { total: false } : {}),
 });

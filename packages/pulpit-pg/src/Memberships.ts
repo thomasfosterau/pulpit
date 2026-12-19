@@ -31,6 +31,7 @@ import {
   type Membership,
   type MembershipStore,
 } from "@thomasfosterau/pulpit/Audience";
+import type { Page } from "@thomasfosterau/pulpit/Subtype";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -104,27 +105,21 @@ export const makeMembershipTable = (options: {
  */
 export type MembershipTable = ReturnType<typeof makeMembershipTable>["table"];
 
-const decodeMembers = Schema.decodeUnknownEffect(
-  Schema.Array(
-    Schema.Struct({
-      accountId: Schema.String,
-      role: MembershipRole,
-      at: Schema.Date,
-      total: Schema.Int,
-    }),
-  ),
+const memberRow = { accountId: Schema.String, role: MembershipRole, at: Schema.Date };
+const decodeMembers = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct(memberRow)));
+const decodeMemberPage = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ ...memberRow, total: Schema.Int })),
 );
-const decodeInvitations = Schema.decodeUnknownEffect(
-  Schema.Array(
-    Schema.Struct({
-      groupId: Schema.String,
-      accountId: Schema.String,
-      role: MembershipRole,
-      invitedBy: Schema.String,
-      at: Schema.Date,
-      total: Schema.Int,
-    }),
-  ),
+const invitationRow = {
+  groupId: Schema.String,
+  accountId: Schema.String,
+  role: MembershipRole,
+  invitedBy: Schema.String,
+  at: Schema.Date,
+};
+const decodeInvitations = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct(invitationRow)));
+const decodeInvitationPage = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ ...invitationRow, total: Schema.Int })),
 );
 const decodeRoles = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ role: MembershipRole })),
@@ -142,7 +137,8 @@ const decodeRoles = Schema.decodeUnknownEffect(
  *   `DELETE … RETURNING`, `roleOf` one row's role, `isMember` an `EXISTS` (a
  *   failure reads as `false`, failing closed), all over active rows.
  * - `list` and `invitations` are one page `ORDER BY at`, then the other key,
- *   with the window total (a page past the end counts the rows instead).
+ *   with the window total by default (a page past the end counts the rows
+ *   instead), or one extra row and `more` with `total: false`.
  * - `removeGroup` deletes both statuses; `eraseAccount(accountId, limit)`
  *   deletes at most `limit` of the account's rows of both statuses and the
  *   pending rows it invited, counted together (`PERF-DB-001`).
@@ -236,22 +232,42 @@ export const makeMembershipStore = <I>(config: {
         return Arr.isReadonlyArrayNonEmpty(gone);
       }),
     roleOf,
-    list: ({ groupId, limit, offset }) =>
+    list: ({ groupId, limit, offset, total }) =>
       Effect.gen(function* () {
         const db = yield* client;
+        const take = Math.max(0, Math.trunc(limit));
+        const skip = Math.max(0, Math.trunc(offset));
         const where = and(eq(table.groupId, groupId), eq(table.status, "active"));
+        if (total === false) {
+          const rows = yield* db
+            .select({ accountId: table.accountId, role: table.role, at: table.at })
+            .from(table)
+            .where(where)
+            .orderBy(asc(table.at), asc(table.accountId))
+            .limit(take + 1)
+            .offset(skip);
+          const page = yield* Effect.orDie(decodeMembers(rows));
+          return {
+            rows: Arr.map(page.slice(0, take), ({ accountId, role, at: since }) => ({
+              accountId,
+              role,
+              at: since,
+            })),
+            more: page.length > take,
+          } satisfies Page<Omit<Membership, "groupId">>;
+        }
         const rows = yield* db
           .select({ accountId: table.accountId, role: table.role, at: table.at, total: window })
           .from(table)
           .where(where)
           .orderBy(asc(table.at), asc(table.accountId))
-          .limit(Math.max(0, Math.trunc(limit)))
-          .offset(Math.max(0, Math.trunc(offset)));
-        const page = yield* Effect.orDie(decodeMembers(rows));
+          .limit(take)
+          .offset(skip);
+        const page = yield* Effect.orDie(decodeMemberPage(rows));
         return {
           rows: Arr.map(page, ({ accountId, role, at: since }) => ({ accountId, role, at: since })),
           total: yield* totalOf(page, where),
-        };
+        } satisfies Page<Omit<Membership, "groupId">>;
       }),
     removeGroup: (groupId) =>
       Effect.gen(function* () {
@@ -306,7 +322,7 @@ export const makeMembershipStore = <I>(config: {
           .from(table)
           .where(keyed(groupId, accountId, "pending"))
           .limit(1);
-        const found = yield* Effect.orDie(decodeInvitations(rows));
+        const found = yield* Effect.orDie(decodeInvitationPage(rows));
         return Option.map(Arr.head(found), ({ total: _total, ...invitation }) => invitation);
       }),
     accept: (groupId, accountId, joinedAt) =>
@@ -331,23 +347,39 @@ export const makeMembershipStore = <I>(config: {
     invitations: (query) =>
       Effect.gen(function* () {
         const db = yield* client;
+        const take = Math.max(0, Math.trunc(query.limit));
+        const skip = Math.max(0, Math.trunc(query.offset));
         const [mine, other] =
           query.by === "group"
             ? [eq(table.groupId, query.groupId), table.accountId]
             : [eq(table.accountId, query.accountId), table.groupId];
         const where = and(mine, eq(table.status, "pending"));
+        if (query.total === false) {
+          const rows = yield* db
+            .select(invitationFields)
+            .from(table)
+            .where(where)
+            .orderBy(asc(table.at), asc(other))
+            .limit(take + 1)
+            .offset(skip);
+          const page = yield* Effect.orDie(decodeInvitations(rows));
+          return {
+            rows: page.slice(0, take),
+            more: page.length > take,
+          } satisfies Page<Invitation>;
+        }
         const rows = yield* db
           .select({ ...invitationFields, total: window })
           .from(table)
           .where(where)
           .orderBy(asc(table.at), asc(other))
-          .limit(Math.max(0, Math.trunc(query.limit)))
-          .offset(Math.max(0, Math.trunc(query.offset)));
-        const page = yield* Effect.orDie(decodeInvitations(rows));
+          .limit(take)
+          .offset(skip);
+        const page = yield* Effect.orDie(decodeInvitationPage(rows));
         return {
           rows: Arr.map(page, ({ total: _total, ...invitation }) => invitation),
           total: yield* totalOf(page, where),
-        };
+        } satisfies Page<Invitation>;
       }),
   };
 };

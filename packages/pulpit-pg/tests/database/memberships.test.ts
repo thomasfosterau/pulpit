@@ -250,6 +250,47 @@ describe("MembershipStore over the database agrees with the in-memory store", ()
     }),
   );
 
+  it.live("list and invitations can omit the total and report more", () =>
+    Effect.gen(function* () {
+      const pages = yield* agree([
+        {
+          sql: store.list({ groupId: "g1", limit: 1, offset: 0, total: false }),
+          memory: memory.list({ groupId: "g1", limit: 1, offset: 0, total: false }),
+        },
+        {
+          sql: store.list({ groupId: "g1", limit: 5, offset: 9, total: false }),
+          memory: memory.list({ groupId: "g1", limit: 5, offset: 9, total: false }),
+        },
+        {
+          sql: store.invitations({ by: "group", groupId: "g1", limit: 1, offset: 0, total: false }),
+          memory: memory.invitations({
+            by: "group",
+            groupId: "g1",
+            limit: 1,
+            offset: 0,
+            total: false,
+          }),
+        },
+        {
+          sql: store.invitations({ by: "group", groupId: "g1", limit: 5, offset: 9, total: false }),
+          memory: memory.invitations({
+            by: "group",
+            groupId: "g1",
+            limit: 5,
+            offset: 9,
+            total: false,
+          }),
+        },
+      ]);
+      expect(pages[0]?.more).toBe(true);
+      expect(pages[0]?.total).toBeUndefined();
+      expect(pages[1]).toEqual({ rows: [], more: false });
+      expect(pages[2]?.more).toBe(false);
+      expect(pages[2]?.total).toBeUndefined();
+      expect(pages[3]).toEqual({ rows: [], more: false });
+    }),
+  );
+
   it.live("setRole, remove, accept and removeInvitation change only their status", () =>
     Effect.gen(function* () {
       const answers = yield* agree([

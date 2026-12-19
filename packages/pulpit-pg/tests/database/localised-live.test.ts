@@ -221,6 +221,34 @@ describe("the localised live view agrees with the in-memory one", () => {
     }),
   );
 
+  it.live("listLocalised omits the total over the live rows", () =>
+    Effect.gen(function* () {
+      const query = {
+        headFor: never,
+        where: always,
+        orderBy: [],
+        limit: 1,
+        offset: 0,
+        locales: ["fr", "en"],
+        total: false,
+      } as const;
+      const fromSql = yield* run(gated.live.listLocalised(query));
+      const fromMemory = yield* memory.live.listLocalised(query);
+      expect({
+        rows: Arr.map(fromSql.rows, agreed),
+        total: fromSql.total,
+        more: fromSql.more,
+      }).toEqual({
+        rows: Arr.map(fromMemory.rows, agreed),
+        total: fromMemory.total,
+        more: fromMemory.more,
+      });
+      expect(fromSql.rows).toHaveLength(1);
+      expect(fromSql.more).toBe(true);
+      expect(fromSql.total).toBeUndefined();
+    }),
+  );
+
   it.live.each(heads)("distinct over the translated column, %s", ([_who, headFor]) =>
     Effect.gen(function* () {
       const query = { column: "heading", where: always, limit: 100, offset: 0, headFor };

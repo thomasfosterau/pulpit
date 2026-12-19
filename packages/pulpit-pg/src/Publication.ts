@@ -359,7 +359,10 @@ export const makePublications = <Leaf extends string, I>(config: {
           list: (query) => reads.page(chosen(query.headFor), query),
           distinct: (query) => reads.distinct(chosen(query.headFor), query),
           // An unkeyed leaf has no locale rows to choose among.
-          listLocalised: () => Effect.succeed({ rows: [], total: 0 }),
+          listLocalised: (query) =>
+            Effect.succeed(
+              query.total === false ? { rows: [], more: false } : { rows: [], total: 0 },
+            ),
         },
         leaves: storeOver(leaf, sharedHeads, headKeys, owners, client),
         searchBranch,

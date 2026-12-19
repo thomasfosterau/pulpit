@@ -137,6 +137,9 @@ export const equal = (a: AnyExpr, b: AnyExpr) => sql`${a} = ${b}`.as(Schema.Bool
  */
 export const pageTotal = sql`(count(*) over ())::int`.as(Schema.Int);
 
+const emptyPage = <A>(query: { readonly total?: boolean }): Page<A> =>
+  query.total === false ? { rows: [], more: false } : { rows: [], total: 0 };
+
 /**
  * The reads over a {@link Source}, in the caller's transaction.
  *
@@ -175,7 +178,7 @@ export const readsOver = <I>(leaf: string, client: ClientKey<I>) => {
   const byIds = (sourceFor: Source, ids: Arr.NonEmptyReadonlyArray<string>) =>
     where(sourceFor, (source) => sql`${source.id} IN (${sql.join(ids, ", ")})`, ids.length);
 
-  /** A page under the kernel's filter and order, with the unpaged total (`count(*) OVER ()`). */
+  /** A page under the kernel's filter and order, with its total or the next-row flag. */
   const page = Effect.fnUntraced(function* (
     sourceFor: Source,
     query: {
@@ -183,10 +186,24 @@ export const readsOver = <I>(leaf: string, client: ClientKey<I>) => {
       readonly orderBy: ReadonlyArray<ListOrder>;
       readonly limit: number;
       readonly offset: number;
+      readonly total?: boolean;
     },
   ) {
     const db = yield* client;
     const source = sourceFor(db);
+    if (query.total === false) {
+      const rows = yield* loose(db)
+        .select(source.columns)
+        .from(source.relation)
+        .where(renderWhere(query.where, source.columns))
+        .orderBy(...renderListOrder(query.orderBy, source.columns, source.id))
+        .limit(query.limit + 1)
+        .offset(query.offset);
+      return {
+        rows: yield* asLeafRows(rows.slice(0, query.limit)),
+        more: rows.length > query.limit,
+      };
+    }
     const rows = yield* loose(db)
       .select({ ...source.columns, pageTotal })
       .from(source.relation)
@@ -203,7 +220,7 @@ export const readsOver = <I>(leaf: string, client: ClientKey<I>) => {
     };
   });
 
-  /** One column's distinct string values under the filter, by code point, with the distinct count. */
+  /** One column's distinct string values under the filter, by code point, with its total or next-row flag. */
   const distinct = (sourceFor: Source, query: DistinctQuery<FilterSet>) =>
     Effect.gen(function* () {
       const db = yield* client;
@@ -211,7 +228,7 @@ export const readsOver = <I>(leaf: string, client: ClientKey<I>) => {
       const chosen = Option.flatMap(R.get(source.columns, query.column), (column) =>
         Option.map(distinctKey(column), (key) => ({ column, key })),
       );
-      if (Option.isNone(chosen)) return { rows: [], total: 0 } satisfies Page<string>;
+      if (Option.isNone(chosen)) return emptyPage<string>(query);
       const { column, key } = chosen.value;
       const values = loose(db)
         .selectDistinct({ value: sql`${key}`.as(Schema.String) })
@@ -219,6 +236,18 @@ export const readsOver = <I>(leaf: string, client: ClientKey<I>) => {
         .where(and(renderWhere(query.where, source.columns), isNotNull(column)))
         .as("distinct_values");
       const valueColumn = columnsOf(values)["value"];
+      if (query.total === false) {
+        const rows = yield* loose(db)
+          .select({ value: valueColumn })
+          .from(values)
+          .orderBy(asc(valueColumn))
+          .limit(query.limit + 1)
+          .offset(query.offset);
+        return {
+          rows: Arr.map(rows.slice(0, query.limit), (row) => row.value),
+          more: rows.length > query.limit,
+        } satisfies Page<string>;
+      }
       const rows = yield* loose(db)
         .select({ value: valueColumn, total: pageTotal })
         .from(values)
@@ -393,7 +422,7 @@ export const localisedPage = <I>(
         ...query,
         where: always,
       })
-    : Effect.succeed({ rows: [], total: 0 });
+    : Effect.succeed(emptyPage<LeafRow>(query));
 
 /**
  * The kernel's `LeafStore` over one row source: id reads, the page, the
@@ -417,7 +446,7 @@ export const storeOver = <I>(
     distinct: (query) => reads.distinct(source, query),
     // A leaf view has no locale level (the localised store reads the keyed
     // view instead), so it carries no locale rows to choose among.
-    listLocalised: () => Effect.succeed({ rows: [], total: 0 }),
+    listLocalised: (query) => Effect.succeed(emptyPage<LeafRow>(query)),
     ownerOf: (nodeId) =>
       isNodeId(nodeId)
         ? Effect.gen(function* () {

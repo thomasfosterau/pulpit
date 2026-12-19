@@ -771,6 +771,28 @@ describe("defineSubtype — an owned leaf", () => {
     }),
   );
 
+  it.effect("list can omit the total and report whether another row exists", () =>
+    Effect.gen(function* () {
+      const { ops, actAs, post } = ownedPosts();
+      yield* post("public");
+      yield* post("public");
+      const read = (offset: number) =>
+        actAs(
+          anonymous,
+          ops.list({ limit: 1, offset, total: false, includeDeleted: false, where: always }),
+        );
+      const first = yield* read(0);
+      expect(first.rows).toHaveLength(1);
+      expect(first.more).toBe(true);
+      expect(first.total).toBeUndefined();
+      const last = yield* read(1);
+      expect(last.rows).toHaveLength(1);
+      expect(last.more).toBe(false);
+      expect(last.total).toBeUndefined();
+      expect(yield* read(2)).toEqual({ rows: [], more: false });
+    }),
+  );
+
   it.effect("the version history is gated like a write, and a restore appends", () =>
     Effect.gen(function* () {
       const { chain, ops, actAs, post } = ownedPosts();

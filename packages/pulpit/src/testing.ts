@@ -224,6 +224,18 @@ const localesAt = (chain: InMemoryVersionChain, id: string, version: bigint): Lo
     { onNone: () => ({}), onSome: localesOf },
   );
 
+/** An ordered page of matching rows, with its exact total or the next-row flag. */
+const pageOf = <A>(
+  matching: ReadonlyArray<A>,
+  query: { readonly limit: number; readonly offset: number },
+  total?: boolean,
+): Page<A> => {
+  const rows = matching.slice(query.offset, query.offset + query.limit);
+  return total === false
+    ? { rows, more: matching.length > query.offset + rows.length }
+    : { rows, total: matching.length };
+};
+
 /**
  * The distinct string values of `column` among the rows matching `where` at
  * `now`, in code-point order, paged: `LeafStore.distinct`'s contract.
@@ -244,10 +256,7 @@ const distinctPage = (
     ),
     byCodePoint,
   );
-  return {
-    rows: values.slice(query.offset, query.offset + query.limit),
-    total: values.length,
-  };
+  return pageOf(values, query, query.total);
 };
 
 /** A view page: the rows matching `where` at `now`, in the list order contract's order. */
@@ -259,6 +268,7 @@ const viewPage = (
     readonly orderBy: ReadonlyArray<ListOrder>;
     readonly limit: number;
     readonly offset: number;
+    readonly total?: boolean;
   },
   now: Date,
 ) => {
@@ -267,17 +277,15 @@ const viewPage = (
     rows.filter((row) => evaluate(where, row, contextAt(now))),
     rowOrder(query.orderBy),
   );
-  return {
-    rows: matching.slice(query.offset, query.offset + query.limit),
-    total: matching.length,
-  };
+  return pageOf(matching, query, query.total);
 };
 
 /**
  * A localised list page: of the rows matching `where` whose
  * locale is one of `locales`, per node the one whose locale comes first in
  * `locales`, then ordered and paged as {@link viewPage} does, `total`
- * counting nodes. `LeafStore.listLocalised`'s contract.
+ * counting nodes by default, or `more` with `total: false`.
+ * `LeafStore.listLocalised`'s contract.
  */
 const fallbackPage = (
   columns: HashSet.HashSet<string>,
@@ -1173,8 +1181,9 @@ export interface InMemoryLeafStoreOptions {
  * join); `list` evaluates its {@link ListFilter} in memory, orders by its
  * `orderBy` keys then `id` ascending as the seam's contract renders it
  * (`NULLS LAST` in both directions, a string by code point as `COLLATE "C"`
- * sorts it, a `Date` by its instant), and returns the unpaged total. Like a
- * SQL store, it takes `orderBy` as already checked against `columns`. It
+ * sorts it, a `Date` by its instant), and returns the unpaged total by
+ * default, or `more` with `total: false`. Like a SQL store, it takes
+ * `orderBy` as already checked against `columns`. It
  * applies no visibility policy, as a real view applies none. In memory only;
  * not for production.
  *
@@ -1604,8 +1613,9 @@ export const makeInMemoryEdgeStore = (options: InMemoryEdgeStoreOptions): InMemo
     get: (id) => Effect.sync(() => Arr.findFirst(stored, (row) => row.id === id)),
     // The total as the SQL store's window column reads it: every matching
     // row when the page has one, and 0 for an empty page (past the end too).
-    list: ({ where, limit, offset }) =>
+    list: ({ where, limit, offset, total }) =>
       Effect.map(matching(where), (rows) => {
+        if (total === false) return pageOf(rows, { limit, offset }, total);
         const page = rows.slice(offset, offset + limit);
         return { rows: page, total: Arr.isReadonlyArrayNonEmpty(page) ? rows.length : 0 };
       }),
@@ -1830,13 +1840,13 @@ export const makeInMemoryProposalStore = (options: {
           decidedBy: decider ? Option.some(replacement) : row.decidedBy,
         };
       }),
-    list: ({ where, limit, offset }) =>
+    list: ({ where, limit, offset, total }) =>
       Effect.suspend(() => {
-        const matching = table.matching(where);
-        return Effect.map(
-          Effect.forEach(matching.slice(offset, offset + limit), listingOf, { concurrency: 1 }),
-          (page) => ({ rows: page, total: matching.length }),
-        );
+        const page = pageOf(table.matching(where), { limit, offset }, total);
+        return Effect.map(Effect.forEach(page.rows, listingOf, { concurrency: 1 }), (rows) => ({
+          ...page,
+          rows,
+        }));
       }),
     rows: table.rows,
   };
@@ -1903,11 +1913,8 @@ export const makeInMemoryReportStore = (): InMemoryReportStore => {
           ? { ...row, resolvedBy: Option.some(replacement) }
           : "keep";
       }),
-    list: ({ where, limit, offset }) =>
-      Effect.sync(() => {
-        const matching = table.matching(where);
-        return { rows: matching.slice(offset, offset + limit), total: matching.length };
-      }),
+    list: ({ where, limit, offset, total }) =>
+      Effect.sync(() => pageOf(table.matching(where), { limit, offset }, total)),
     rows: table.rows,
   };
 };
@@ -2960,7 +2967,7 @@ export const makeInMemorySocialStore = (): InMemorySocialStore => {
         return rows.length < before;
       }),
     has: (kind, from, to) => Effect.sync(() => rows.some(relationshipIs(kind, from, to))),
-    list: ({ kind, side, accountId, limit, offset }) =>
+    list: ({ kind, side, accountId, limit, offset, total }) =>
       Effect.sync(() => {
         const related = Arr.sort(
           Arr.map(
@@ -2969,7 +2976,7 @@ export const makeInMemorySocialStore = (): InMemorySocialStore => {
           ),
           newestFirst,
         );
-        return { rows: related.slice(offset, offset + limit), total: related.length };
+        return pageOf(related, { limit, offset }, total);
       }),
     isFollowing: (follower, followed) =>
       Effect.sync(() => rows.some(relationshipIs("follow", follower, followed))),
@@ -3076,7 +3083,7 @@ export const makeInMemoryMembershipStore = (): InMemoryMembershipStore => {
       Effect.sync(() =>
         Option.map(Arr.findFirst(rows, matches(groupId, accountId)), (row) => row.role),
       ),
-    list: ({ groupId, limit, offset }) =>
+    list: ({ groupId, limit, offset, total }) =>
       Effect.sync(() => {
         const members = Arr.map(
           Arr.sort(
@@ -3085,7 +3092,7 @@ export const makeInMemoryMembershipStore = (): InMemoryMembershipStore => {
           ),
           ({ accountId, role, at }) => ({ accountId, role, at }),
         );
-        return { rows: members.slice(offset, offset + limit), total: members.length };
+        return pageOf(members, { limit, offset }, total);
       }),
     removeGroup: (groupId) =>
       removeWhere(
@@ -3150,10 +3157,7 @@ export const makeInMemoryMembershipStore = (): InMemoryMembershipStore => {
           ),
           oldestFirstBy((row: Invitation) => (query.by === "group" ? row.accountId : row.groupId)),
         );
-        return {
-          rows: selected.slice(query.offset, query.offset + query.limit),
-          total: selected.length,
-        };
+        return pageOf(selected, query, query.total);
       }),
     rows: () => rows,
     pending: () => pending,

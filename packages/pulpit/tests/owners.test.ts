@@ -19,6 +19,7 @@ import {
   ownedAccess,
   readableOwners,
   type LeafRow,
+  type OwnersRequest,
   type Viewer,
   type ViewerAccount,
 } from "../src/Subtype.ts";
@@ -230,7 +231,14 @@ describe("SubtypeOps.owners", () => {
 });
 const ownedLeaf = (type: string, owners: ReadonlyArray<string>, total = owners.length) => ({
   type,
-  owners: () => Effect.succeed({ rows: owners, total }),
+  owners: (request: OwnersRequest) => {
+    const rows = owners.slice(request.offset, request.offset + request.limit);
+    return Effect.succeed(
+      request.total === false
+        ? { rows, more: total > request.offset + rows.length }
+        : { rows, total },
+    );
+  },
 });
 
 describe("readableOwners", () => {
@@ -244,6 +252,26 @@ describe("readableOwners", () => {
       expect(
         yield* run(readableOwners(leaves, { limit: 2, offset: 1, includeDeleted: false })),
       ).toEqual({ rows: ["bo", "cy"], total: 3 });
+      expect(
+        yield* run(
+          readableOwners(leaves, {
+            limit: 1,
+            offset: 1,
+            total: false,
+            includeDeleted: false,
+          }),
+        ),
+      ).toEqual({ rows: ["bo"], more: true });
+      expect(
+        yield* run(
+          readableOwners(leaves, {
+            limit: 2,
+            offset: 1,
+            total: false,
+            includeDeleted: false,
+          }),
+        ),
+      ).toEqual({ rows: ["bo", "cy"], more: false });
     }),
   );
 

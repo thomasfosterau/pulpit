@@ -308,6 +308,24 @@ describe("getLocalised", () => {
     }),
   );
 
+  it.effect("reads the locale rows without requesting their total", () =>
+    Effect.gen(function* () {
+      const requests: Array<boolean | undefined> = [];
+      const { ops, actAs } = pages({
+        leaves: (store) => ({
+          ...store,
+          list: (query: Parameters<typeof store.list>[0]) => {
+            requests.push(query.total);
+            return store.list(query);
+          },
+        }),
+      });
+      const { id } = yield* seed(ops);
+      yield* actAs(anonymous, ops.getLocalised(id, ["en"]));
+      expect(requests).toEqual([false]);
+    }),
+  );
+
   it.effect("skips a node the viewer cannot read as missing, never reporting it", () =>
     Effect.gen(function* () {
       const { ops, actAs } = pages();
@@ -458,6 +476,27 @@ describe("a localised leaf's fallback list", () => {
       const ids = Arr.flatMap(pagesRead, (page) => Arr.map(page.rows, (row) => row.resource.id));
       expect(Arr.dedupe(ids)).toHaveLength(3);
       expect(ids).toHaveLength(3);
+    }),
+  );
+
+  it.effect("listLocalised can omit the node total and report whether another node exists", () =>
+    Effect.gen(function* () {
+      const { ops, actAs } = pages();
+      yield* seeded(ops);
+      const read = (offset: number, locales: ReadonlyArray<string> = ["de", "fr", "en"]) =>
+        actAs(
+          anonymous,
+          ops.listLocalised({ ...request, limit: 1, offset, total: false, locales }),
+        );
+      const first = yield* read(0);
+      expect(first.rows).toHaveLength(1);
+      expect(first.more).toBe(true);
+      expect(first.total).toBeUndefined();
+      const last = yield* read(2);
+      expect(last.rows).toHaveLength(1);
+      expect(last.more).toBe(false);
+      expect(yield* read(3)).toEqual({ rows: [], more: false });
+      expect(yield* read(0, [])).toEqual({ rows: [], more: false });
     }),
   );
 
