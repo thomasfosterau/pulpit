@@ -551,7 +551,7 @@ describe("the write gates", () => {
 
 // ── The factory end to end ────────────────────────────────────────────
 
-const ownedPosts = () => {
+const ownedPosts = (audience: FollowerSeam<Following, never, never> = follows) => {
   const chain = makeInMemoryVersionChain("posts");
   const leaves = makeInMemoryLeafStore(chain, {
     columns: ["title", "visibility", "draft"],
@@ -579,7 +579,7 @@ const ownedPosts = () => {
       Effect.sync(() => viewer),
     ),
     policy: gardeneriaPolicy,
-    followers: follows,
+    followers: audience,
     toResource: (row: LeafRow) => ({
       id: row.id,
       title: row["title"],
@@ -689,6 +689,35 @@ describe("defineSubtype — an owned leaf", () => {
       expect(yield* listed(anonymous)).toEqual([]);
       expect(yield* listed(as(moderator))).not.toContain(open);
       expect(yield* listed(as(moderator), true)).toContain(open);
+    }),
+  );
+
+  it.effect("getMany memoises follower lookups per viewer and owner within one read", () =>
+    Effect.gen(function* () {
+      const lookups: Array<readonly [string, string]> = [];
+      const audience: FollowerSeam<Following, never, never> = {
+        ...follows,
+        isFollower: (followerId, ownerId) =>
+          Effect.suspend(() => {
+            lookups.push([followerId, ownerId]);
+            return follows.isFollower(followerId, ownerId);
+          }),
+      };
+      const { ops, actAs, post } = ownedPosts(audience);
+      const own = yield* Effect.forEach([0, 1], () => post("followers"), { concurrency: 1 });
+      const other = yield* Effect.forEach([0, 1], () => post("followers", otherMember), {
+        concurrency: 1,
+      });
+      const ids = [...own, ...other];
+      const read = () => actAs(as(follower), ops.getMany(ids));
+      const first = yield* read();
+      expect(Arr.sort([...HashMap.keys(first)], Order.String)).toEqual(Arr.sort(own, Order.String));
+      expect(lookups).toHaveLength(2);
+      expect(lookups).toContainEqual([follower.id, member.id]);
+      expect(lookups).toContainEqual([follower.id, otherMember.id]);
+      const second = yield* read();
+      expect(HashMap.size(second)).toBe(2);
+      expect(lookups).toHaveLength(4);
     }),
   );
 

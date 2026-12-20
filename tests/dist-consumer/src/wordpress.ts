@@ -37,6 +37,7 @@ import {
   type Taxonomy,
   type WordPressApi,
   type WordPressConfig,
+  type WordPressCaching,
   type WordPressRequest,
   type WordPressResponse,
 } from "@thomasfosterau/pulpit-wordpress/Api";
@@ -170,6 +171,21 @@ export type _DefineWordPress = Assert<
     typeof defineWordPress,
     <R, Following = never>(config: WordPressConfig<R, Following>) => WordPressApi<R>
   >
+>;
+export type _Caching = Assert<
+  Equals<
+    WordPressCaching,
+    {
+      readonly sMaxAge?: number;
+      readonly maxAge?: number;
+      readonly staleWhileRevalidate?: number;
+      readonly cacheTags?: boolean;
+      readonly collectionEtags?: boolean;
+    }
+  >
+>;
+export type _BoundType = Assert<
+  Equals<[BoundPostType<CodecDb>["type"], BoundTaxonomy<CodecDb>["type"]], [string, string]>
 >;
 export type _Handle = Assert<
   Equals<

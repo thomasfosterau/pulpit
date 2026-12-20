@@ -371,6 +371,26 @@ export const followersOrNobody = <Following, E, R>(
   return seam.groups === undefined ? withMember : { ...withMember, groups: seam.groups };
 };
 
+const memoizedFollowers = <Following, E, R>(
+  seam: FollowerSeam<Following, E, R>,
+): FollowerSeam<Following, E, R> => {
+  const answers = new Map<string, Map<string, boolean>>();
+  return {
+    ...seam,
+    isFollower: (followerId, ownerId) =>
+      Effect.suspend(() => {
+        const held = answers.get(followerId)?.get(ownerId);
+        if (held !== undefined) return Effect.succeed(held);
+        return Effect.map(seam.isFollower(followerId, ownerId), (answer) => {
+          const owners = answers.get(followerId) ?? new Map<string, boolean>();
+          owners.set(ownerId, answer);
+          answers.set(followerId, owners);
+          return answer;
+        });
+      }),
+  };
+};
+
 // ── Errors ────────────────────────────────────────────────────────────
 
 // The two gate failures are effect-auth's own `Guard` errors, so an application's error mapping encodes one class each,
@@ -1957,6 +1977,17 @@ export interface SubtypeOps<Resource, E, R, Following = never> {
     id: string,
     locales: ReadonlyArray<string>,
   ) => Effect.Effect<LocalisedResource<Resource>, NodeNotFound | E, R>;
+  /**
+   * Visible rows by id in their first carried locale, in one localised read;
+   * a missing, hidden or untranslated id is simply absent. Preview grants
+   * and the head-or-live choice are the same as {@link SubtypeOps.getLocalised}.
+   *
+   * @since 0.4.0
+   */
+  readonly getManyLocalised: (
+    ids: ReadonlyArray<string>,
+    locales: ReadonlyArray<string>,
+  ) => Effect.Effect<HashMap.HashMap<string, LocalisedResource<Resource>>, E, R>;
   /** Visible rows by id, in one read; a missing or hidden id is simply absent. */
   readonly getMany: (
     ids: ReadonlyArray<string>,
@@ -2137,19 +2168,27 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
    * `referencePrivacyFilter` lists. The reference arm is one
    * shared predicate with `./Edges`' `canViewEndpoint`.
    */
-  const rowVisible = (viewer: Viewer, row: Row): Effect.Effect<boolean, E, R> => {
+  const rowVisible = (
+    viewer: Viewer,
+    row: Row,
+    audience: FollowerSeam<Following, E, R> = followers,
+  ): Effect.Effect<boolean, E, R> => {
     if (access.kind === "reference") {
-      return canViewReferenceRow(access, leaves.columns, viewer, policy, followers, row);
+      return canViewReferenceRow(access, leaves.columns, viewer, policy, audience, row);
     }
     return ownedColumnsDeclared
-      ? canViewOwnedRow(viewer, policy, followers, ownedFacts(access, row))
+      ? canViewOwnedRow(viewer, policy, audience, ownedFacts(access, row))
       : Effect.succeed(false);
   };
 
-  const visible = (viewer: Viewer, row: Row): Effect.Effect<boolean, E, R> =>
+  const visible = (
+    viewer: Viewer,
+    row: Row,
+    audience: FollowerSeam<Following, E, R> = followers,
+  ): Effect.Effect<boolean, E, R> =>
     row.action === "delete" && !Option.exists(knownViewer(viewer), policy.canViewDeleted)
       ? Effect.succeed(false)
-      : rowVisible(viewer, row);
+      : rowVisible(viewer, row, audience);
 
   const publication = Option.fromUndefinedOr(definition.publication);
 
@@ -2181,10 +2220,14 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
    * {@link NodeNotFound} (SEC-AUTH-ENUM-001). `get` and the reference write
    * gate both read through it, so they can never disagree.
    */
-  const visibleRow = Effect.fnUntraced(function* (viewer: Viewer, id: string) {
+  const visibleRow = Effect.fnUntraced(function* (
+    viewer: Viewer,
+    id: string,
+    audience: FollowerSeam<Following, E, R> = followers,
+  ) {
     const head = yield* leaves.get(id);
     const row = Option.isSome(head) ? yield* chosenRow(viewer, head.value) : Option.none();
-    if (Option.isSome(row) && (yield* visible(viewer, row.value))) return row.value;
+    if (Option.isSome(row) && (yield* visible(viewer, row.value, audience))) return row.value;
     return yield* new NodeNotFound({ type, id });
   });
 
@@ -2281,12 +2324,13 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
     locales: ReadonlyArray<string>,
   ) {
     const viewer = yield* knownViewerOf(definition.viewer);
+    const audience = memoizedFollowers(followers);
     // The node's own gate, exactly as `get` runs it: a preview grant reads
     // its node's head unless tombstoned, anyone else the row `get` serves.
     const preview = (yield* previewing(id))
       ? Option.filter(yield* leaves.get(id), (head) => head.action !== "delete")
       : Option.none<Row>();
-    const shown = Option.isSome(preview) ? preview.value : yield* visibleRow(viewer, id);
+    const shown = Option.isSome(preview) ? preview.value : yield* visibleRow(viewer, id, audience);
     if (Option.isNone(localeLevel)) return yield* new NodeNotFound({ type, id });
     // One read of the requested locales' rows, from the version the gate chose.
     const wanted = Arr.dedupe(locales);
@@ -2308,7 +2352,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
     // so a store that joined a locale row onto other access facts serves none.
     const readable = Option.isSome(preview)
       ? page.rows
-      : yield* Effect.filter(page.rows, (row) => visible(viewer, row));
+      : yield* Effect.filter(page.rows, (row) => visible(viewer, row, audience));
     const found = Arr.findFirst(wanted, (tag) =>
       Arr.findFirst(readable, (row) => row[LOCALE_COLUMN] === tag).pipe(
         Option.map((row): LocalisedResource<Resource> => ({
@@ -2341,12 +2385,66 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
     if (!Arr.isReadonlyArrayNonEmpty(ids)) return HashMap.empty<string, Resource>();
     const viewer = yield* knownViewerOf(definition.viewer);
     const rows = yield* chosenRows(viewer, yield* leaves.getMany(Arr.dedupe(ids)));
-    const shown = yield* Effect.filter(rows, (row) => visible(viewer, row));
+    const audience = memoizedFollowers(followers);
+    const shown = yield* Effect.filter(rows, (row) => visible(viewer, row, audience));
     return HashMap.fromIterable(Arr.map(shown, (row) => [row.id, toResource(row)] as const));
   });
 
   /** The heads a viewer below the head-reading rungs reads (see {@link ownHeadsOf}). */
   const ownHeads = (viewer: Viewer): ListFilter<Following> => ownHeadsOf(access, viewer);
+
+  const readLocalised = Effect.fnUntraced(function* (
+    viewer: Viewer,
+    query: LocalisedListQuery<Following>,
+    headFor: ListFilter<Following>,
+  ) {
+    return yield* Option.match(publication, {
+      onNone: () => leaves.listLocalised(query),
+      onSome: ({ live }) =>
+        readsHeadByRung(viewer)
+          ? leaves.listLocalised(query)
+          : live.listLocalised({ ...query, headFor }),
+    });
+  });
+
+  const getManyLocalised = Effect.fn(`${type}.getManyLocalised`)(function* (
+    ids: ReadonlyArray<string>,
+    locales: ReadonlyArray<string>,
+  ) {
+    const unique = Arr.dedupe(ids);
+    const wanted = Arr.dedupe(locales);
+    if (
+      !Arr.isReadonlyArrayNonEmpty(unique) ||
+      !Arr.isReadonlyArrayNonEmpty(wanted) ||
+      Option.isNone(localeLevel)
+    ) {
+      return HashMap.empty<string, LocalisedResource<Resource>>();
+    }
+    const viewer = yield* knownViewerOf(definition.viewer);
+    const previewIds = yield* Effect.filter(unique, (id) => previewing(id));
+    const audience = memoizedFollowers(followers);
+    const query: LocalisedListQuery<Following> = {
+      where: anyOf("id", unique),
+      orderBy: [],
+      limit: Math.min(unique.length, MAX_PAGE_LIMIT),
+      offset: 0,
+      total: false,
+      locales: wanted,
+    };
+    const page = yield* readLocalised(viewer, query, or(ownHeads(viewer), anyOf("id", previewIds)));
+    const shown = yield* Effect.filter(page.rows, (row) =>
+      Arr.contains(previewIds, row.id)
+        ? Effect.succeed(row.action !== "delete")
+        : visible(viewer, row, audience),
+    );
+    const found = Arr.filterMap(shown, (row) => {
+      const tag = row[LOCALE_COLUMN];
+      return P.isString(tag) && Arr.contains(wanted, tag)
+        ? Result.succeed([row.id, { locale: tag, resource: toResource(row) }] as const)
+        : Result.failVoid;
+    });
+    return HashMap.fromIterable(found);
+  });
 
   const list = Effect.fn(`${type}.list`)(function* (request: ListRequest<Following>) {
     const orderBy = yield* checkedOrder(type, isSortable, request.orderBy ?? []);
@@ -2391,13 +2489,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
       locales,
     };
     // The same head-or-live choice `list` makes.
-    const page = yield* Option.match(publication, {
-      onNone: () => leaves.listLocalised(query),
-      onSome: ({ live }) =>
-        readsHeadByRung(viewer)
-          ? leaves.listLocalised(query)
-          : live.listLocalised({ ...query, headFor: ownHeads(viewer) }),
-    });
+    const page = yield* readLocalised(viewer, query, ownHeads(viewer));
     // A row without one of the requested tags is a store that broke the
     // contract: serve nothing for it rather than a locale nobody asked for.
     const rows = Arr.filterMap(page.rows, (row) => {
@@ -2561,6 +2653,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
     delete: softDelete,
     get,
     getLocalised,
+    getManyLocalised,
     listLocalised,
     owners,
     getMany,

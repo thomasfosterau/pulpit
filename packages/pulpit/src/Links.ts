@@ -24,7 +24,7 @@
  * ## The gate (`SEC-AUTH-ENUM-001`)
  *
  * Every rule is the leaf's own. {@link LinkListOps.list} keeps an entry only
- * when the viewer can read the entry itself (its leaf's `getLocalised`, in
+ * when the viewer can read the entry itself (its leaf's `getManyLocalised`, in
  * one of the requested locale's fallbacks) **and** can follow its target
  * (a path the viewer resolves, or a node the viewer reads). So a hidden,
  * unpublished, scheduled or tombstoned page, an unclaimed path and an alias
@@ -142,8 +142,8 @@ export interface LinkListDefinition<Entry, E, R> {
    * this same collection.
    */
   readonly entries: Pick<CollectionOps<Entry, E, R>, "list">;
-  /** The entry leaf, which carries a locale level: its `getLocalised` reads the entry in the viewer's locale. */
-  readonly entryLeaf: Pick<SubtypeOps<Entry, E, R>, "getLocalised">;
+  /** The entry leaf, which carries a locale level: its `getManyLocalised` reads the page's entries in the viewer's locale. */
+  readonly entryLeaf: Pick<SubtypeOps<Entry, E, R>, "getManyLocalised">;
   /**
    * What an entry points at, read off its (localised) resource; none for an
    * entry with no target, which is omitted.
@@ -318,13 +318,6 @@ export const defineLinkList = <Entry, E, R>(
   const { type, defaultLocale, entries, entryLeaf, target, resolve, nodes } = definition;
   const maxDepth = definition.maxDepth ?? DEFAULT_LINK_DEPTH;
 
-  /** The entry in the first fallback locale it carries; an unreadable one, or one in none, is absent. */
-  const readEntry = (entryId: string, locales: ReadonlyArray<string>) =>
-    entryLeaf.getLocalised(entryId, locales).pipe(
-      Effect.map((found): Option.Option<ReadEntry<Entry>> => Option.some({ entryId, ...found })),
-      Effect.catchTag("NodeNotFound", () => Effect.succeedNone),
-    );
-
   /** The target a path resolves to for the viewer; none when it resolves for nobody they are. */
   const followPath = (path: string, locale: string) =>
     resolve(path, locale).pipe(
@@ -357,10 +350,17 @@ export const defineLinkList = <Entry, E, R>(
       return [taken, left - taken.length] as const;
     });
     const locales = localeFallbacks(locale, defaultLocale);
+    const found = yield* entryLeaf.getManyLocalised(
+      Arr.map(rows, (row) => row.memberId),
+      locales,
+    );
     const read = Arr.getSomes(
-      yield* Effect.forEach(rows, (row) => readEntry(row.memberId, locales), {
-        concurrency: 1,
-      }),
+      Arr.map(rows, (row) =>
+        Option.map(HashMap.get(found, row.memberId), (localised): ReadEntry<Entry> => ({
+          entryId: row.memberId,
+          ...localised,
+        })),
+      ),
     );
     const targeted = Arr.getSomes(
       Arr.map(read, (found) => Option.map(target(found.resource), (to) => ({ found, to }))),

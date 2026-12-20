@@ -359,6 +359,71 @@ describe("keyset paging", () => {
     }),
   );
 });
+
+describe("canonical path reads", () => {
+  it.effect("reads one batch per feed and sitemap page, with no per-item fallback", () =>
+    Effect.gen(function* () {
+      const { leaf, paths: inner, create } = fixture({ gated: false, sortable: Option.none() });
+      yield* Effect.forEach(
+        ["a", "b", "c"],
+        (id, index) => create(id, { ...publicState(id), createdAt: at(index) }),
+        { concurrency: 1 },
+      );
+      const batches: Array<ReadonlyArray<string>> = [];
+      let singles = 0;
+      const paths = {
+        ...inner,
+        canonicalOf: (id: string) =>
+          Effect.suspend(() => {
+            singles += 1;
+            return inner.canonicalOf(id);
+          }),
+        canonicalOfMany: (ids: ReadonlyArray<string>) =>
+          Effect.suspend(() => {
+            batches.push(ids);
+            return inner.canonicalOfMany(ids);
+          }),
+      };
+      const discovery = defineDiscovery({ leaf, paths, feedColumn: "createdAt", project });
+      const [feed, sitemap] = yield* run(
+        Effect.all([discovery.feed({ limit: 3 }), discovery.sitemap({ limit: 3 })], {
+          concurrency: 1,
+        }),
+      );
+      expect([feed.items.length, sitemap.items.length]).toEqual([3, 3]);
+      expect(batches).toHaveLength(2);
+      expect(batches.every((ids) => ids.length === 3)).toBe(true);
+      expect(singles).toBe(0);
+    }),
+  );
+
+  it.effect("retains the per-id fallback for a store without a batch read", () =>
+    Effect.gen(function* () {
+      const { leaf, paths: inner, create } = fixture({ gated: false, sortable: Option.none() });
+      yield* Effect.forEach(
+        ["a", "b", "c"],
+        (id, index) => create(id, { ...publicState(id), createdAt: at(index) }),
+        { concurrency: 1 },
+      );
+      const { canonicalOfMany: _omitted, ...base } = inner;
+      let singles = 0;
+      const paths = {
+        ...base,
+        canonicalOf: (id: string) =>
+          Effect.suspend(() => {
+            singles += 1;
+            return inner.canonicalOf(id);
+          }),
+      };
+      const page = yield* run(
+        defineDiscovery({ leaf, paths, feedColumn: "createdAt", project }).feed({ limit: 3 }),
+      );
+      expect(Arr.map(page.items, (item) => item.path)).toEqual(["/a", "/b", "/c"]);
+      expect(singles).toBe(3);
+    }),
+  );
+});
+
 const publicState = (title: string) => ({
   title,
   visibility: "public",

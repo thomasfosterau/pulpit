@@ -39,7 +39,8 @@
  *   its body, so the tag changes whenever anything the body embeds does,
  *   and holds with `_embed`, `_fields` and `context`. A request whose
  *   `If-None-Match` matches (weak comparison, `*` included) is `304`, with the
- *   `ETag` and `Cache-Control` and no body. Collections carry none.
+ *   `ETag` and `Cache-Control` and no body. Collections carry one when
+ *   `caching.collectionEtags` is enabled, hashed with their paging headers.
  * - **`search`**. One capped ranked read per request (the
  *   binding's `search`, under the viewer's search scope), hydrated through
  *   `getMany`, so a hit the viewer's gate hides is dropped and never counted.
@@ -57,7 +58,9 @@
  *   only when its viewer is anonymous and every item in it, embeds included,
  *   is serveable by its binding's `serveable`; anything else is
  *   `private, no-store`. A `/users` response is always `private, no-store`:
- *   which accounts it lists depends on what the viewer can read.
+ *   which accounts it lists depends on what the viewer can read. The opt-in
+ *   `caching` config adds freshness lifetimes and kernel purge tags to public
+ *   responses only.
  * - **Assignments are read through the edge family** (`EDGE-001`). An
  *   item's `categories` / `tags`, a term's `count`, `?categories=` /
  *   `?tags=` and `post=` all count only edges whose both ends the viewer
@@ -275,7 +278,14 @@ export interface PostColumns {
 export interface PostTypeBinding<Resource, E, R, Following = never> {
   readonly ops: Pick<
     SubtypeOps<Resource, E, R, Following>,
-    "get" | "getMany" | "list" | "owners" | "publication" | "getLocalised" | "listLocalised"
+    | "type"
+    | "get"
+    | "getMany"
+    | "list"
+    | "owners"
+    | "publication"
+    | "getLocalised"
+    | "listLocalised"
   >;
   readonly columns: PostColumns;
   readonly fields: (resource: Resource) => PostFields;
@@ -379,6 +389,8 @@ export interface LocalisedReads<R, Following = never> {
  * @since 0.1.0
  */
 export interface BoundPostType<R, Following = never> {
+  /** The kernel leaf's type, used in its purge tags. */
+  readonly type: string;
   readonly columns: PostColumns;
   /** The ranked search, none for a leaf that binds none; its ids are best first. */
   readonly search: Option.Option<
@@ -492,6 +504,7 @@ export const bind = <Resource, E, R, Following = never>(
     onSome: (column): ListFilter<Following> => eq(column, false),
   });
   return {
+    type: binding.ops.type,
     columns: binding.columns,
     get: (id) =>
       binding.ops.get(id).pipe(
@@ -625,7 +638,7 @@ export interface AssignmentEnd {
  * @since 0.1.0
  */
 export interface TaxonomyBinding<Term, Edge, E, R, Following = never> {
-  readonly terms: Pick<SubtypeOps<Term, E, R>, "get" | "getMany" | "list">;
+  readonly terms: Pick<SubtypeOps<Term, E, R>, "type" | "get" | "getMany" | "list">;
   readonly columns: TermColumns;
   readonly fields: (term: Term) => TermFields;
   /** A term's `CACHE-AUTH-005` serveability. */
@@ -660,6 +673,8 @@ export interface ShownTerm {
  * @since 0.1.0
  */
 export interface BoundTaxonomy<R, Following = never> {
+  /** The kernel leaf's type, used in its purge tags. */
+  readonly type: string;
   readonly columns: TermColumns;
   readonly postTypes: ReadonlyArray<PostType>;
   readonly link: (fields: TermFields) => string;
@@ -726,6 +741,7 @@ export const bindTaxonomy = <Term, Edge, E, R, Following = never>(
         }),
     );
   return {
+    type: binding.terms.type,
     columns: binding.columns,
     postTypes: binding.postTypes ?? ["post"],
     link: binding.link,
@@ -809,6 +825,22 @@ export interface Site {
 }
 
 /**
+ * Opt-in caching for responses already marked public. Lifetimes are
+ * non-negative integer seconds; omitted options leave the response unchanged.
+ *
+ * @since 0.2.0
+ */
+export interface WordPressCaching {
+  readonly sMaxAge?: number;
+  readonly maxAge?: number;
+  readonly staleWhileRevalidate?: number;
+  /** Label public responses with the kernel's `node:` and `discovery:` purge tags. */
+  readonly cacheTags?: boolean;
+  /** Hash collection bodies and their paging headers into a weak `ETag`. */
+  readonly collectionEtags?: boolean;
+}
+
+/**
  * A `wp/v2` read API's declaration.
  *
  * @since 0.1.0
@@ -817,6 +849,8 @@ export interface WordPressConfig<R, Following = never> {
   readonly site: Site;
   /** The REST prefix (`/wp-json`, the default). */
   readonly prefix?: string;
+  /** Optional freshness, purge tags and collection ETags for public responses. */
+  readonly caching?: WordPressCaching;
   /** The node id mode: `integerIds(codec)` or `stringIds()` from `./Ids`. */
   readonly ids: WireIds<WireId, unknown, unknown, R>;
   /** The request's viewer, as the bound leaves read it. */
@@ -839,8 +873,8 @@ export interface WordPressConfig<R, Following = never> {
 /**
  * One request, as the adapter reads it: the method, the path from the site
  * root (`/wp-json/wp/v2/posts`), the query string's pairs in order and the
- * `If-None-Match` header, when the request carried one (a single-item
- * response answers `304` when it matches the item's `ETag`).
+ * `If-None-Match` header, when the request carried one (a tagged response
+ * answers `304` when it matches the response's `ETag`).
  *
  * @since 0.1.0
  */
@@ -1509,6 +1543,8 @@ const checkStatuses = (
 
 /** Everything a response's items point at, each kind read once. */
 interface Related {
+  /** The kernel purge tags of the response's items and readable relations. */
+  readonly tags: ReadonlyArray<string>;
   /** Readable featured media and parents, by node id. */
   readonly media: HashMap.HashMap<string, ShownItem>;
   readonly parents: HashMap.HashMap<string, ShownItem>;
@@ -1618,21 +1654,32 @@ const termIdsOf = (related: Related, taxonomy: Taxonomy, itemId: string) =>
   );
 
 /**
- * A single-item response with its weak `ETag`:
- * the SHA-256 of the body, so it holds with `_embed`, `_fields` and
- * `context`, whatever the item embeds. A request whose `If-None-Match`
- * matches is `304` with the tag and `Cache-Control` alone. An error, and
+ * A response with its weak `ETag`: the SHA-256 of the body, plus a
+ * collection's total and paging headers. A request whose `If-None-Match`
+ * matches is `304` with the tag and caching headers alone. An error, and
  * any other route, is left as it is.
  */
 const tagged =
-  (request: WordPressRequest) =>
+  (request: WordPressRequest, collection = false) =>
   (response: WordPressResponse): Effect.Effect<WordPressResponse> =>
     Option.match(response.body, {
       onNone: () => Effect.succeed(response),
       onSome: (body) =>
         Effect.gen(function* () {
           const text = yield* Effect.orDie(encodeBody(body));
-          const etag = weakEtag(yield* sha256Hex(new TextEncoder().encode(text)));
+          const representation = collection
+            ? yield* Effect.orDie(
+                encodeBody([
+                  text,
+                  R.filter(
+                    response.headers,
+                    (_, name) =>
+                      name === "x-wp-total" || name === "x-wp-totalpages" || name === "link",
+                  ),
+                ]),
+              )
+            : text;
+          const etag = weakEtag(yield* sha256Hex(new TextEncoder().encode(representation)));
           const matched =
             request.ifNoneMatch !== undefined && matchesIfNoneMatch(request.ifNoneMatch, etag);
           return matched
@@ -1640,7 +1687,10 @@ const tagged =
                 status: 304,
                 headers: {
                   etag,
-                  ...R.filter(response.headers, (_, name) => name === "cache-control"),
+                  ...R.filter(
+                    response.headers,
+                    (_, name) => name === "cache-control" || name === "cache-tag",
+                  ),
                 },
                 body: Option.none(),
               }
@@ -1678,10 +1728,22 @@ const editRefused = (viewer: Viewer, message: string) =>
     status: authorizationStatus(Option.isSome(viewer)),
   });
 
-const cacheControl = (isPublic: boolean): readonly [string, string] => [
+const cacheControl = (isPublic: boolean, caching?: WordPressCaching): readonly [string, string] => [
   "cache-control",
-  isPublic ? "public" : "private, no-store",
+  isPublic
+    ? [
+        "public",
+        ...(caching?.sMaxAge === undefined ? [] : [`s-maxage=${caching.sMaxAge}`]),
+        ...(caching?.maxAge === undefined ? [] : [`max-age=${caching.maxAge}`]),
+        ...(caching?.staleWhileRevalidate === undefined
+          ? []
+          : [`stale-while-revalidate=${caching.staleWhileRevalidate}`]),
+      ].join(", ")
+    : "private, no-store",
 ];
+
+const nodeTags = (type: string, ids: ReadonlyArray<string>): ReadonlyArray<string> =>
+  Arr.map(ids, (id) => `node:${type}:${id}`);
 
 const termWires = (related: Related, taxonomy: Taxonomy, itemId: string) =>
   Arr.getSomes(termIdsOf(related, taxonomy, itemId).map((id) => HashMap.get(related.wire, id)));
@@ -1745,6 +1807,28 @@ export const defineWordPress = <R, Following = never>(
 
   const bound = (type: PostType): Option.Option<BoundPostType<R, Following>> =>
     Option.fromNullishOr(config.types[type]);
+
+  const cacheTags = (
+    isPublic: boolean,
+    tags: ReadonlyArray<string>,
+  ): ReadonlyArray<readonly [string, string]> =>
+    isPublic && config.caching?.cacheTags === true && Arr.isReadonlyArrayNonEmpty(tags)
+      ? [["cache-tag", Arr.dedupe(tags).join(", ")]]
+      : [];
+
+  const withCollectionEtag = (request: WordPressRequest) => (response: WordPressResponse) =>
+    config.caching?.collectionEtags === true
+      ? tagged(request, true)(response)
+      : Effect.succeed(response);
+
+  const boundNodeTags = (
+    binding: Option.Option<{ readonly type: string }>,
+    ids: ReadonlyArray<string>,
+  ): ReadonlyArray<string> =>
+    Option.match(binding, {
+      onNone: () => [],
+      onSome: ({ type }) => nodeTags(type, ids),
+    });
 
   /** The bound taxonomies applying to `type`, in route order. */
   const taxonomiesOf = (
@@ -1916,7 +2000,22 @@ export const defineWordPress = <R, Following = never>(
     const html = Arr.isReadonlyArrayNonEmpty(requests)
       ? yield* internal(config.render(requests.map(([, request]) => request)))
       : [];
+    const tags = Arr.dedupe([
+      ...boundNodeTags(
+        bound(type),
+        Arr.map(items, (item) => item.fields.id),
+      ),
+      ...boundNodeTags(bound("attachment"), [...HashMap.keys(media)]),
+      ...boundNodeTags(bound(parentType), [...HashMap.keys(parents)]),
+      ...Arr.flatMap(terms, ([taxonomy, byItem]) =>
+        boundNodeTags(
+          Option.fromNullishOr(config.taxonomies?.[taxonomy]),
+          Arr.dedupe(Arr.flatten(HashMap.toValues(byItem))),
+        ),
+      ),
+    ]);
     return {
+      tags,
       media,
       parents,
       wire: HashMap.fromIterable(Arr.zip(nodeIds, encoded)),
@@ -2454,8 +2553,10 @@ export const defineWordPress = <R, Following = never>(
     const context = Option.contains(query.scalar("context"), "embed") ? "embed" : "view";
     const embed = embedsOf(query);
     const related = yield* relate(type, [item], embed);
+    const isPublic = publicly(viewer, [item], related, embed);
     return respond(200, itemResponse(type, item, related, context, query), [
-      cacheControl(publicly(viewer, [item], related, embed)),
+      cacheControl(isPublic, config.caching),
+      ...cacheTags(isPublic, related.tags),
       ...Arr.fromOption(Option.map(served, (tag) => ["content-language", tag] as const)),
     ]);
   });
@@ -2666,13 +2767,15 @@ export const defineWordPress = <R, Following = never>(
       "link",
       linkValue(withQuery(collection, query.pairs, Option.some(to)), rel),
     ];
+    const isPublic = publicly(viewer, rows, related, embed);
     return respond(
       200,
       rows.map((item) => itemResponse(type, item, related, params.context, query)),
       [
         ["x-wp-total", String(total)],
         ["x-wp-totalpages", String(maxPages)],
-        cacheControl(publicly(viewer, rows, related, embed)),
+        cacheControl(isPublic, config.caching),
+        ...cacheTags(isPublic, [`discovery:${binding.type}`, ...related.tags]),
         ...(params.page > 1 ? [pageLink(Math.min(params.page - 1, maxPages), "prev")] : []),
         ...(maxPages > params.page ? [pageLink(params.page + 1, "next")] : []),
       ],
@@ -2711,7 +2814,7 @@ export const defineWordPress = <R, Following = never>(
         Option.flatMap(id, (node) => HashMap.get(wire, node)),
         () => 0,
       );
-    return terms.map((term) =>
+    const bodies = terms.map((term) =>
       termBody(
         taxonomy,
         term,
@@ -2721,6 +2824,16 @@ export const defineWordPress = <R, Following = never>(
         wireOfNode(Option.filter(term.fields.parent, (parent) => HashMap.has(parents, parent))),
       ),
     );
+    return {
+      bodies,
+      tags: Arr.dedupe([
+        ...nodeTags(
+          binding.type,
+          Arr.map(terms, (term) => term.fields.id),
+        ),
+        ...nodeTags(binding.type, [...HashMap.keys(parents)]),
+      ]),
+    };
   });
 
   const getTerm = Effect.fnUntraced(function* (
@@ -2737,9 +2850,14 @@ export const defineWordPress = <R, Following = never>(
     }
     const context = Option.contains(query.scalar("context"), "embed") ? "embed" : "view";
     const counts = yield* internal(binding.counts([id]));
-    const [body = {}] = yield* termBodies(taxonomy, binding, [term], counts, context);
+    const {
+      bodies: [body = {}],
+      tags,
+    } = yield* termBodies(taxonomy, binding, [term], counts, context);
+    const isPublic = Option.isNone(viewer) && term.serveable;
     return respond(200, fieldsFilterOf(query)(body), [
-      cacheControl(Option.isNone(viewer) && term.serveable),
+      cacheControl(isPublic, config.caching),
+      ...cacheTags(isPublic, tags),
     ]);
   });
 
@@ -2914,7 +3032,8 @@ export const defineWordPress = <R, Following = never>(
             (termCounts) => ({ ...page, counts: termCounts }),
           ),
         );
-    const bodies = yield* termBodies(taxonomy, binding, rows, counts, params.context);
+    const { bodies, tags } = yield* termBodies(taxonomy, binding, rows, counts, params.context);
+    const isPublic = Option.isNone(viewer) && Arr.every(rows, (term) => term.serveable);
     return respond(200, bodies.map(fieldsFilterOf(query)), [
       ...pagingHeaders(
         `/wp/v2/${taxonomyBase(taxonomy)}`,
@@ -2923,7 +3042,8 @@ export const defineWordPress = <R, Following = never>(
         params.page,
         params.perPage,
       ),
-      cacheControl(Option.isNone(viewer) && Arr.every(rows, (term) => term.serveable)),
+      cacheControl(isPublic, config.caching),
+      ...cacheTags(isPublic, [`discovery:${binding.type}`, ...tags]),
     ]);
   });
 
@@ -2971,7 +3091,7 @@ export const defineWordPress = <R, Following = never>(
     const body = Option.contains(query.scalar("context"), "embed")
       ? authorBody(wireId, profile)
       : userBody(wireId, profile);
-    return respond(200, fieldsFilterOf(query)(body), [cacheControl(false)]);
+    return respond(200, fieldsFilterOf(query)(body), [cacheControl(false, config.caching)]);
   });
 
   const listUsers = Effect.fnUntraced(function* (query: Query) {
@@ -3046,7 +3166,7 @@ export const defineWordPress = <R, Following = never>(
       ),
       [
         ...pagingHeaders("/wp/v2/users", query, sorted.length, params.page, params.perPage),
-        cacheControl(false),
+        cacheControl(false, config.caching),
       ],
     );
   });
@@ -3070,6 +3190,7 @@ export const defineWordPress = <R, Following = never>(
     id: Option.Option<string>,
     query: Query,
     withEtag: (response: WordPressResponse) => Effect.Effect<WordPressResponse>,
+    withCollectionEtag: (response: WordPressResponse) => Effect.Effect<WordPressResponse>,
   ): Effect.Effect<Option.Option<WordPressResponse>, WpRestError, R> => {
     const taxonomy = Option.flatMap(
       Arr.findFirst(TAXONOMIES, ([routed]) => Option.contains(base, routed)),
@@ -3082,7 +3203,8 @@ export const defineWordPress = <R, Following = never>(
     if (Option.isSome(taxonomy)) {
       const [found, binding] = taxonomy.value;
       return Option.match(id, {
-        onNone: () => Effect.asSome(listTerms(found, binding, query)),
+        onNone: () =>
+          Effect.asSome(Effect.flatMap(listTerms(found, binding, query), withCollectionEtag)),
         onSome: (rawId) =>
           ids.mode === "integer" && !/^\d+$/.test(rawId)
             ? Effect.fail(noRoute())
@@ -3093,7 +3215,7 @@ export const defineWordPress = <R, Following = never>(
     }
     if (Option.contains(base, "users") && servesUsers()) {
       return Option.match(id, {
-        onNone: () => Effect.asSome(listUsers(query)),
+        onNone: () => Effect.asSome(Effect.flatMap(listUsers(query), withCollectionEtag)),
         onSome: (rawId) =>
           authors.ids.mode === "integer" && !/^\d+$/.test(rawId)
             ? Effect.fail(noRoute())
@@ -3111,9 +3233,11 @@ export const defineWordPress = <R, Following = never>(
     if (!request.path.startsWith(prefix)) return yield* noRoute();
     const rest = request.path.slice(prefix.length).replace(/\/+$/, "");
     const query = readQuery(request.query);
-    if (rest === "") return respond(200, yield* indexBody(), [cacheControl(true)]);
+    if (rest === "") return respond(200, yield* indexBody(), [cacheControl(true, config.caching)]);
     if (rest === "/wp/v2") {
-      return respond(200, { namespace: "wp/v2", routes: routesBody() }, [cacheControl(true)]);
+      return respond(200, { namespace: "wp/v2", routes: routesBody() }, [
+        cacheControl(true, config.caching),
+      ]);
     }
     const [, base, rawId] = /^\/wp\/v2\/([a-z]+)(?:\/([^/]+))?$/.exec(rest) ?? [];
     const routed = yield* routeOther(
@@ -3121,13 +3245,16 @@ export const defineWordPress = <R, Following = never>(
       Option.fromNullishOr(rawId),
       query,
       tagged(request),
+      withCollectionEtag(request),
     );
     if (Option.isSome(routed)) return routed.value;
     const type = yield* Effect.fromOption(Option.flatMap(Option.fromNullishOr(base), typeOf)).pipe(
       Effect.mapError(noRoute),
     );
     const binding = yield* Effect.fromOption(bound(type)).pipe(Effect.mapError(noRoute));
-    if (rawId === undefined) return yield* listItems(type, binding, query);
+    if (rawId === undefined) {
+      return yield* Effect.flatMap(listItems(type, binding, query), withCollectionEtag(request));
+    }
     // An integer route matches digits only, as core's `(?P<id>[\d]+)` does.
     if (ids.mode === "integer" && !/^\d+$/.test(rawId)) return yield* noRoute();
     return yield* Effect.flatMap(
