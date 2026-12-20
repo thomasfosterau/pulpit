@@ -283,10 +283,12 @@ import {
   countingCounter,
   isRateLimited,
   RATE_LIMITED,
+  unlockedCountingCounter,
   type BoundBudget,
   type BudgetCounter,
   type BudgetRequest,
   type WriteBudget,
+  type WriteCountStore,
 } from "@thomasfosterau/pulpit/Budgets";
 import {
   defineReactions,
@@ -1660,6 +1662,18 @@ export type _CountingCounter = Assert<
   Equals<
     ReturnType<typeof countingCounter<StoreFailure, Transaction>>,
     BudgetCounter<StoreFailure, Transaction>
+  >
+>;
+export type _UnlockedCountingCounter = Assert<
+  Equals<
+    ReturnType<typeof unlockedCountingCounter<StoreFailure, Transaction>>,
+    BudgetCounter<StoreFailure, Transaction>
+  >
+>;
+export type _WriteCountStoreLock = Assert<
+  Equals<
+    ReturnType<WriteCountStore<StoreFailure, Transaction>["lock"]>,
+    Effect.Effect<void, StoreFailure, Transaction>
   >
 >;
 export type _RateLimited = Assert<Equals<typeof RATE_LIMITED, "rate-limited">>;

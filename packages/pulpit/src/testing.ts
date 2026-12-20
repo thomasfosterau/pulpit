@@ -2707,13 +2707,15 @@ export interface InMemoryWriteCountStore extends WriteCountStore<never, never> {
 /**
  * An in-memory {@link WriteCountStore} (docs/seams.md →
  * `WriteCountStore`): `countSince` counts the recorded writes of the key at
- * or after `since`. In memory only; not for production.
+ * or after `since`; `lock` is a no-op. In memory only; not for production or
+ * a concurrency guard.
  *
  * @since 0.1.0
  */
 export const makeInMemoryWriteCountStore = (): InMemoryWriteCountStore => {
   let writes: ReadonlyArray<RecordedWrite> = [];
   return {
+    lock: () => Effect.void,
     countSince: (query) =>
       Effect.sync(
         () =>

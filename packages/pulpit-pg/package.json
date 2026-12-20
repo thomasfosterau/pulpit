@@ -36,6 +36,7 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./Budgets": "./src/Budgets.ts",
     "./Collections": "./src/Collections.ts",
     "./Documents": "./src/Documents.ts",
     "./Edges": "./src/Edges.ts",
@@ -59,6 +60,10 @@
       ".": {
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
+      },
+      "./Budgets": {
+        "types": "./dist/Budgets.d.ts",
+        "default": "./dist/Budgets.js"
       },
       "./Collections": {
         "types": "./dist/Collections.d.ts",

@@ -101,6 +101,8 @@ import {
   makeReportTable,
   type ReportTable,
 } from "@thomasfosterau/pulpit-pg/Reports";
+import type { WriteCountStore } from "@thomasfosterau/pulpit/Budgets";
+import { makeWriteCountStore } from "@thomasfosterau/pulpit-pg/Budgets";
 import type {
   GroupOwnerStore,
   GroupOwnership,
@@ -164,11 +166,15 @@ export type _Root = Assert<
     | "Collections"
     | "Reactions"
     | "Reports"
+    | "Budgets"
     | "Memberships"
   >
 >;
 export type _RootChains = Assert<
   Equals<typeof PulpitPg.VersionChain.makeVersionChains, typeof makeVersionChains>
+>;
+export type _RootBudgets = Assert<
+  Equals<typeof PulpitPg.Budgets.makeWriteCountStore, typeof makeWriteCountStore>
 >;
 
 // ── ./version-chain ──────────────────────────────────────────────────────
@@ -443,6 +449,23 @@ const reportStore = makeReportStore({
 
 export type _ReportTable = Assert<Equals<typeof reportTable, ReportTable>>;
 export type _ReportStore = Assert<Equals<typeof reportStore, ReportStore<StoreError, Db>>>;
+
+// ── ./budgets ────────────────────────────────────────────────────────────
+
+const budgetTable = schema.table("comment", {
+  authorId: Column.text().named("author_id"),
+  createdAt: Column.custom("timestamp with time zone", Schema.Date).named("created_at"),
+});
+const writeCountStore = makeWriteCountStore({
+  table: budgetTable,
+  accountId: budgetTable.authorId,
+  createdAt: budgetTable.createdAt,
+  client: Db,
+});
+
+export type _WriteCountStore = Assert<
+  Equals<typeof writeCountStore, WriteCountStore<StoreError, Db>>
+>;
 
 // ── ./social ─────────────────────────────────────────────────────────────
 

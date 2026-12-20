@@ -18,11 +18,10 @@
  * - **Exempt above a rung.** An account the budget's `exempt` rung admits
  *   (the moderate rung, by default) spends nothing.
  * - **One counter seam.** Count within the
- *   write's transaction, with the seam shaped so an atomic counter can be
- *   plugged in later. {@link countingCounter} is the counting
- *   implementation, one indexed `count(*)` over the family's own rows; a
- *   counter that holds its own state (a Durable Object, a locked row)
- *   implements {@link BudgetCounter.take} directly.
+ *   write's transaction. {@link countingCounter} serialises spends for the
+ *   account, family and action before its indexed `count(*)` over the
+ *   family's own rows; a counter that holds its own state (a Durable Object,
+ *   a locked row) implements {@link BudgetCounter.take} directly.
  *
  * The module guide: https://github.com/thomasfosterau/pulpit/blob/trunk/docs/participation.md#budgets.
  *
@@ -119,10 +118,10 @@ export interface BudgetRequest {
 /**
  * The counter seam: spend one write against the budget, answering whether
  * it was within it. Runs in the caller's transaction. A counting
- * implementation ({@link countingCounter}) reads the writes already made,
- * which the write itself then adds to; an atomic one (a Durable Object, a
- * row taken `FOR UPDATE`) records the spend itself, and must spend nothing
- * when it answers `false`. See docs/seams.md.
+ * implementation ({@link countingCounter}) locks the key, then reads the
+ * writes already made, which the write itself then adds to; an atomic one
+ * (a Durable Object, a row taken `FOR UPDATE`) records the spend itself,
+ * and must spend nothing when it answers `false`. See docs/seams.md.
  *
  * @since 0.1.0
  */
@@ -138,6 +137,12 @@ export interface BudgetCounter<E, R> {
  * @since 0.1.0
  */
 export interface WriteCountStore<E, R> {
+  /** Serialise spends for this key until the caller's transaction ends. */
+  readonly lock: (key: {
+    readonly type: string;
+    readonly action: string;
+    readonly accountId: string;
+  }) => Effect.Effect<void, E, R>;
   readonly countSince: (query: {
     readonly type: string;
     readonly action: string;
@@ -146,14 +151,27 @@ export interface WriteCountStore<E, R> {
   }) => Effect.Effect<number, E, R>;
 }
 
+const countWithin = <E, R>(
+  store: Pick<WriteCountStore<E, R>, "countSince">,
+  request: BudgetRequest,
+) =>
+  Effect.map(
+    store.countSince({
+      type: request.type,
+      action: request.action,
+      accountId: request.accountId,
+      since: request.since,
+    }),
+    (count) => count < request.limit,
+  );
+
 /**
- * The count-within-the-transaction counter (gardeneria's
- * `assertNotRateLimitedE`): a write is within budget while fewer than
- * `limit` writes were made in the window. It spends nothing itself: the
- * write's own row is the spend, and a write that rolls back took none.
- * **It is exact but not atomic:** two concurrent transactions can both
- * count `limit - 1` and both write. A family that must hold its limit under
- * concurrency fills {@link BudgetCounter} with an atomic counter instead.
+ * The atomic count-within-the-transaction counter: `lock` serialises spends
+ * for the family, action and account until the caller's transaction ends,
+ * then a write is within budget while fewer than `limit` writes were made in
+ * the window. It spends nothing itself: the write's own row is the spend,
+ * and a write that rolls back took none. The store's lock and isolation must
+ * make a waiter's count see the row the preceding transaction committed.
  *
  * @example
  * ```ts
@@ -161,7 +179,10 @@ export interface WriteCountStore<E, R> {
  * import * as Effect from "effect/Effect";
  * import { countingCounter } from "@thomasfosterau/pulpit/Budgets";
  *
- * const counter = countingCounter({ countSince: () => Effect.succeed(2) });
+ * const counter = countingCounter({
+ *   lock: () => Effect.void,
+ *   countSince: () => Effect.succeed(2),
+ * });
  * const request = {
  *   type: "comments",
  *   action: "create",
@@ -177,16 +198,22 @@ export interface WriteCountStore<E, R> {
  * @since 0.1.0
  */
 export const countingCounter = <E, R>(store: WriteCountStore<E, R>): BudgetCounter<E, R> => ({
-  take: (request) =>
-    Effect.map(
-      store.countSince({
-        type: request.type,
-        action: request.action,
-        accountId: request.accountId,
-        since: request.since,
-      }),
-      (count) => count < request.limit,
-    ),
+  take: (request) => Effect.flatMap(store.lock(request), () => countWithin(store, request)),
+});
+
+/**
+ * The explicitly unlocked count-within-the-transaction counter. It spends
+ * nothing itself: the write's own row is the spend, and a write that rolls
+ * back took none. **It is exact but not atomic:** two concurrent
+ * transactions can both count `limit - 1` and both write. Opt in only when
+ * that race is acceptable; {@link countingCounter} is the safe default.
+ *
+ * @since 0.4.0
+ */
+export const unlockedCountingCounter = <E, R>(
+  store: Pick<WriteCountStore<E, R>, "countSince">,
+): BudgetCounter<E, R> => ({
+  take: (request) => countWithin(store, request),
 });
 
 /**
