@@ -936,14 +936,11 @@ const sameLocales = (left: LocaleStates, right: LocaleStates): boolean =>
   );
 
 /** The precondition a hooked write appends under: the caller's, else the head the hooks saw. */
-const pinned = (precondition: Precondition, head: VersionSnapshot): Precondition => {
-  const next: { -readonly [K in keyof Precondition]: Precondition[K] } = {
-    expectedVersion: precondition.expectedVersion ?? head.version,
-  };
-  if (precondition.changeNote !== undefined) next.changeNote = precondition.changeNote;
-  if (precondition.minor !== undefined) next.minor = precondition.minor;
-  return next;
-};
+const pinned = (precondition: Precondition, head: VersionSnapshot): Precondition => ({
+  ...(precondition.changeNote === undefined ? undefined : { changeNote: precondition.changeNote }),
+  ...(precondition.minor === undefined ? undefined : { minor: precondition.minor }),
+  expectedVersion: precondition.expectedVersion ?? head.version,
+});
 
 /**
  * Bind the chain operations for one leaf `type` over its
@@ -1039,14 +1036,14 @@ export const defineVersionChain = <E, R>(
       actorId: input.actorId,
     });
     const locales = applyLocalePatch({}, written.locales);
-    const next: { -readonly [K in keyof CreateInput]: CreateInput[K] } = {
+    const next = {
       id: Option.some(id),
       state: applyPatch({}, written.patch),
       actorId: input.actorId,
+      ...(input.changeNote === undefined ? undefined : { changeNote: input.changeNote }),
+      ...(input.minor === undefined ? undefined : { minor: input.minor }),
+      ...(R.isEmptyRecord(locales) ? undefined : { locales }),
     };
-    if (input.changeNote !== undefined) next.changeNote = input.changeNote;
-    if (input.minor !== undefined) next.minor = input.minor;
-    if (!R.isEmptyRecord(locales)) next.locales = locales;
     return yield* chain.create(next);
   });
 

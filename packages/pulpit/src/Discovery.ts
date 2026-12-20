@@ -730,11 +730,11 @@ export const defineRecentChanges = <Resource, E, R>(
     request: RecentChangesRequest,
     limit: number,
   ) {
-    const raw: { -readonly [K in keyof VersionChangesRequest]: VersionChangesRequest[K] } = {
+    const raw = {
       limit: Math.min(limit + 1, MAX_PAGE_LIMIT),
+      ...(Option.isSome(state.after) ? { after: state.after.value } : undefined),
+      ...(request.excludeMinor === undefined ? undefined : { excludeMinor: request.excludeMinor }),
     };
-    if (Option.isSome(state.after)) raw.after = state.after.value;
-    if (request.excludeMinor !== undefined) raw.excludeMinor = request.excludeMinor;
     const page = yield* state.family.versions(raw);
     if (Arr.isReadonlyArrayEmpty(page.rows) && page.more) {
       return yield* Effect.die(

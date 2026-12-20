@@ -57,7 +57,6 @@ const MetadataRow = Schema.Struct({
 type MetadataRow = typeof MetadataRow.Type;
 
 const decodeMetadataRows = Schema.decodeUnknownEffect(Schema.Array(MetadataRow));
-const decodeRows = (rows: unknown) => decodeMetadataRows(rows).pipe(Effect.orDie);
 
 const validRequest = (request: VersionChangesRequest): boolean =>
   (request.id === undefined || isNodeId(request.id)) &&
@@ -220,7 +219,7 @@ export const versionMetadataReader = <I>(config: {
             versions.length,
             false,
           ),
-          decodeRows,
+          (found) => decodeMetadataRows(found).pipe(Effect.orDie),
         );
         return HashMap.fromIterable(
           Arr.map(found, (row) => [String(row.version), entryOf(row)] as const),
@@ -233,7 +232,7 @@ export const versionMetadataReader = <I>(config: {
         const db = yield* client;
         const found = yield* Effect.flatMap(
           rows(db, predicatesFor(request), limit + 1, true),
-          decodeRows,
+          (found) => decodeMetadataRows(found).pipe(Effect.orDie),
         );
         const page = found.slice(0, limit);
         return {

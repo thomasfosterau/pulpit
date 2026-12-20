@@ -390,7 +390,7 @@ const changeOf = (row: VersionRow, siblings: ReadonlyArray<VersionRow>): Version
   const substantive = Arr.last(
     Arr.filter(siblings, (candidate) => candidate.version <= row.version && !candidate.minor),
   );
-  const change: { -readonly [K in keyof VersionChange]: VersionChange[K] } = {
+  const change = {
     ...entryOf(row),
     id: row.id,
     type: row.type,
@@ -401,8 +401,10 @@ const changeOf = (row: VersionRow, siblings: ReadonlyArray<VersionRow>): Version
       () => row.timestamp,
     ),
   };
-  if (row.locales !== undefined) change.locales = row.locales;
-  return change;
+  return {
+    ...change,
+    ...(row.locales === undefined ? undefined : { locales: row.locales }),
+  };
 };
 
 /** The raw cross-node order and its strict `after` arm. */
