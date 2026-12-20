@@ -462,9 +462,9 @@ export const defineDiscovery = <Row extends LeafRow, Resource, Following, E, R>(
         : [{ column: feedColumn, direction: "desc" }],
       pageWindow({ limit: request.limit, offset: 0 }).limit,
     );
-    const canonical = yield* canonicalPaths(Arr.map(read.rows, (read) => read.row.id));
+    const canonical = yield* canonicalPaths(Arr.map(read.rows, (entry) => entry.row.id));
     const items = Arr.flatten(
-      Arr.map(read.rows, (read) => itemsOf([read], false, HashMap.get(canonical, read.row.id))),
+      Arr.map(read.rows, (entry) => itemsOf([entry], false, HashMap.get(canonical, entry.row.id))),
     );
     const next =
       read.more === true
@@ -510,7 +510,9 @@ export const defineDiscovery = <Row extends LeafRow, Resource, Following, E, R>(
               ),
               (whole) => byNode(whole.rows),
             );
-    const canonical = yield* canonicalPaths(Arr.map(Arr.flatten(complete), (read) => read.row.id));
+    const canonical = yield* canonicalPaths(
+      Arr.map(Arr.flatten(complete), (entry) => entry.row.id),
+    );
     const items = Arr.flatten(
       Arr.map(complete, (run) => itemsOf(run, localised, HashMap.get(canonical, run[0].row.id))),
     );

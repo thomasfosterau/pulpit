@@ -350,13 +350,13 @@ export const defineLinkList = <Entry, E, R>(
       return [taken, left - taken.length] as const;
     });
     const locales = localeFallbacks(locale, defaultLocale);
-    const found = yield* entryLeaf.getManyLocalised(
+    const entriesById = yield* entryLeaf.getManyLocalised(
       Arr.map(rows, (row) => row.memberId),
       locales,
     );
     const read = Arr.getSomes(
       Arr.map(rows, (row) =>
-        Option.map(HashMap.get(found, row.memberId), (localised): ReadEntry<Entry> => ({
+        Option.map(HashMap.get(entriesById, row.memberId), (localised): ReadEntry<Entry> => ({
           entryId: row.memberId,
           ...localised,
         })),

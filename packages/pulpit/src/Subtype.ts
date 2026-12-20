@@ -99,6 +99,7 @@ import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Match from "effect/Match";
+import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as P from "effect/Predicate";
@@ -374,17 +375,21 @@ export const followersOrNobody = <Following, E, R>(
 const memoizedFollowers = <Following, E, R>(
   seam: FollowerSeam<Following, E, R>,
 ): FollowerSeam<Following, E, R> => {
-  const answers = new Map<string, Map<string, boolean>>();
+  const answers = MutableHashMap.empty<string, MutableHashMap.MutableHashMap<string, boolean>>();
   return {
     ...seam,
     isFollower: (followerId, ownerId) =>
       Effect.suspend(() => {
-        const held = answers.get(followerId)?.get(ownerId);
-        if (held !== undefined) return Effect.succeed(held);
+        const held = Option.flatMap(MutableHashMap.get(answers, followerId), (owners) =>
+          MutableHashMap.get(owners, ownerId),
+        );
+        if (Option.isSome(held)) return Effect.succeed(held.value);
         return Effect.map(seam.isFollower(followerId, ownerId), (answer) => {
-          const owners = answers.get(followerId) ?? new Map<string, boolean>();
-          owners.set(ownerId, answer);
-          answers.set(followerId, owners);
+          const owners = Option.getOrElse(MutableHashMap.get(answers, followerId), () =>
+            MutableHashMap.empty<string, boolean>(),
+          );
+          void MutableHashMap.set(owners, ownerId, answer);
+          void MutableHashMap.set(answers, followerId, owners);
           return answer;
         });
       }),

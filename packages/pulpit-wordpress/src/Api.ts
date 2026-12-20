@@ -1745,6 +1745,15 @@ const cacheControl = (isPublic: boolean, caching?: WordPressCaching): readonly [
 const nodeTags = (type: string, ids: ReadonlyArray<string>): ReadonlyArray<string> =>
   Arr.map(ids, (id) => `node:${type}:${id}`);
 
+const boundNodeTags = (
+  binding: Option.Option<{ readonly type: string }>,
+  nodeIds: ReadonlyArray<string>,
+): ReadonlyArray<string> =>
+  Option.match(binding, {
+    onNone: () => [],
+    onSome: ({ type }) => nodeTags(type, nodeIds),
+  });
+
 const termWires = (related: Related, taxonomy: Taxonomy, itemId: string) =>
   Arr.getSomes(termIdsOf(related, taxonomy, itemId).map((id) => HashMap.get(related.wire, id)));
 
@@ -1820,15 +1829,6 @@ export const defineWordPress = <R, Following = never>(
     config.caching?.collectionEtags === true
       ? tagged(request, true)(response)
       : Effect.succeed(response);
-
-  const boundNodeTags = (
-    binding: Option.Option<{ readonly type: string }>,
-    ids: ReadonlyArray<string>,
-  ): ReadonlyArray<string> =>
-    Option.match(binding, {
-      onNone: () => [],
-      onSome: ({ type }) => nodeTags(type, ids),
-    });
 
   /** The bound taxonomies applying to `type`, in route order. */
   const taxonomiesOf = (
@@ -3190,7 +3190,7 @@ export const defineWordPress = <R, Following = never>(
     id: Option.Option<string>,
     query: Query,
     withEtag: (response: WordPressResponse) => Effect.Effect<WordPressResponse>,
-    withCollectionEtag: (response: WordPressResponse) => Effect.Effect<WordPressResponse>,
+    collectionEtag: (response: WordPressResponse) => Effect.Effect<WordPressResponse>,
   ): Effect.Effect<Option.Option<WordPressResponse>, WpRestError, R> => {
     const taxonomy = Option.flatMap(
       Arr.findFirst(TAXONOMIES, ([routed]) => Option.contains(base, routed)),
@@ -3204,7 +3204,7 @@ export const defineWordPress = <R, Following = never>(
       const [found, binding] = taxonomy.value;
       return Option.match(id, {
         onNone: () =>
-          Effect.asSome(Effect.flatMap(listTerms(found, binding, query), withCollectionEtag)),
+          Effect.asSome(Effect.flatMap(listTerms(found, binding, query), collectionEtag)),
         onSome: (rawId) =>
           ids.mode === "integer" && !/^\d+$/.test(rawId)
             ? Effect.fail(noRoute())
@@ -3215,7 +3215,7 @@ export const defineWordPress = <R, Following = never>(
     }
     if (Option.contains(base, "users") && servesUsers()) {
       return Option.match(id, {
-        onNone: () => Effect.asSome(Effect.flatMap(listUsers(query), withCollectionEtag)),
+        onNone: () => Effect.asSome(Effect.flatMap(listUsers(query), collectionEtag)),
         onSome: (rawId) =>
           authors.ids.mode === "integer" && !/^\d+$/.test(rawId)
             ? Effect.fail(noRoute())

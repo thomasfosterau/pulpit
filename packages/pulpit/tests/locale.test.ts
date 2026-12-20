@@ -246,7 +246,7 @@ const pages = (
       store: InMemoryLeafStore,
     ) => LeafStore<LeafRow, InMemoryFollowing, never, never>;
     readonly followers?: FollowerSeam<InMemoryFollowing, never, never>;
-    readonly preview?: Effect.Effect<Option.Option<string>, never, never>;
+    readonly preview?: Effect.Effect<Option.Option<string>, never>;
   } = {},
 ) => {
   const chain = makeInMemoryVersionChain("pages");
@@ -270,17 +270,13 @@ const pages = (
   };
   const hooked =
     options.hooks === undefined ? base : { ...base, hooks: Effect.succeed(options.hooks) };
+  const publicationConfig = {
+    live: publication.live,
+    facts: publication.facts,
+  };
+  if (options.preview !== undefined) Object.assign(publicationConfig, { preview: options.preview });
   const ops = defineSubtype(
-    options.gated === true
-      ? {
-          ...hooked,
-          publication: {
-            live: publication.live,
-            facts: publication.facts,
-            ...(options.preview === undefined ? {} : { preview: options.preview }),
-          },
-        }
-      : hooked,
+    options.gated === true ? { ...hooked, publication: publicationConfig } : hooked,
   );
   const actAs = <A, E>(who: Viewer, effect: Effect.Effect<A, E>) =>
     Effect.suspend(() => {

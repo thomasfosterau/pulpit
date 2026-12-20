@@ -1520,11 +1520,12 @@ export type _PathLookup = Assert<
 >;
 export type _PathCanonicalOfMany = Assert<
   Equals<
-    PathStore<StoreFailure, Transaction>["canonicalOfMany"],
-    | ((
+    Pick<PathStore<StoreFailure, Transaction>, "canonicalOfMany">,
+    {
+      readonly canonicalOfMany?: (
         nodeIds: ReadonlyArray<string>,
-      ) => Effect.Effect<HashMap.HashMap<string, string>, StoreFailure, Transaction>)
-    | undefined
+      ) => Effect.Effect<HashMap.HashMap<string, string>, StoreFailure, Transaction>;
+    }
   >
 >;
 export type _PathTakenTag = Assert<Equals<PathTaken["_tag"], "PathTaken">>;

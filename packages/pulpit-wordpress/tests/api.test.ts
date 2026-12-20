@@ -409,7 +409,6 @@ const site = (options: SiteOptions = {}) => {
       description: "A site",
       timezone: "Australia/Sydney",
     },
-    ...(options.caching === undefined ? {} : { caching: options.caching }),
     ids: integerIds(nodes),
     viewer: viewerSeam,
     policy,
@@ -463,6 +462,7 @@ const site = (options: SiteOptions = {}) => {
         }),
     },
   };
+  if (options.caching !== undefined) Object.assign(config, { caching: options.caching });
   const api = defineWordPress(
     options.terms === true
       ? {

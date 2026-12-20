@@ -144,10 +144,9 @@ const site = (
               return items.getLocalised(id, locales);
             }),
         };
-  const links = defineLinkList({
-    type: "menu-links",
+  const definition = {
+    type: "menu-links" as const,
     defaultLocale: "en",
-    ...(declared.maxDepth === undefined ? {} : { maxDepth: declared.maxDepth }),
     entries: collection,
     entryLeaf,
     target: (entry: Entry): Option.Option<LinkTarget> =>
@@ -160,7 +159,9 @@ const site = (
             : Option.none(),
     resolve: resolveLocalised(pages, { defaultLocale: "en" }),
     nodes: pages,
-  });
+  };
+  if (declared.maxDepth !== undefined) Object.assign(definition, { maxDepth: declared.maxDepth });
+  const links = defineLinkList(definition);
 
   const actAs = <A, E>(who: Viewer, effect: Effect.Effect<A, E>) =>
     Effect.ensuring(
