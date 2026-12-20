@@ -323,7 +323,7 @@ const fallbackPage = (
  */
 export const makeInMemoryFollowers = (
   table: Iterable<readonly [follower: string, followed: ReadonlyArray<string>]>,
-): FollowerSeam<InMemoryFollowing, never> => {
+): FollowerSeam<InMemoryFollowing, never, never> => {
   const follows = HashMap.fromIterable(table);
   const followedBy = (followerId: string): ReadonlyArray<string> =>
     Option.getOrElse(HashMap.get(follows, followerId), Arr.empty);

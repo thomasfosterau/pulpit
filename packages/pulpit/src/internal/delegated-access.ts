@@ -6,16 +6,17 @@
  * effect-auth reads the viewer from a `Guard` kit's viewer service and the
  * follower and member seams from the context (`IsFollower` / `IsMember`),
  * while the kernel's predicates take the viewer, the `AccessPolicy` and the
- * follower seam as values. The bridge crosses that gap without changing the
- * kernel's signatures:
+ * follower seam as values. The bridge crosses that gap and preserves the
+ * seam's error channel:
  *
  * - a private two-rung ladder (`member` < `private`) and viewer service: an
  *   account is `private` exactly when the policy's `canViewPrivate` admits
  *   it, so effect-auth's `viewPrivate` axis is the kernel's view-private
  *   rung;
- * - the kernel's follower seam, provided per call as effect-auth's
- *   `IsFollower` (and, when it answers `isMember`, `IsMember`) over the
- *   caller's own context, so a seam with requirements still runs in them.
+ * - effect-auth's decision is probed with infallible relationship services to
+ *   discover its questions, the kernel's seam answers those questions over
+ *   the caller's own context, and the decision is rerun with the resolved
+ *   booleans. effect-auth's own services remain infallible.
  *
  * effect-auth's rules then hold for every kernel read: a viewer whose id is
  * empty is anonymous, an unprovided seam fails closed, and
@@ -32,6 +33,7 @@
  * @internal
  */
 import { Guard, Ladder, OwnedAccess, ReferenceAccess } from "@thomasfosterau/effect-auth";
+import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -56,9 +58,9 @@ export interface PrivateRung<A> {
   readonly canViewPrivate: (account: A) => boolean;
 }
 /** @internal */
-export interface Seam<R> {
-  readonly isFollower: (followerId: string, ownerId: string) => Effect.Effect<boolean, never, R>;
-  readonly isMember?: (accountId: string, groupId: string) => Effect.Effect<boolean, never, R>;
+export interface Seam<E, R> {
+  readonly isFollower: (followerId: string, ownerId: string) => Effect.Effect<boolean, E, R>;
+  readonly isMember?: (accountId: string, groupId: string) => Effect.Effect<boolean, E, R>;
 }
 
 /** The bridge's ladder: below and at the kernel's view-private rung. */
@@ -108,56 +110,124 @@ const bridged = <A extends Account>(
     role: policy.canViewPrivate(account) ? "private" : "member",
   }));
 
-/** Run one of effect-auth's read decisions as `viewer`, with the kernel's seam as its follower and member seams. */
-const decide = <A extends Account, R>(
+type Question = readonly [accountId: string, subjectId: string];
+
+const resolvedAnswer = (
+  questions: ReadonlyArray<Question>,
+  answers: ReadonlyArray<boolean>,
+  accountId: string,
+  subjectId: string,
+): boolean => {
+  const index = questions.findIndex(([id, subject]) => id === accountId && subject === subjectId);
+  return index < 0 ? false : (answers[index] ?? false);
+};
+
+const runDecision = <A extends Account>(
   decision: Effect.Effect<boolean, never, BridgedViewer>,
   viewer: Option.Option<A>,
   policy: PrivateRung<A>,
-  seam: Seam<R>,
-): Effect.Effect<boolean, never, R> =>
-  Effect.flatMap(Effect.context<R>(), (context) => {
-    const asViewer = decision.pipe(
-      Effect.provideService(BridgedViewer, bridged(viewer, policy)),
-      Effect.provideService(OwnedAccess.IsFollower, {
-        isFollower: (followerId, ownerId) =>
-          Effect.provideContext(seam.isFollower(followerId, ownerId), context),
-        following: () => OwnedAccess.nobody,
-      }),
+  isFollower: (followerId: string, ownerId: string) => Effect.Effect<boolean>,
+  isMember?: (accountId: string, groupId: string) => Effect.Effect<boolean>,
+) => {
+  const asViewer = decision.pipe(
+    Effect.provideService(BridgedViewer, bridged(viewer, policy)),
+    Effect.provideService(OwnedAccess.IsFollower, {
+      isFollower,
+      following: () => OwnedAccess.nobody,
+    }),
+  );
+  if (isMember === undefined) return asViewer;
+  return Effect.provideService(asViewer, OwnedAccess.IsMember, {
+    isMember,
+    groupsOf: () => OwnedAccess.nobody,
+  });
+};
+
+/** Run one of effect-auth's read decisions as `viewer`, resolving its relationship questions outside effect-auth. */
+const decide = <A extends Account, E, R>(
+  decision: Effect.Effect<boolean, never, BridgedViewer>,
+  viewer: Option.Option<A>,
+  policy: PrivateRung<A>,
+  seam: Seam<E, R>,
+): Effect.Effect<boolean, E, R> =>
+  Effect.gen(function* () {
+    const context = yield* Effect.context<R>();
+    const followerQuestions: Array<Question> = [];
+    const memberQuestions: Array<Question> = [];
+    const isMember = seam.isMember;
+    const allowed = yield* runDecision(
+      decision,
+      viewer,
+      policy,
+      (followerId, ownerId) => {
+        followerQuestions.push([followerId, ownerId]);
+        return Effect.succeed(false);
+      },
+      isMember === undefined
+        ? undefined
+        : (accountId, groupId) => {
+            memberQuestions.push([accountId, groupId]);
+            return Effect.succeed(false);
+          },
     );
-    const { isMember } = seam;
-    if (isMember === undefined) return asViewer;
-    return Effect.provideService(asViewer, OwnedAccess.IsMember, {
-      isMember: (accountId, groupId) =>
-        Effect.provideContext(isMember(accountId, groupId), context),
-      groupsOf: () => OwnedAccess.nobody,
-    });
+    if (
+      allowed ||
+      (Arr.isReadonlyArrayEmpty(followerQuestions) && Arr.isReadonlyArrayEmpty(memberQuestions))
+    ) {
+      return allowed;
+    }
+    const followerAnswers = yield* Effect.forEach(
+      followerQuestions,
+      ([followerId, ownerId]) =>
+        Effect.provideContext(seam.isFollower(followerId, ownerId), context),
+      { concurrency: 1 },
+    );
+    const memberAnswers =
+      isMember === undefined
+        ? []
+        : yield* Effect.forEach(
+            memberQuestions,
+            ([accountId, groupId]) => Effect.provideContext(isMember(accountId, groupId), context),
+            { concurrency: 1 },
+          );
+    return yield* runDecision(
+      decision,
+      viewer,
+      policy,
+      (followerId, ownerId) =>
+        Effect.succeed(resolvedAnswer(followerQuestions, followerAnswers, followerId, ownerId)),
+      isMember === undefined
+        ? undefined
+        : (accountId, groupId) =>
+            Effect.succeed(resolvedAnswer(memberQuestions, memberAnswers, accountId, groupId)),
+    );
   });
 
 /**
  * Whether `viewer` may read an owned row: `OwnedAccess.canView` over the
- * row's facts. Never fails.
+ * row's facts. Fails with the follower or member seam's `E`.
  *
  * @internal
  */
-export const canViewOwnedDelegated = <A extends Account, R>(
+export const canViewOwnedDelegated = <A extends Account, E, R>(
   viewer: Option.Option<A>,
   policy: PrivateRung<A>,
-  seam: Seam<R>,
+  seam: Seam<E, R>,
   row: OwnedAccess.OwnedRow,
-): Effect.Effect<boolean, never, R> => decide(owned.canView(row), viewer, policy, seam);
+): Effect.Effect<boolean, E, R> => decide(owned.canView(row), viewer, policy, seam);
 
 /**
  * Whether `viewer` may read a reference row: `ReferenceAccess.canView` over
- * the row's facts ({@link referenceRowOf}). Never fails.
+ * the row's facts ({@link referenceRowOf}). Fails with the follower or member seam's `E`.
  *
  * @internal
  */
-export const canViewReferenceDelegated = <A extends Account, R>(
+export const canViewReferenceDelegated = <A extends Account, E, R>(
   viewer: Option.Option<A>,
   policy: PrivateRung<A>,
-  seam: Seam<R>,
+  seam: Seam<E, R>,
   row: ReferenceAccess.ReferenceRow,
-): Effect.Effect<boolean, never, R> => decide(reference.canView(row), viewer, policy, seam);
+): Effect.Effect<boolean, E, R> => decide(reference.canView(row), viewer, policy, seam);
 
 /**
  * The facts a reference row is decided from, as effect-auth reads them. A

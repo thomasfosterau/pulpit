@@ -1741,7 +1741,7 @@ declare const socialStore: SocialStore<Subquery, StoreFailure, Transaction>;
 export type _SocialFollowers = Assert<
   Equals<
     ReturnType<typeof socialFollowers<Subquery, StoreFailure, Transaction>>,
-    FollowerSeam<Subquery, Transaction>
+    FollowerSeam<Subquery, StoreFailure, Transaction>
   >
 >;
 export const socialSeam = socialFollowers(socialStore);
@@ -1763,11 +1763,11 @@ declare const membershipStore: MembershipStore<Subquery, StoreFailure, Transacti
 export type _AudienceSeam = Assert<
   Equals<
     ReturnType<typeof audienceSeam<Subquery, StoreFailure, Transaction>>,
-    AudienceSeam<Subquery, Transaction>
+    AudienceSeam<Subquery, StoreFailure, Transaction>
   >
 >;
 // The audience pair spreads into a follower seam, which still type-checks as one.
-export const groupAudience: FollowerSeam<Subquery, Transaction> = {
+export const groupAudience: FollowerSeam<Subquery, StoreFailure, Transaction> = {
   ...socialSeam,
   ...audienceSeam(membershipStore),
 };

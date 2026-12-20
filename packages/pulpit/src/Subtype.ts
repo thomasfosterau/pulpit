@@ -298,9 +298,9 @@ export const viewerFromGuards = <Id, User extends ViewerAccount, Rung extends st
  *
  * @since 0.1.0
  */
-export interface FollowerSeam<Following, R> {
+export interface FollowerSeam<Following, E, R> {
   /** Whether `followerId` follows `ownerId`: the single-row question `canViewOwned` asks. */
-  readonly isFollower: (followerId: string, ownerId: string) => Effect.Effect<boolean, never, R>;
+  readonly isFollower: (followerId: string, ownerId: string) => Effect.Effect<boolean, E, R>;
   /**
    * The owners `followerId` follows, as the list filter's `in` set (a
    * subquery in SQL, never a materialised array).
@@ -312,7 +312,7 @@ export interface FollowerSeam<Following, R> {
    *
    * @since 0.2.0
    */
-  readonly isMember?: (accountId: string, groupId: string) => Effect.Effect<boolean, never, R>;
+  readonly isMember?: (accountId: string, groupId: string) => Effect.Effect<boolean, E, R>;
   /**
    * The groups `accountId` is a member of, as the list filter's `in` set (a
    * subquery in SQL: `select group_id from memberships where account_id =
@@ -329,10 +329,45 @@ export interface FollowerSeam<Following, R> {
  *
  * @since 0.1.0
  */
-export const nobodyFollows = <Following>(nobody: Following): FollowerSeam<Following, never> => ({
+export const nobodyFollows = <Following>(
+  nobody: Following,
+): FollowerSeam<Following, never, never> => ({
   isFollower: () => Effect.succeed(false),
   following: () => nobody,
 });
+
+/**
+ * Adapt a follower seam to fail closed and continue: relationship failures
+ * are logged as warnings and answer `false`, while the list sets pass through.
+ * Applications that want failures to reach their readers should use the seam
+ * directly instead.
+ *
+ * @since 0.4.0
+ */
+export const followersOrNobody = <Following, E, R>(
+  seam: FollowerSeam<Following, E, R>,
+): FollowerSeam<Following, never, R> => {
+  const isMember = seam.isMember;
+  const orFalse = (effect: Effect.Effect<boolean, E, R>, message: string) =>
+    Effect.orElseSucceed(
+      Effect.tapError(effect, (error) => Effect.logWarning(message, error)),
+      () => false,
+    );
+  const adapted = {
+    isFollower: (followerId: string, ownerId: string) =>
+      orFalse(seam.isFollower(followerId, ownerId), "Follower seam failed; answering false"),
+    following: seam.following,
+  };
+  const withMember =
+    isMember === undefined
+      ? adapted
+      : {
+          ...adapted,
+          isMember: (accountId: string, groupId: string) =>
+            orFalse(isMember(accountId, groupId), "Member seam failed; answering false"),
+        };
+  return seam.groups === undefined ? withMember : { ...withMember, groups: seam.groups };
+};
 
 // ── Errors ────────────────────────────────────────────────────────────
 
@@ -435,7 +470,7 @@ export type ReadScope<Following> =
 /** A signed-in account's member scope; `groups` only when the seam answers it, so its absence is the key's. */
 const memberScope = <Following>(
   userId: string,
-  seam: FollowerSeam<Following, unknown>,
+  seam: FollowerSeam<Following, unknown, unknown>,
 ): ReadScope<Following> => {
   const following = seam.following(userId);
   if (seam.groups === undefined) return { kind: "member", userId, following };
@@ -454,7 +489,7 @@ const memberScope = <Following>(
 export const readScopeFor = <Following>(
   viewer: Viewer,
   policy: AccessPolicy,
-  followers: FollowerSeam<Following, unknown>,
+  followers: FollowerSeam<Following, unknown, unknown>,
 ): ReadScope<Following> => {
   const scope = readScopeDelegated(viewer, policy);
   return scope.kind === "member" ? memberScope(scope.userId, followers) : { kind: scope.kind };
@@ -497,8 +532,8 @@ export interface OwnedFacts {
  * `draft: true` narrows whatever `visibility` allows down to the owner and
  * the rung — a `public` draft is exactly as hidden as a `private` one — and
  * so does `unapproved: true` on a moderated leaf (a `pending` or `rejected`
- * row reads only to its author and the rung). Never
- * fails; callers turn `false` into {@link NodeNotFound}.
+ * row reads only to its author and the rung). Fails with the follower or
+ * member seam's `E`; callers turn `false` into {@link NodeNotFound}.
  *
  * `defineSubtype`'s `get` / `getMany` and `./Edges`' `canViewEndpoint`
  * apply the same predicate to the row they read. There, an owner column
@@ -513,12 +548,12 @@ export interface OwnedFacts {
  *
  * @since 0.1.0
  */
-export const canViewOwned = <R>(
+export const canViewOwned = <E, R>(
   viewer: Viewer,
   policy: AccessPolicy,
-  followers: FollowerSeam<unknown, R>,
+  followers: FollowerSeam<unknown, E, R>,
   row: OwnedFacts,
-): Effect.Effect<boolean, never, R> =>
+): Effect.Effect<boolean, E, R> =>
   canViewOwnedRow(viewer, policy, followers, {
     ...row,
     ownerId: Option.liftPredicate(row.ownerId, Str.isNonEmpty),
@@ -709,7 +744,7 @@ export const referencePrivacyFilter = <Following>(
   viewColumns: HashSet.HashSet<string>,
   followersArm: Option.Option<{
     readonly access: Extract<LeafAccess, { kind: "reference" }>;
-    readonly followers: FollowerSeam<Following, unknown>;
+    readonly followers: FollowerSeam<Following, unknown, unknown>;
   }> = Option.none(),
 ): ListFilter<Following> =>
   Option.match(followersArm, {
@@ -1620,7 +1655,7 @@ export interface SubtypeDefinition<Row extends LeafRow, Resource, Following, E, 
   /** The application's role axes. */
   readonly policy: AccessPolicy;
   /** The follower seam; {@link nobodyFollows} when the runtime provides none. */
-  readonly followers: FollowerSeam<Following, R>;
+  readonly followers: FollowerSeam<Following, E, R>;
   /** Shape a view row into the resource (sync; links resolved by the caller's mapper). */
   readonly toResource: (row: Row) => Resource;
   /**
@@ -2075,7 +2110,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
    * `referencePrivacyFilter` lists. The reference arm is one
    * shared predicate with `./Edges`' `canViewEndpoint`.
    */
-  const rowVisible = (viewer: Viewer, row: Row): Effect.Effect<boolean, never, R> => {
+  const rowVisible = (viewer: Viewer, row: Row): Effect.Effect<boolean, E, R> => {
     if (access.kind === "reference") {
       return canViewReferenceRow(access, leaves.columns, viewer, policy, followers, row);
     }
@@ -2084,7 +2119,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
       : Effect.succeed(false);
   };
 
-  const visible = (viewer: Viewer, row: Row): Effect.Effect<boolean, never, R> =>
+  const visible = (viewer: Viewer, row: Row): Effect.Effect<boolean, E, R> =>
     row.action === "delete" && !Option.exists(knownViewer(viewer), policy.canViewDeleted)
       ? Effect.succeed(false)
       : rowVisible(viewer, row);
@@ -2644,7 +2679,7 @@ export const searchScopeFilter = <Following>(
     readonly access: LeafAccess;
     readonly columns: HashSet.HashSet<string>;
     readonly policy: AccessPolicy;
-    readonly followers: FollowerSeam<Following, unknown>;
+    readonly followers: FollowerSeam<Following, unknown, unknown>;
   },
   viewer: Viewer,
   request: Pick<ListRequest<Following>, "includeDeleted" | "where">,

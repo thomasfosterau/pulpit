@@ -304,8 +304,8 @@ const liveFilter = <Following>(): ListFilter<Following> =>
  * predicate `defineSubtype`'s `get` runs); an owned node through
  * `canViewOwned`'s predicate, where an owner column holding no string reads
  * as no owner, matching no viewer and never asked of the follower seam. An
- * owned declaration naming a column the view lacks reads nothing. Never
- * fails.
+ * owned declaration naming a column the view lacks reads nothing. Fails with
+ * the follower or member seam's `E`.
  *
  * @since 0.1.0
  */
@@ -313,9 +313,9 @@ export const canViewEndpoint = <E, R>(
   end: EdgeEnd<E, R>,
   viewer: Viewer,
   policy: AccessPolicy,
-  followers: FollowerSeam<unknown, R>,
+  followers: FollowerSeam<unknown, E, R>,
   node: Option.Option<LeafRow>,
-): Effect.Effect<boolean, never, R> => {
+): Effect.Effect<boolean, E, R> => {
   if (Option.isNone(node)) return Effect.succeed(false);
   if (!isLive(node.value) && !Option.exists(knownViewer(viewer), policy.canViewDeleted)) {
     return Effect.succeed(false);
@@ -344,7 +344,7 @@ export const endpointFilter = <Following, E, R>(
   ends: EdgeEnds<E, R>,
   viewer: Viewer,
   policy: AccessPolicy,
-  followers: FollowerSeam<Following, unknown>,
+  followers: FollowerSeam<Following, unknown, unknown>,
 ): ListFilter<Following> => {
   const scope = readScopeFor(viewer, policy, followers);
   const lifecycle = Option.exists(knownViewer(viewer), policy.canViewDeleted)
@@ -558,7 +558,7 @@ export interface EdgeDefinition<Create, Row extends EdgeRow, Resource, Following
   /** The application's role axes. */
   readonly policy: AccessPolicy;
   /** The follower seam the owned ends read; `nobodyFollows` when the runtime provides none. */
-  readonly followers: FollowerSeam<Following, R>;
+  readonly followers: FollowerSeam<Following, E, R>;
   /** The edge's column values from the create input; each end's column must hold its node id. */
   readonly values: (input: Create) => EdgeValues;
   /** Shape a stored edge into the resource. */

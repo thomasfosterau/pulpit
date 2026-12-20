@@ -161,18 +161,19 @@ export const referenceListFilter = <Following>(
  * viewer and the seam is never asked about it. A
  * viewer whose id is empty reads as anonymous. Anything
  * else is hidden, which the caller answers as `NodeNotFound`
- * (`SEC-AUTH-ENUM-001`). The soft-delete axis is the caller's. Never fails.
+ * (`SEC-AUTH-ENUM-001`). The soft-delete axis is the caller's. Fails with the
+ * follower or member seam's `E`.
  *
  * @internal
  */
-export const canViewReferenceRow = <A extends Account, R>(
+export const canViewReferenceRow = <A extends Account, E, R>(
   access: ReferenceColumns,
   viewColumns: HashSet.HashSet<string>,
   viewer: Option.Option<A>,
   policy: PrivateRung<A>,
-  followers: Seam<R>,
+  followers: Seam<E, R>,
   row: { readonly [column: string]: ColumnValue },
-): Effect.Effect<boolean, never, R> =>
+): Effect.Effect<boolean, E, R> =>
   canViewReferenceDelegated(
     viewer,
     policy,

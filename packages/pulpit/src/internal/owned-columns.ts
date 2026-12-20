@@ -136,17 +136,17 @@ export const ownedFacts = (
  * viewer's id matches it and the follower seam is never asked about it: it
  * is visible only when it is `public`, not a draft and not unapproved, or to
  * the view-private rung, as `ownedListFilter` lists it
- * (`SEC-AUTH-ENUM-001`). A viewer whose id is empty reads as anonymous
- *. Never fails.
+ * (`SEC-AUTH-ENUM-001`). A viewer whose id is empty reads as anonymous.
+ * Fails with the follower or member seam's `E`.
  *
  * @internal
  */
-export const canViewOwnedRow = <A extends Account, R>(
+export const canViewOwnedRow = <A extends Account, E, R>(
   viewer: Option.Option<A>,
   policy: PrivateRung<A>,
-  followers: Seam<R>,
+  followers: Seam<E, R>,
   row: OwnedRowFacts,
-): Effect.Effect<boolean, never, R> =>
+): Effect.Effect<boolean, E, R> =>
   canViewOwnedDelegated(viewer, policy, followers, {
     ownerId: row.ownerId,
     visibility: row.visibility,

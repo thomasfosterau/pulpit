@@ -126,8 +126,13 @@ export const testDatabase = (options: { readonly connections?: number } = {}) =>
   const exec = <A, E>(effect: Effect.Effect<A, E, Db | SqlClient.SqlClient>) =>
     Effect.orDie(transact(effect));
 
+  /** Run `effect` on the runtime's client without opening a transaction or remapping its errors. */
+  const direct = <A, E>(effect: Effect.Effect<A, E, Db | SqlClient.SqlClient>) =>
+    Effect.flatMap(runtime.contextEffect, (context) => Effect.provide(effect, context));
+
   return {
     transact,
+    direct,
     exec,
     /** `transact`'s exit, as a promise, for the kernel's conformance suites. */
     runPromise: <A, E>(effect: Effect.Effect<A, E, Db | SqlClient.SqlClient>) =>

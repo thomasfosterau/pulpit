@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
+import * as SqlError from "effect/sql/SqlError";
 import * as Str from "effect/String";
 import { beforeAll, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
@@ -27,7 +28,7 @@ import { loose } from "../../src/internal/client.ts";
 import { testDatabase, truncate } from "../fixtures/database.ts";
 import { Db, accounts, relationships } from "../fixtures/tree.ts";
 
-const { transact: run } = testDatabase();
+const { transact: run, direct } = testDatabase();
 
 const store = makeSocialStore({ table: relationships, client: Db });
 const memory = makeInMemorySocialStore();
@@ -283,6 +284,19 @@ describe("beyond the in-memory fake", () => {
         }),
       );
       expect(yield* stored()).toEqual([]);
+    }),
+  );
+
+  it.live("isFollowing propagates a database failure", () =>
+    Effect.gen(function* () {
+      yield* run(
+        Effect.gen(function* () {
+          const db = yield* Db;
+          return yield* db.sql`DROP TABLE pulpit_test.relationship CASCADE`;
+        }),
+      );
+      const error = yield* direct(Effect.flip(store.isFollowing("ana", "ben")));
+      expect(SqlError.isSqlError(error)).toBe(true);
     }),
   );
 });

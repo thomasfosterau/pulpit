@@ -148,7 +148,7 @@ const answerOf = <E extends { readonly _tag: string }>(
   );
 
 /** `follower` follows `member`; nobody else follows anybody. */
-const follows: FollowerSeam<Following, never> = {
+const follows: FollowerSeam<Following, never, never> = {
   isFollower: (followerId, ownerId) =>
     Effect.succeed(followerId === follower.id && ownerId === member.id),
   following: (followerId) =>
@@ -685,7 +685,7 @@ const readings = (
   end: EdgeEnd<never, never>,
   viewer: Viewer,
   rows: ReadonlyArray<LeafRow>,
-  followers: FollowerSeam<Following, never> = follows,
+  followers: FollowerSeam<Following, never, never> = follows,
   policy: AccessPolicy = gardeneriaPolicy,
 ) =>
   Effect.forEach(
@@ -820,7 +820,7 @@ describe("EDGE-001: the endpoint filter never disagrees with the endpoint predic
   describe("a reference end whose leaf declares a followers column", () => {
     /** The seam's questions, recorded: a non-string column value must never reach it. */
     const asked: Array<string> = [];
-    const recording: FollowerSeam<Following, never> = {
+    const recording: FollowerSeam<Following, never, never> = {
       isFollower: (followerId, ownerId) =>
         Effect.sync(() => {
           asked.push(ownerId);
@@ -1108,7 +1108,7 @@ describe("EDGE-001: the endpoint filter never disagrees with the endpoint predic
     const accounts = strings.map((id): ViewerAccount => ({ id, role: "user" }));
     /** A seam under which each of them follows all of those ids, recording what it is asked. */
     const asked: Array<string> = [];
-    const fans: FollowerSeam<Following, never> = {
+    const fans: FollowerSeam<Following, never, never> = {
       isFollower: (followerId, ownerId) =>
         Effect.sync(() => {
           asked.push(ownerId);
@@ -2719,7 +2719,7 @@ const isLive = (row: LeafRow) => row.action !== "delete";
 
 describe("EDGE-001: a `group` end reads to its group's members, filter and predicate alike", () => {
   /** `follower` is a member of `g-1`; nobody belongs to anything else. */
-  const audience: FollowerSeam<Following, never> = {
+  const audience: FollowerSeam<Following, never, never> = {
     ...follows,
     isMember: (accountId, groupId) =>
       Effect.succeed(accountId === follower.id && groupId === "g-1"),
@@ -2856,7 +2856,7 @@ describe("EDGE-001: a `group` end reads to its group's members, filter and predi
 
 describe("EDGE-001: a pending group invitation opens no `group` end", () => {
   const memberships = makeInMemoryMembershipStore();
-  const seam: FollowerSeam<Following, never> = { ...follows, ...audienceSeam(memberships) };
+  const seam: FollowerSeam<Following, never, never> = { ...follows, ...audienceSeam(memberships) };
   const end: EdgeEnd<never, never> = {
     column: "entryId",
     type: "entries",

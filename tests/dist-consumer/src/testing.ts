@@ -64,7 +64,7 @@ type Satisfies<A, B> = [A] extends [B] ? true : false;
 
 export type _Following = Assert<Equals<InMemoryFollowing, HashSet.HashSet<string>>>;
 export type _Followers = Assert<
-  Equals<ReturnType<typeof makeInMemoryFollowers>, FollowerSeam<InMemoryFollowing, never>>
+  Equals<ReturnType<typeof makeInMemoryFollowers>, FollowerSeam<InMemoryFollowing, never, never>>
 >;
 
 // ── the version chain ────────────────────────────────────────────────────

@@ -134,8 +134,8 @@ const decodeRoles = Schema.decodeUnknownEffect(
  *   'pending' RETURNING`: a direct add activates a pending invitation, and an
  *   active row is untouched.
  * - `setRole` is `UPDATE … WHERE … AND role <> $role RETURNING`, `remove`
- *   `DELETE … RETURNING`, `roleOf` one row's role, `isMember` an `EXISTS` (a
- *   failure reads as `false`, failing closed), all over active rows.
+ *   `DELETE … RETURNING`, `roleOf` one row's role, `isMember` an `EXISTS`, all
+ *   over active rows; membership failures reach the caller as `StoreError`.
  * - `list` and `invitations` are one page `ORDER BY at`, then the other key,
  *   with the window total by default (a page past the end counts the rows
  *   instead), or one extra row and `more` with `total: false`.
@@ -278,8 +278,7 @@ export const makeMembershipStore = <I>(config: {
           .returning({ role: table.role });
         return gone.length;
       }),
-    isMember: (accountId, groupId) =>
-      Effect.orElseSucceed(Effect.map(roleOf(groupId, accountId), Option.isSome), () => false),
+    isMember: (accountId, groupId) => Effect.map(roleOf(groupId, accountId), Option.isSome),
     groupsOf: (accountId) =>
       unbound
         .select({ groupId: table.groupId })
