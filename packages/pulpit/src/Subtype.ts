@@ -1488,11 +1488,13 @@ const runBeforeLocales = <E, R>(
   );
 
 const handleAfterFailure = (
-  policy: "log" | "defect" | undefined,
+  policy: Option.Option<"log" | "defect">,
   name: string,
   cause: Cause.Cause<unknown>,
 ) =>
-  policy === "defect" ? Effect.die(Cause.squash(cause)) : Effect.logError(`${name} failed`, cause);
+  Option.exists(policy, (value) => value === "defect")
+    ? Effect.die(Cause.squash(cause))
+    : Effect.logError(`${name} failed`, cause);
 
 /** Run the after hooks in order, each failure handed to the policy, never to the write. */
 const runAfter = <Resource, E, R>(
@@ -1505,7 +1507,11 @@ const runAfter = <Resource, E, R>(
       hook.run(event).pipe(
         Effect.withSpan(`${event.type}.after.${hook.name}`),
         Effect.catchCause((cause) =>
-          handleAfterFailure(hooks.afterFailure, `${event.type}.after.${hook.name}`, cause),
+          handleAfterFailure(
+            Option.fromUndefinedOr(hooks.afterFailure),
+            `${event.type}.after.${hook.name}`,
+            cause,
+          ),
         ),
       ),
     { concurrency: 1, discard: true },
@@ -2962,7 +2968,11 @@ export const subtypeHandlers = <Resource, E, R>(
             .delete(id, version)
             .pipe(
               Effect.catchCause((cause) =>
-                handleAfterFailure(hooks.afterFailure, `${ops.type}.after.cache`, cause),
+                handleAfterFailure(
+                  Option.fromUndefinedOr(hooks.afterFailure),
+                  `${ops.type}.after.cache`,
+                  cause,
+                ),
               ),
             ),
         ),
