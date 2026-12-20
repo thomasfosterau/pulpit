@@ -240,7 +240,7 @@ export const readsOver = <I>(leaf: string, client: ClientKey<I>) => {
           Effect.die(
             new VersionTreeError({ message: "pulpit-pg: distinct values have no value column" }),
           ),
-        onSome: (column) => Effect.succeed(column),
+        onSome: (selected) => Effect.succeed(selected),
       });
       if (query.total === false) {
         const rows = yield* loose(db)

@@ -2174,20 +2174,24 @@ export const defineWordPress = <R, Following = never>(
     wireId: WireId,
     profile: Author,
     context: "embed" | "view" = "embed",
-  ): Schema.JsonObject => ({
-    id: wireId,
-    name: profile.name,
-    url: profile.url,
-    description: profile.description,
-    link: `${site.url}/?author=${wireId}`,
-    slug: profile.slug,
-    avatar_urls: profile.avatarUrls,
-    ...(context === "view" ? { meta: [] } : {}),
-    _links: {
-      self: [{ href: restUrl(`/wp/v2/users/${wireId}`), targetHints: { allow: ["GET"] } }],
-      collection: [{ href: restUrl("/wp/v2/users") }],
-    },
-  });
+  ): Schema.JsonObject => {
+    const body: Schema.JsonObject = {
+      id: wireId,
+      name: profile.name,
+      url: profile.url,
+      description: profile.description,
+      link: `${site.url}/?author=${wireId}`,
+      slug: profile.slug,
+      avatar_urls: profile.avatarUrls,
+    };
+    if (context === "view") Object.assign(body, { meta: [] });
+    return Object.assign(body, {
+      _links: {
+        self: [{ href: restUrl(`/wp/v2/users/${wireId}`), targetHints: { allow: ["GET"] } }],
+        collection: [{ href: restUrl("/wp/v2/users") }],
+      },
+    });
+  };
 
   /**
    * One term on the wire, in `view` or `embed` context. `parent` is the

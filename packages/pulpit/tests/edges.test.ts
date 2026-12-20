@@ -532,7 +532,7 @@ const observationsAndDisorders = () => {
   disorders.put(node("chlorosis", {}));
   /** The observation's owner, or moderator+ (gardeneria's `requireObservationWriterE`). */
   const observationWriter: EdgeWriteGate<never, never> = ({ viewer, policy, edge }) => {
-    const id = textOf(edge["observationId"]);
+    const id = textOf(edge["observationId"] ?? null);
     return requireWriter(
       ownedAccess(),
       viewer,
@@ -1280,7 +1280,9 @@ const everyPair = () =>
     /** The pair an edge joins, as `subject/entry`. */
     const pairOf = (id: string) => {
       const row = links.edges.rows().find((candidate) => candidate.id === id);
-      return row === undefined ? "none" : `${textOf(row["subjectId"])}/${textOf(row["entryId"])}`;
+      return row === undefined
+        ? "none"
+        : `${textOf(row["subjectId"] ?? null)}/${textOf(row["entryId"] ?? null)}`;
     };
     return { ends, subjects, entries, pairOf, ...links };
   });
@@ -1297,10 +1299,10 @@ describe("EDGE-001: an edge is readable only if every end is", () => {
             Effect.map(
               Effect.all(
                 [
-                  Effect.flatMap(subjects.get(textOf(row["subjectId"])), (found) =>
+                  Effect.flatMap(subjects.get(textOf(row["subjectId"] ?? null)), (found) =>
                     canViewEndpoint(ends.subject, viewer, gardeneriaPolicy, follows, found),
                   ),
-                  Effect.flatMap(entries.get(textOf(row["entryId"])), (found) =>
+                  Effect.flatMap(entries.get(textOf(row["entryId"] ?? null)), (found) =>
                     canViewEndpoint(ends.entry, viewer, gardeneriaPolicy, follows, found),
                   ),
                 ],

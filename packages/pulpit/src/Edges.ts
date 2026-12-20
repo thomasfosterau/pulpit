@@ -126,7 +126,7 @@ import {
 import { NodeNotFound, type ColumnValue } from "./VersionChain.ts";
 
 /** A column value as text for an error: a string as itself, anything else formatted (never `[object Object]`). */
-const columnText = (value: unknown): string =>
+const columnText = (value: ColumnValue): string =>
   P.isString(value) ? value : Formatter.format(value);
 
 // ── Errors ────────────────────────────────────────────────────────────
@@ -1032,7 +1032,9 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, Following, 
         Effect.flatMap(liveNode(end, viewer, values), (node) =>
           Option.match(node, {
             onNone: () =>
-              Effect.fail(new NodeNotFound({ type: end.type, id: columnText(values[end.column]) })),
+              Effect.fail(
+                new NodeNotFound({ type: end.type, id: columnText(values[end.column] ?? null) }),
+              ),
             onSome: (row) => Effect.succeed({ alias, end, nodeId: row.id }),
           }),
         ),
