@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import { blobKey, type ContentHash } from "../Blobs.ts";
+import type { CacheEvictionFailed } from "../Cache.ts";
 import type { PurgeDefinition, PurgeReport } from "../Purge.ts";
 import { NodeNotFound } from "../VersionChain.ts";
 
@@ -22,7 +23,8 @@ import { NodeNotFound } from "../VersionChain.ts";
  * which of its bytes nothing else references; once `transact` has returned,
  * evict the cache and delete those bytes. Fails `NodeNotFound` when `id` has
  * no chain. {@link definePurge} runs it behind the purge rung and
- * `./Erasure` behind the erasure rung; nothing else may call it.
+ * `./Erasure` behind the erasure rung; nothing else may call it. A failed
+ * post-commit cache eviction fails `CacheEvictionFailed`.
  *
  * @internal
  */
@@ -33,7 +35,7 @@ export const purgeNode =
       "type" | "chain" | "store" | "transact" | "blobs" | "cache"
     >,
   ) =>
-  (id: string): Effect.Effect<PurgeReport, NodeNotFound | E, R> => {
+  (id: string): Effect.Effect<PurgeReport, NodeNotFound | CacheEvictionFailed | E, R> => {
     const { type, chain, store, transact } = definition;
     /** The erasure, in the caller's transaction: what it deleted and which bytes it freed. */
     const erase = Effect.fnUntraced(function* (nodeId: string) {

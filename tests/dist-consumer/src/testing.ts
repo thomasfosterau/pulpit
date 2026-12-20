@@ -14,6 +14,7 @@ import type * as HashMap from "effect/HashMap";
 import type * as HashSet from "effect/HashSet";
 import type * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";
+import type { CacheEvictionFailed } from "@thomasfosterau/pulpit/Cache";
 import { canonicalText, type DocumentStore } from "@thomasfosterau/pulpit/Documents";
 import type { EdgeRow, EdgeStore, EdgeValues, EndpointView } from "@thomasfosterau/pulpit/Edges";
 import type { ListFilter } from "@thomasfosterau/pulpit/Filter";
@@ -200,13 +201,18 @@ export type _MakeResourceCache = Assert<
 export type _CacheSet = Assert<
   Equals<
     ResourceCacheSeam<CachedPost, never>["set"],
-    (id: string, resource: CachedPost, version: bigint, locale?: string) => Effect.Effect<void>
+    (
+      id: string,
+      resource: CachedPost,
+      version: bigint,
+      locale?: string,
+    ) => Effect.Effect<void, CacheEvictionFailed>
   >
 >;
 export type _CacheDelete = Assert<
   Equals<
     ResourceCacheSeam<CachedPost, never>["delete"],
-    (id: string, version: bigint) => Effect.Effect<void>
+    (id: string, version: bigint) => Effect.Effect<void, CacheEvictionFailed>
   >
 >;
 export type _CacheGet = Assert<

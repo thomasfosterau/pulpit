@@ -53,6 +53,7 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { BlobStore, ContentHash } from "./Blobs.ts";
+import type { CacheEvictionFailed } from "./Cache.ts";
 import { purgeNode } from "./internal/purge-node.ts";
 import type { DocumentHash } from "./Documents.ts";
 import {
@@ -154,11 +155,16 @@ export interface PurgeOps<E, R> {
   /**
    * Erase node `id`. Fails `Unauthorized` when anonymous and `Forbidden`
    * below the purge rung, for every id alike; at the rung, `NodeNotFound`
-   * when `id` has no chain.
+   * when `id` has no chain, and {@link CacheEvictionFailed} when its
+   * post-commit cache eviction fails.
    */
   readonly purge: (
     id: string,
-  ) => Effect.Effect<PurgeReport, Unauthorized | Forbidden | NodeNotFound | E, R>;
+  ) => Effect.Effect<
+    PurgeReport,
+    Unauthorized | Forbidden | NodeNotFound | CacheEvictionFailed | E,
+    R
+  >;
 }
 
 /**

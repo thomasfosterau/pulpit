@@ -109,6 +109,7 @@ import * as Str from "effect/String";
 import * as Schema from "effect/Schema";
 import { Guard, type Ladder } from "@thomasfosterau/effect-auth";
 import { ResourceHandlers, type Assemble, type Handlers } from "@thomasfosterau/effect-jsonapi";
+import type { CacheEvictionFailed } from "./Cache.ts";
 import type { Visibility } from "./Content.ts";
 import {
   always,
@@ -1500,6 +1501,15 @@ const runBeforeLocales = <E, R>(
             .pipe(Effect.withSpan(`${event.type}.before.${hook.name}.locales`)),
   );
 
+const handleAfterFailure = (
+  policy: Option.Option<"log" | "defect">,
+  name: string,
+  cause: Cause.Cause<unknown>,
+) =>
+  Option.exists(policy, (value) => value === "defect")
+    ? Effect.die(Cause.squash(cause))
+    : Effect.logError(`${name} failed`, cause);
+
 /** Run the after hooks in order, each failure handed to the policy, never to the write. */
 const runAfter = <Resource, E, R>(
   hooks: LifecycleHooks<Resource, E, R>,
@@ -1511,9 +1521,11 @@ const runAfter = <Resource, E, R>(
       hook.run(event).pipe(
         Effect.withSpan(`${event.type}.after.${hook.name}`),
         Effect.catchCause((cause) =>
-          hooks.afterFailure === "defect"
-            ? Effect.die(Cause.squash(cause))
-            : Effect.logError(`${event.type}.after.${hook.name} failed`, cause),
+          handleAfterFailure(
+            Option.fromUndefinedOr(hooks.afterFailure),
+            `${event.type}.after.${hook.name}`,
+            cause,
+          ),
         ),
       ),
     { concurrency: 1, discard: true },
@@ -2769,19 +2781,22 @@ export interface ResourceCacheSeam<Resource, R> {
    * version the cache holds for `id`; the cache refuses (and evicts at
    * `version`) one that isn't serveable. On a localised leaf `locale`
    * names the entry's locale (since 0.2.0); absent, the id's one entry.
-   * Never fails.
+   * A serveable fill is best-effort; evicting a refused resource can fail
+   * {@link CacheEvictionFailed}.
    */
   readonly set: (
     id: string,
     resource: Resource,
     version: bigint,
     locale?: string,
-  ) => Effect.Effect<void, never, R>;
+  ) => Effect.Effect<void, CacheEvictionFailed, R>;
   /**
    * Evict the resource as of `version`, which a later `set` must reach to
-   * cache it again, every locale's entry of the id included. Never fails.
+   * cache it again, every locale's entry of the id included. It can fail
+   * {@link CacheEvictionFailed}; callers must not treat that as a successful
+   * eviction.
    */
-  readonly delete: (id: string, version: bigint) => Effect.Effect<void, never, R>;
+  readonly delete: (id: string, version: bigint) => Effect.Effect<void, CacheEvictionFailed, R>;
 }
 
 /**
@@ -2789,13 +2804,15 @@ export interface ResourceCacheSeam<Resource, R> {
  * whose writer re-read the resource sets it, and any other (a `delete`, or a
  * write whose re-read failed or no longer shows the row) evicts it
  * (`CACHE-AUTH-005`). {@link subtypeHandlers} runs it first, before the
- * leaf's own after hooks, whenever its config has a cache. Never fails.
+ * leaf's own after hooks, whenever its config has a cache. Its failures reach
+ * the hooks' `afterFailure` policy; a cache-fronted leaf should choose
+ * `"defect"` so the client or job retries a failed eviction.
  *
  * @since 0.1.0
  */
 export const cacheWriteThrough = <Resource, R>(
   cache: ResourceCacheSeam<Resource, R>,
-): AfterWriteHook<Resource, never, R> => ({
+): AfterWriteHook<Resource, CacheEvictionFailed, R> => ({
   name: "cache",
   run: ({ write, resource }) =>
     Option.match(resource, {
@@ -2976,7 +2993,20 @@ export const subtypeHandlers = <Resource, E, R>(
   const evict = ({ id, version }: ChainWrite) =>
     Option.match(config.cache, {
       onNone: () => Effect.void,
-      onSome: (cache) => cache.delete(id, version),
+      onSome: (cache) =>
+        Effect.flatMap(ops.hooks, (hooks) =>
+          cache
+            .delete(id, version)
+            .pipe(
+              Effect.catchCause((cause) =>
+                handleAfterFailure(
+                  Option.fromUndefinedOr(hooks.afterFailure),
+                  `${ops.type}.after.cache`,
+                  cause,
+                ),
+              ),
+            ),
+        ),
     });
 
   // A write runs under `uninterruptibleMask`: the chain write (inside
@@ -3020,7 +3050,9 @@ export const subtypeHandlers = <Resource, E, R>(
    * given the resource as an anonymous reader gets it (the live version),
    * or evicts (`CACHE-AUTH-005`).
    */
-  const cacheHook = (cache: ResourceCacheSeam<Resource, R>): AfterWriteHook<Resource, never, R> =>
+  const cacheHook = (
+    cache: ResourceCacheSeam<Resource, R>,
+  ): AfterWriteHook<Resource, CacheEvictionFailed, R> =>
     Option.isNone(ops.publication)
       ? cacheWriteThrough(cache)
       : {
@@ -3040,7 +3072,7 @@ export const subtypeHandlers = <Resource, E, R>(
    */
   const evictHook = (
     cache: ResourceCacheSeam<Resource, R>,
-  ): AfterWriteHook<Resource, never, R> => ({
+  ): AfterWriteHook<Resource, CacheEvictionFailed, R> => ({
     name: "cache",
     run: ({ write }) => cache.delete(write.id, write.version),
   });
@@ -3052,7 +3084,7 @@ export const subtypeHandlers = <Resource, E, R>(
    */
   const after = (event: AfterWriteEvent<Resource>) =>
     Effect.flatMap(Effect.zip(ops.hooks, config.inTransaction), ([hooks, nested]) =>
-      runAfter(
+      runAfter<Resource, E | CacheEvictionFailed, R>(
         {
           ...hooks,
           after: [

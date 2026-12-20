@@ -2,9 +2,9 @@
  * The reference resource cache: compare-on-set over a
  * versioned KV (a late write-through below a newer version or an eviction
  * never re-caches), serveability checked on both the write and
- * the read (`CACHE-AUTH-005`), decode-or-evict, the TTL backstop, a KV
- * failure read as a miss, and the cache driving `subtypeHandlers`'
- * write-through.
+ * the read (`CACHE-AUTH-005`), decode-or-evict, the TTL backstop, best-effort
+ * fills and reads, typed eviction failures, and the cache driving
+ * `subtypeHandlers`' write-through.
  *
  * @module tests/cache
  */
@@ -13,10 +13,11 @@ import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { makeResourceCache, type VersionedKv } from "../src/Cache.ts";
+import { CacheEvictionFailed, makeResourceCache, type VersionedKv } from "../src/Cache.ts";
 import { defineSubtype, ownedAccess, subtypeHandlers, type LeafRow } from "../src/Subtype.ts";
 import {
   makeInMemoryVersionChain,
@@ -59,6 +60,25 @@ const setup = (
     },
   };
 };
+
+const failTombstones = (
+  kv: VersionedKv<string, never>,
+  onTombstone: () => void,
+): VersionedKv<string, never> => ({
+  get: kv.get,
+  putIfNotBehind: (key, entry, ttlSeconds) =>
+    Option.isNone(entry.value)
+      ? Effect.andThen(Effect.sync(onTombstone), Effect.fail("kv down"))
+      : kv.putIfNotBehind(key, entry, ttlSeconds),
+});
+
+const evictionFailure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(Effect.flip(effect));
+    yield* Effect.yieldNow;
+    yield* TestClock.adjust("1 second");
+    return yield* Fiber.join(fiber);
+  });
 
 describe("makeResourceCache — compare-on-set", () => {
   it.effect("caches a serveable resource and serves it back", () =>
@@ -206,16 +226,78 @@ describe("makeResourceCache — decode, TTL and failures", () => {
     }),
   );
 
-  it.effect("never fails: a KV failure reads as a miss and skips the write", () =>
+  it.effect("keeps value fills and reads best-effort when the KV fails", () =>
     Effect.gen(function* () {
+      let writes = 0;
       const broken: VersionedKv<string, never> = {
         get: () => Effect.fail("kv down"),
-        putIfNotBehind: () => Effect.fail("kv down"),
+        putIfNotBehind: () =>
+          Effect.andThen(
+            Effect.sync(() => {
+              writes += 1;
+            }),
+            Effect.fail("kv down"),
+          ),
       };
       const { cache } = setup({ kv: broken });
       yield* cache.set("p-1", post("public"), 1n);
-      yield* cache.delete("p-1", 2n);
+      expect(writes).toBe(1);
       expect(yield* cache.get("p-1")).toEqual(Option.none());
+    }),
+  );
+
+  it.effect("surfaces a failed delete as CacheEvictionFailed after three retries", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const memory = makeInMemoryVersionedKv();
+      const { cache } = setup({
+        kv: failTombstones(memory, () => {
+          attempts += 1;
+        }),
+      });
+      yield* cache.set("p-1", post("public"), 1n);
+      expect(yield* cache.get("p-1")).toEqual(Option.some(post("public")));
+      const error = yield* evictionFailure(cache.delete("p-1", 2n));
+      expect(error).toBeInstanceOf(CacheEvictionFailed);
+      expect(error).toMatchObject({
+        _tag: "CacheEvictionFailed",
+        key: "posts:v1:p-1",
+        version: 2n,
+        cause: "kv down",
+      });
+      expect(attempts).toBe(4);
+    }),
+  );
+
+  it.effect("surfaces a failed non-serveable set as CacheEvictionFailed", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const memory = makeInMemoryVersionedKv();
+      const { cache } = setup({
+        kv: failTombstones(memory, () => {
+          attempts += 1;
+        }),
+      });
+      yield* cache.set("p-1", post("public"), 1n);
+      const error = yield* evictionFailure(cache.set("p-1", post("private"), 2n));
+      expect(error).toBeInstanceOf(CacheEvictionFailed);
+      expect(error).toMatchObject({ key: "posts:v1:p-1", version: 2n, cause: "kv down" });
+      expect(attempts).toBe(4);
+    }),
+  );
+
+  it.effect("keeps a read-time eviction best-effort when its tombstone write fails", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const memory = makeInMemoryVersionedKv();
+      memory.poke("posts:v1:p-1", { version: 2n, value: Option.some({ id: "p-1" }) });
+      const { cache } = setup({
+        kv: failTombstones(memory, () => {
+          attempts += 1;
+        }),
+      });
+      expect(yield* cache.get("p-1")).toEqual(Option.none());
+      expect(attempts).toBe(1);
     }),
   );
 });
@@ -293,7 +375,47 @@ describe("makeResourceCache — locale keys", () => {
       }),
   );
 
-  it.effect("never fails: a KV failure reads as a miss and writes no locale entry", () =>
+  it.effect("surfaces a failed locale generation tombstone", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const memory = makeInMemoryVersionedKv();
+      const { cache } = setup({
+        kv: failTombstones(memory, () => {
+          attempts += 1;
+        }),
+      });
+      const error = yield* evictionFailure(cache.set("p-1", post("private"), 1n, "en"));
+      expect(error).toBeInstanceOf(CacheEvictionFailed);
+      expect(error).toMatchObject({ key: "posts:v1:p-1", version: 1n, cause: "kv down" });
+      expect(attempts).toBe(4);
+    }),
+  );
+
+  it.effect("surfaces a failed locale entry tombstone", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const memory = makeInMemoryVersionedKv();
+      const kv: VersionedKv<string, never> = {
+        get: memory.get,
+        putIfNotBehind: (key, entry, ttlSeconds) =>
+          key === localeKey("en") && Option.isNone(entry.value)
+            ? Effect.andThen(
+                Effect.sync(() => {
+                  attempts += 1;
+                }),
+                Effect.fail("kv down"),
+              )
+            : memory.putIfNotBehind(key, entry, ttlSeconds),
+      };
+      const { cache } = setup({ kv });
+      const error = yield* evictionFailure(cache.set("p-1", post("private"), 1n, "en"));
+      expect(error).toBeInstanceOf(CacheEvictionFailed);
+      expect(error).toMatchObject({ key: localeKey("en"), version: 1n, cause: "kv down" });
+      expect(attempts).toBe(4);
+    }),
+  );
+
+  it.effect("keeps locale fills and reads best-effort when the KV fails", () =>
     Effect.gen(function* () {
       const broken: VersionedKv<string, never> = {
         get: () => Effect.fail("kv down"),
