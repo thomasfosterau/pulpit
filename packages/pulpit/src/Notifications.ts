@@ -66,7 +66,7 @@ import type { DocumentHash, DocumentStore } from "./Documents.ts";
 import { nowDate, signedIn } from "./internal/plain-rows.ts";
 import type { ProposalStore } from "./Proposals.ts";
 import type { ReportStore } from "./Moderation.ts";
-import type { SocialStore } from "./Social.ts";
+import { hasAny, type SocialStore } from "./Social.ts";
 import {
   pageWindow,
   type BeforeWriteEvent,
@@ -333,20 +333,14 @@ export interface SocialSuppression<E, R> {
  * @since 0.2.0
  */
 export const socialSuppression = <E, R>(
-  store: Pick<SocialStore<unknown, E, R>, "has">,
+  store: Pick<SocialStore<unknown, E, R>, "has" | "anyOf">,
 ): SocialSuppression<E, R> => ({
   suppressed: (recipientId, actorId) =>
-    Effect.map(
-      Effect.all(
-        [
-          store.has("block", recipientId, actorId),
-          store.has("block", actorId, recipientId),
-          store.has("mute", recipientId, actorId),
-        ],
-        { concurrency: 1 },
-      ),
-      Arr.some((found) => found),
-    ),
+    hasAny(store, [
+      { kind: "block", from: recipientId, to: actorId },
+      { kind: "block", from: actorId, to: recipientId },
+      { kind: "mute", from: recipientId, to: actorId },
+    ]),
 });
 
 // ── Emitting ──────────────────────────────────────────────────────────

@@ -19,7 +19,12 @@ import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as P from "effect/Predicate";
 import { always, evaluate, type FilterRow } from "../src/Filter.ts";
-import { defineSocial, socialFollowers, type SocialStore } from "../src/Social.ts";
+import {
+  defineSocial,
+  socialFollowers,
+  type RelationshipKey,
+  type SocialStore,
+} from "../src/Social.ts";
 import { defineSubtype, ownedAccess, type LeafRow, type Viewer } from "../src/Subtype.ts";
 import {
   makeInMemoryVersionChain,
@@ -295,6 +300,66 @@ describe("defineSocial — follows, mutes and blocks", () => {
       yield* as("u-c", social.mute("u-a"));
       expect(yield* store.eraseAccount("u-a", 10)).toBe(3);
       expect(store.rows()).toEqual([]);
+    }),
+  );
+});
+
+describe("interactionAllowed relationship reads", () => {
+  it.effect("reads both block directions in one batch and preserves the answer", () =>
+    Effect.gen(function* () {
+      const inner = makeInMemorySocialStore();
+      const batches: Array<ReadonlyArray<RelationshipKey>> = [];
+      let singles = 0;
+      const store: SocialStore<InMemoryFollowing, never, never> = {
+        ...inner,
+        has: (kind, from, to) =>
+          Effect.suspend(() => {
+            singles += 1;
+            return inner.has(kind, from, to);
+          }),
+        anyOf: (keys) =>
+          Effect.suspend(() => {
+            batches.push(keys);
+            return inner.anyOf(keys);
+          }),
+      };
+      const social = defineSocial({ store, viewer: Effect.succeedNone });
+      expect(yield* social.interactionAllowed("u-a", "u-b")).toBe(true);
+      expect(yield* social.interactionAllowed("u-a", "u-a")).toBe(true);
+      expect(batches).toEqual([
+        [
+          { kind: "block", from: "u-a", to: "u-b" },
+          { kind: "block", from: "u-b", to: "u-a" },
+        ],
+      ]);
+      expect(singles).toBe(0);
+      yield* inner.add({ kind: "block", from: "u-b", to: "u-a", at: NOW });
+      expect(yield* social.interactionAllowed("u-a", "u-b")).toBe(false);
+      expect(batches).toHaveLength(2);
+      expect(singles).toBe(0);
+    }),
+  );
+
+  it.effect("keeps the short-circuiting has fallback for stores without anyOf", () =>
+    Effect.gen(function* () {
+      const inner = makeInMemorySocialStore();
+      const { anyOf: _omitted, ...base } = inner;
+      let singles = 0;
+      const store: SocialStore<InMemoryFollowing, never, never> = {
+        ...base,
+        has: (kind, from, to) =>
+          Effect.suspend(() => {
+            singles += 1;
+            return inner.has(kind, from, to);
+          }),
+      };
+      const social = defineSocial({ store, viewer: Effect.succeedNone });
+      yield* inner.add({ kind: "block", from: "u-a", to: "u-b", at: NOW });
+      expect(yield* social.interactionAllowed("u-a", "u-b")).toBe(false);
+      expect(singles).toBe(1);
+      yield* inner.remove("block", "u-a", "u-b");
+      expect(yield* social.interactionAllowed("u-a", "u-b")).toBe(true);
+      expect(singles).toBe(3);
     }),
   );
 });

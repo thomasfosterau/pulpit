@@ -18,7 +18,12 @@ import * as Table from "@thomasfosterau/effect-orm/Table";
 import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import * as Column from "@thomasfosterau/effect-orm-pg/Column";
 import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
-import type { Relationship, RelationshipKind, SocialStore } from "@thomasfosterau/pulpit/Social";
+import type {
+  Relationship,
+  RelationshipKey,
+  RelationshipKind,
+  SocialStore,
+} from "@thomasfosterau/pulpit/Social";
 import type { Page } from "@thomasfosterau/pulpit/Subtype";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -116,8 +121,8 @@ const decodeRelatedPage = Schema.decodeUnknownEffect(
  *   `addBlock` deletes both follows and requests in both directions.
  * - `add` (a mute) is `INSERT … ON CONFLICT DO NOTHING RETURNING`, `remove`
  *   `DELETE … RETURNING`, `has` and `isFollowing` an `EXISTS` (the latter over
- *   approved `follow` rows alone); relationship failures reach the caller as
- *   `StoreError`.
+ *   approved `follow` rows alone), and `anyOf` one `EXISTS` over several key
+ *   tuples; relationship failures reach the caller as `StoreError`.
  * - `list` is one page by `from_id` or `to_id`, `ORDER BY at DESC`, then the
  *   other account's id. It reads the window total by default (a page past
  *   the end counts the rows instead), or one extra row and `more` with
@@ -187,6 +192,27 @@ export const makeSocialStore = <I>(config: {
       .where(key(kind, from, to))
       .limit(1);
     return Arr.isReadonlyArrayNonEmpty(rows);
+  });
+  const anyOf = Effect.fnUntraced(function* (relationships: ReadonlyArray<RelationshipKey>) {
+    if (Arr.isReadonlyArrayEmpty(relationships)) return false;
+    const db = yield* client;
+    const raw = rawOf(db);
+    const keys = raw.sql.join(
+      ", ",
+      false,
+    )(Arr.map(relationships, ({ kind, from, to }) => raw.sql`(${kind}, ${from}, ${to})`));
+    const rows = yield* selectRows(
+      raw.sql`SELECT EXISTS (
+        SELECT 1 FROM ${raw.table(table)}
+        WHERE (${raw.column(table.kind)}, ${raw.column(table.fromId)}, ${raw.column(table.toId)})
+          IN (${keys})
+      ) AS "hasRelationship"`,
+      Schema.Struct({ hasRelationship: Schema.Boolean }),
+    );
+    return Option.getOrElse(
+      Option.map(Arr.head(rows), (row) => row.hasRelationship),
+      () => false,
+    );
   });
 
   return {
@@ -342,6 +368,7 @@ export const makeSocialStore = <I>(config: {
       });
     },
     has: exists,
+    anyOf,
     list: ({ kind, side, accountId, limit, offset, total }) =>
       Effect.gen(function* () {
         const db = yield* client;

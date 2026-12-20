@@ -83,6 +83,13 @@ export interface Relationship {
   readonly at: Date;
 }
 
+/**
+ * A relationship's primary key, without its timestamp.
+ *
+ * @since 0.4.0
+ */
+export type RelationshipKey = Pick<Relationship, "kind" | "from" | "to">;
+
 // ── Errors ────────────────────────────────────────────────────────────
 
 /**
@@ -187,6 +194,12 @@ export interface SocialStore<Following, E, R> {
   /** Whether the relationship is stored. */
   readonly has: (kind: RelationshipKind, from: string, to: string) => Effect.Effect<boolean, E, R>;
   /**
+   * Whether any of the relationship keys is stored. Stores that can read
+   * several keys in one round trip should provide this; operations fall back
+   * to `has` when it is absent. An empty list answers `false`.
+   */
+  readonly anyOf?: (relationships: ReadonlyArray<RelationshipKey>) => Effect.Effect<boolean, E, R>;
+  /**
    * One page of an account's relationships of `kind`, newest first
    * (`at DESC`, then the other account's id): by `from` (whom it follows,
    * requests to follow, mutes or blocks) or by `to` (those accounts), with
@@ -213,6 +226,27 @@ export interface SocialStore<Following, E, R> {
    */
   readonly eraseAccount: (accountId: string, limit: number) => Effect.Effect<number, E, R>;
 }
+
+/**
+ * Whether any relationship key is stored, using the store's batched read when
+ * available and sequential `has` reads otherwise.
+ *
+ * @since 0.4.0
+ */
+export const hasAny = <E, R>(
+  store: Pick<SocialStore<unknown, E, R>, "has" | "anyOf">,
+  relationships: ReadonlyArray<RelationshipKey>,
+): Effect.Effect<boolean, E, R> => {
+  if (Arr.isReadonlyArrayEmpty(relationships)) return Effect.succeed(false);
+  if (store.anyOf !== undefined) return store.anyOf(relationships);
+  return Effect.map(
+    Effect.all(
+      Arr.map(relationships, ({ kind, from, to }) => store.has(kind, from, to)),
+      { concurrency: 1 },
+    ),
+    Arr.some((found) => found),
+  );
+};
 
 /**
  * The application's own account visibility (a private profile, a suspended
@@ -491,6 +525,12 @@ export const defineSocial = <Following, E, R>(
     b: string,
   ) {
     if (a === b) return true;
+    if (store.anyOf !== undefined) {
+      return !(yield* store.anyOf([
+        { kind: "block", from: a, to: b },
+        { kind: "block", from: b, to: a },
+      ]));
+    }
     return !(yield* store.has("block", a, b)) && !(yield* store.has("block", b, a));
   });
 

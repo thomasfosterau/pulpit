@@ -3,14 +3,20 @@
  * kernel's `makeInMemorySocialStore` over the same calls: `add`,
  * `addFollow`'s `added` / `present` / `blocked`, pending requests granting no
  * follow until `approveFollow`, `addBlock` dropping follows and requests,
- * `remove`, `has`, `isFollowing`, `list` by either side with its
+ * `remove`, `has`, `anyOf`, `isFollowing`, `list` by either side with its
  * total, the `followingOf` / `silencedBy` subqueries and `eraseAccount` in
  * bounded batches. Beyond the fake, a block racing a follow in two real
  * transactions never leaves the follow standing (the pair lock), and
  * deleting an account cascades.
  */
 
-import type { Relationship } from "@thomasfosterau/pulpit/Social";
+import { socialSuppression } from "@thomasfosterau/pulpit/Notifications";
+import {
+  defineSocial,
+  hasAny,
+  type Relationship,
+  type RelationshipKey,
+} from "@thomasfosterau/pulpit/Social";
 import { makeInMemorySocialStore } from "@thomasfosterau/pulpit/testing";
 import { sql } from "@thomasfosterau/effect-orm/Expr";
 import * as Arr from "effect/Array";
@@ -188,6 +194,57 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
       ]);
       expect(Arr.map(removed, (a) => a.sql)).toEqual([true, false]);
       expect(Arr.map(removed, (a) => a.memory)).toEqual([true, false]);
+    }),
+  );
+
+  it.live("anyOf answers whether any key is stored, including an empty batch", () =>
+    Effect.gen(function* () {
+      expect(store.anyOf).toBeDefined();
+      const batches: ReadonlyArray<ReadonlyArray<RelationshipKey>> = [
+        [
+          { kind: "follow", from: "cy", to: "ana" },
+          { kind: "block", from: "ana", to: "ben" },
+          { kind: "mute", from: "nobody", to: "ana" },
+        ],
+        [
+          { kind: "block", from: "ana", to: "ben" },
+          { kind: "mute", from: "nobody", to: "ana" },
+        ],
+        [],
+      ];
+      const answers = yield* sequence(
+        Arr.map(batches, (keys) => ({ sql: hasAny(store, keys), memory: memory.anyOf(keys) })),
+      );
+      expect(Arr.map(answers, (answer) => answer.sql)).toEqual([true, false, false]);
+      expect(Arr.map(answers, (answer) => answer.sql)).toEqual(
+        Arr.map(answers, (answer) => answer.memory),
+      );
+    }),
+  );
+
+  it.live("notification and interaction checks use the real batch read", () =>
+    Effect.gen(function* () {
+      let batches = 0;
+      let singles = 0;
+      const counted = {
+        ...store,
+        has: (kind: RelationshipKey["kind"], from: string, to: string) =>
+          Effect.suspend(() => {
+            singles += 1;
+            return store.has(kind, from, to);
+          }),
+        anyOf: (keys: ReadonlyArray<RelationshipKey>) =>
+          Effect.suspend(() => {
+            batches += 1;
+            return hasAny(store, keys);
+          }),
+      };
+      const social = defineSocial({ store: counted, viewer: Effect.succeedNone });
+      expect(yield* run(social.interactionAllowed("cy", "ana"))).toBe(true);
+      expect(yield* run(social.interactionAllowed("ana", "ben"))).toBe(false);
+      expect(yield* run(socialSuppression(counted).suppressed("ana", "ben"))).toBe(true);
+      expect(batches).toBe(3);
+      expect(singles).toBe(0);
     }),
   );
 
