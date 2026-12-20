@@ -353,7 +353,7 @@ describe("each kernel kind is derived from its module's write", () => {
   it.effect("follow.created: a changed follow notifies the followed account", () =>
     Effect.gen(function* () {
       const derive = followCreated(Effect.succeedSome(otherMember), member.id);
-      expect(yield* derive({ changed: true })).toEqual([
+      expect(yield* derive({ changed: true, status: "following" })).toEqual([
         {
           kind: "follow.created",
           recipientId: member.id,
@@ -361,7 +361,8 @@ describe("each kernel kind is derived from its module's write", () => {
           subject: accountSubject(otherMember.id),
         },
       ]);
-      expect(yield* derive({ changed: false })).toEqual([]);
+      expect(yield* derive({ changed: false, status: "following" })).toEqual([]);
+      expect(yield* derive({ changed: true, status: "pending" })).toEqual([]);
     }),
   );
 

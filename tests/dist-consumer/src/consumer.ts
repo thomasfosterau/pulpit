@@ -320,6 +320,8 @@ import {
 import {
   defineSocial,
   socialFollowers,
+  type AccountNotVisible,
+  type FollowResult,
   type InteractionBlocked,
   type SelfRelationship,
   type SocialDefinition,
@@ -1745,8 +1747,8 @@ export type _Follow = Assert<
   Equals<
     ReturnType<SocialOps<Subquery, StoreFailure, Transaction>["follow"]>,
     Effect.Effect<
-      { readonly changed: boolean },
-      Unauthorized | SelfRelationship | InteractionBlocked | StoreFailure,
+      FollowResult,
+      Unauthorized | SelfRelationship | AccountNotVisible | InteractionBlocked | StoreFailure,
       Transaction
     >
   >

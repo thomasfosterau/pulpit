@@ -1,8 +1,9 @@
 /**
  * The social store against PostgreSQL, checked against the
  * kernel's `makeInMemorySocialStore` over the same calls: `add`,
- * `addFollow`'s `added` / `present` / `blocked`, `addBlock` dropping both
- * follows, `remove`, `has`, `isFollowing`, `list` by either side with its
+ * `addFollow`'s `added` / `present` / `blocked`, pending requests granting no
+ * follow until `approveFollow`, `addBlock` dropping follows and requests,
+ * `remove`, `has`, `isFollowing`, `list` by either side with its
  * total, the `followingOf` / `silencedBy` subqueries and `eraseAccount` in
  * bounded batches. Beyond the fake, a block racing a follow in two real
  * transactions never leaves the follow standing (the pair lock), and
@@ -24,7 +25,7 @@ import { beforeAll, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeSocialStore } from "../../src/Social.ts";
 import type { FilterSet } from "../../src/Filter.ts";
-import { loose } from "../../src/internal/client.ts";
+import { loose, type StoreError } from "../../src/internal/client.ts";
 import { testDatabase, truncate } from "../fixtures/database.ts";
 import { Db, accounts, relationships } from "../fixtures/tree.ts";
 
@@ -35,12 +36,12 @@ const memory = makeInMemorySocialStore();
 
 const at = (minute: number) =>
   DateTime.toDate(DateTime.makeUnsafe(`2026-11-01T12:${String(minute).padStart(2, "0")}:00.000Z`));
-const rel = (
-  kind: Relationship["kind"],
+const rel = <Kind extends Relationship["kind"]>(
+  kind: Kind,
   from: string,
   to: string,
   minute: number,
-): Relationship => ({
+): Relationship & { readonly kind: Kind } => ({
   kind,
   from,
   to,
@@ -65,7 +66,7 @@ const both = <A, E>(fromSql: Effect.Effect<A, E, Db>, fromMemory: Effect.Effect<
   });
 
 /** Each call in turn against both stores, every answer kept. */
-const sequence = <A, E>(
+const sequence = <A, E = StoreError>(
   calls: ReadonlyArray<{
     readonly sql: Effect.Effect<A, E, Db>;
     readonly memory: Effect.Effect<A>;
@@ -111,7 +112,7 @@ const sorted = (set: HashSet.HashSet<string>) => Arr.sort(Arr.fromIterable(set),
 describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
   it.live("add, addFollow and addBlock answer alike; a block drops both follows", () =>
     Effect.gen(function* () {
-      const writes: ReadonlyArray<Relationship> = [
+      const writes = [
         rel("follow", "ana", "ben", 1),
         rel("follow", "ben", "ana", 2),
         rel("follow", "cy", "ana", 3),
@@ -249,6 +250,105 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
         expect(Arr.sort(yield* stored(), byKey)).toEqual(Arr.sort(memory.rows(), byKey));
         expect(yield* run(store.eraseAccount("ana", 0))).toBe(0);
       }),
+  );
+
+  it.live("a pending request grants no follow until approved, and a block deletes requests", () =>
+    Effect.gen(function* () {
+      const request = rel("follow_request", "dee", "eve", 12);
+      const pending = yield* sequence([
+        { sql: store.addFollow(request), memory: memory.addFollow(request) },
+        { sql: store.addFollow(request), memory: memory.addFollow(request) },
+      ]);
+      expect(Arr.map(pending, (answer) => answer.sql)).toEqual(["added", "present"]);
+      expect(Arr.map(pending, (answer) => answer.sql)).toEqual(
+        Arr.map(pending, (answer) => answer.memory),
+      );
+      const access = yield* both(store.isFollowing("dee", "eve"), memory.isFollowing("dee", "eve"));
+      expect(access).toEqual({ sql: false, memory: false });
+      const page = yield* both(
+        store.list({
+          kind: "follow_request",
+          side: "to",
+          accountId: "eve",
+          limit: 10,
+          offset: 0,
+        }),
+        memory.list({
+          kind: "follow_request",
+          side: "to",
+          accountId: "eve",
+          limit: 10,
+          offset: 0,
+        }),
+      );
+      expect(page.sql).toEqual(page.memory);
+      expect(page.sql.rows.map((row) => row.accountId)).toEqual(["dee"]);
+      expect(page.sql.total).toBe(1);
+
+      const approved = yield* sequence<string | boolean>([
+        {
+          sql: store.approveFollow(rel("follow", "dee", "eve", 13)),
+          memory: memory.approveFollow(rel("follow", "dee", "eve", 13)),
+        },
+        {
+          sql: store.isFollowing("dee", "eve"),
+          memory: memory.isFollowing("dee", "eve"),
+        },
+        {
+          sql: store.has("follow_request", "dee", "eve"),
+          memory: memory.has("follow_request", "dee", "eve"),
+        },
+        {
+          sql: store.approveFollow(rel("follow", "dee", "eve", 14)),
+          memory: memory.approveFollow(rel("follow", "dee", "eve", 14)),
+        },
+        {
+          sql: store.addFollow(rel("follow_request", "eve", "dee", 15)),
+          memory: memory.addFollow(rel("follow_request", "eve", "dee", 15)),
+        },
+        {
+          sql: store.addBlock(rel("block", "dee", "eve", 16)),
+          memory: memory.addBlock(rel("block", "dee", "eve", 16)),
+        },
+        {
+          sql: store.isFollowing("dee", "eve"),
+          memory: memory.isFollowing("dee", "eve"),
+        },
+        {
+          sql: store.has("follow_request", "eve", "dee"),
+          memory: memory.has("follow_request", "eve", "dee"),
+        },
+        {
+          sql: store.addFollow(rel("follow_request", "ana", "dee", 17)),
+          memory: memory.addFollow(rel("follow_request", "ana", "dee", 17)),
+        },
+        {
+          sql: store.addFollow(rel("follow", "ana", "dee", 18)),
+          memory: memory.addFollow(rel("follow", "ana", "dee", 18)),
+        },
+        {
+          sql: store.has("follow_request", "ana", "dee"),
+          memory: memory.has("follow_request", "ana", "dee"),
+        },
+      ]);
+      expect(Arr.map(approved, (answer) => answer.sql)).toEqual(
+        Arr.map(approved, (answer) => answer.memory),
+      );
+      expect(Arr.map(approved, (answer) => answer.sql)).toEqual([
+        "approved",
+        true,
+        false,
+        "missing",
+        "added",
+        true,
+        false,
+        false,
+        "added",
+        "added",
+        false,
+      ]);
+      expect(Arr.sort(yield* stored(), byKey)).toEqual(Arr.sort(memory.rows(), byKey));
+    }),
   );
 });
 

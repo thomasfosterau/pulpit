@@ -2906,10 +2906,12 @@ const relationshipIs = (kind: string, from: string, to: string) => (row: Relatio
 
 /**
  * An in-memory {@link SocialStore}, keyed `(kind, from, to)` as the real
- * table is; `followingOf` and `silencedBy` return {@link InMemoryFollowing}
- * sets, where SQL's are subqueries. `addFollow` and `addBlock` each run as
- * one synchronous step, so they are atomic against each other as the seam
- * requires. In memory only; not for production.
+ * table is; `followingOf` reads approved follows only and, with `silencedBy`,
+ * returns {@link InMemoryFollowing} sets, where SQL's are subqueries.
+ * `addFollow`, `approveFollow` and `addBlock` each run as one synchronous
+ * step, so they are atomic against each other as the seam requires. Pending
+ * `follow_request` rows grant no follower access. In memory only; not for
+ * production.
  *
  * @since 0.1.0
  */
@@ -2937,6 +2939,33 @@ export const makeInMemorySocialStore = (): InMemorySocialStore => {
       }),
     addFollow: (relationship) =>
       Effect.sync(() => {
+        const { from, to, kind } = relationship;
+        if (
+          rows.some(relationshipIs("block", from, to)) ||
+          rows.some(relationshipIs("block", to, from))
+        ) {
+          return "blocked" as const;
+        }
+        if (kind === "follow_request" && rows.some(relationshipIs("follow", from, to))) {
+          return "present" as const;
+        }
+        if (rows.some(relationshipIs(kind, from, to))) {
+          if (kind === "follow") {
+            rows = Arr.filter(rows, (row) => !relationshipIs("follow_request", from, to)(row));
+          }
+          return "present" as const;
+        }
+        rows = [
+          ...Arr.filter(
+            rows,
+            (row) => !(kind === "follow" && relationshipIs("follow_request", from, to)(row)),
+          ),
+          relationship,
+        ];
+        return "added" as const;
+      }),
+    approveFollow: (relationship) =>
+      Effect.sync(() => {
         const { from, to } = relationship;
         if (
           rows.some(relationshipIs("block", from, to)) ||
@@ -2944,9 +2973,13 @@ export const makeInMemorySocialStore = (): InMemorySocialStore => {
         ) {
           return "blocked" as const;
         }
-        if (rows.some(relationshipIs("follow", from, to))) return "present" as const;
-        rows = [...rows, relationship];
-        return "added" as const;
+        if (!rows.some(relationshipIs("follow_request", from, to))) return "missing" as const;
+        const present = rows.some(relationshipIs("follow", from, to));
+        rows = [
+          ...Arr.filter(rows, (row) => !relationshipIs("follow_request", from, to)(row)),
+          ...(present ? [] : [relationship]),
+        ];
+        return present ? ("present" as const) : ("approved" as const);
       }),
     addBlock: (relationship) =>
       Effect.sync(() => {
@@ -2956,7 +2989,10 @@ export const makeInMemorySocialStore = (): InMemorySocialStore => {
           ...Arr.filter(
             rows,
             (row) =>
-              !relationshipIs("follow", from, to)(row) && !relationshipIs("follow", to, from)(row),
+              !["follow", "follow_request"].some(
+                (kind) =>
+                  relationshipIs(kind, from, to)(row) || relationshipIs(kind, to, from)(row),
+              ),
           ),
           ...(written ? [relationship] : []),
         ];

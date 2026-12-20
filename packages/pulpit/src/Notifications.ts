@@ -545,9 +545,10 @@ export const proposalDecided =
     );
 
 /**
- * `follow.created`: a new follow notifies the account followed. For
+ * `follow.created`: a new approved follow notifies the account followed. For
  * {@link emitting} around `./Social`'s `follow`; a follow that changed
- * nothing notifies nobody. The subject is the follower's account.
+ * nothing or is pending approval notifies nobody. The subject is the
+ * follower's account.
  *
  * @since 0.2.0
  */
@@ -555,9 +556,10 @@ export const followCreated =
   <R>(viewer: Effect.Effect<Viewer, never, R>, accountId: string) =>
   (result: {
     readonly changed: boolean;
+    readonly status?: "following" | "pending";
   }): Effect.Effect<ReadonlyArray<NotificationDraft>, never, R> =>
     Effect.map(knownViewerOf(viewer), (current) =>
-      result.changed
+      result.changed && result.status !== "pending"
         ? Option.toArray(
             Option.map(current, (follower): NotificationDraft => ({
               kind: "follow.created",

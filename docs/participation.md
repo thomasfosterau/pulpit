@@ -104,27 +104,30 @@ const reports = defineReports({ /* … */ budget }); // throttles file
 
 The social graph, after gardeneria's `social.follows`: who follows, mutes and blocks whom.
 
-`SocialDefinition.accounts` is a bare `?: AccountVisibility<R>`: omit the key to show every account rather than passing `undefined`.
+`SocialDefinition.accounts` is a bare `?: AccountVisibility<R>`. Its `visible` rule gates follows and filters account lists; its optional `approvalRequired` rule names locked accounts whose follows need the target's approval. Omit `accounts` only for a fully open graph: then every signed-in account can follow every other account immediately, so `followers` protects only against anonymous and blocked readers.
 
 ```ts
 import { defineSocial, socialFollowers } from "@thomasfosterau/pulpit/Social";
 
-const social = defineSocial({ store: socialStore, viewer, accounts }); // `accounts`: the app's account visibility
-const posts = defineSubtype({ …, followers: socialFollowers(socialStore) }); // `followers` rows, end to end
+const social = defineSocial({ store: socialStore, viewer, accounts });
+const posts = defineSubtype({ …, followers: socialFollowers(socialStore) });
 
-social.follow(accountId); // { changed }
-social.silencedFilter("ownerId"); // the opt-in read filter: drop the authors the viewer muted or blocked
+social.follow(accountId); // { changed, status: "following" | "pending" }
+social.followRequests(page); // the target's incoming pending requests
+social.approveFollow(followerId); // the target approves; only now does access open
+social.rejectFollow(followerId);
+social.silencedFilter("ownerId"); // drop the authors the viewer muted or blocked
 ```
 
-- **A relationship is a fact** keyed `(kind, from, to)` for `follow`, `mute` and `block`: no history, asserting one twice changes nothing (`changed: false`), removing one hard-deletes it. Only the viewer writes their own (`Unauthorized` when anonymous); one with oneself is `SelfRelationship` (422).
-- **Following is immediate**; follow requests are a later slice.
-- **A block suppresses interaction only**. While either account blocks the other, neither may follow the other (`InteractionBlocked`, 403), and blocking ends both follows between them. The block check is part of the follow's write (the store's `addFollow`), and `addBlock` inserts the block and ends both follows in one step, both under one lock on the account pair, so a follow racing a block never stands across it. Other modules gate an interaction (a reaction, a reply, a mention) on `interactionAllowed(a, b)`. A block hides no content by itself: `silencedFilter(column)` is the opt-in read filter a feed or thread applies, `column NOT IN` the accounts the viewer muted or blocked (through `./Filter`'s `notIn`; an unset author is kept, and the anonymous get `always`).
+- **A relationship is a fact** keyed `(kind, from, to)` for `follow`, `follow_request`, `mute` and `block`: no history, asserting one twice changes nothing (`changed: false`), removing one hard-deletes it. Only the viewer writes their own (`Unauthorized` when anonymous); one with oneself is `SelfRelationship` (422). A `follow` is approved; a `follow_request` is pending and grants nothing.
+- **Visibility and approval.** With `AccountVisibility`, following a hidden or missing target fails `AccountNotVisible` (404), indistinguishable from one another, and writes nothing. A visible account is immediately followable unless `approvalRequired` names it. A locked account's `follow` writes a pending request and answers `status: "pending"`; the target lists it with `followRequests`, then `approveFollow` or `rejectFollow` decides it. Approval checks the follower's visibility again. `unfollow` cancels a pending request as well as ending an approved follow. Without `AccountVisibility`, follows are immediate and open to every signed-in account.
+- **A block suppresses interaction only**. While either account blocks the other, neither may follow the other (`InteractionBlocked`, 403), and blocking ends both approved follows and pending requests between them. The block check is part of the follow's write (the store's `addFollow`), and `addBlock` inserts the block and ends both follows and requests in one step, all under one lock on the account pair, so a follow racing a block never stands across it. Other modules gate an interaction (a reaction, a reply, a mention) on `interactionAllowed(a, b)`. A block hides no content by itself: `silencedFilter(column)` is the opt-in read filter a feed or thread applies, `column NOT IN` the accounts the viewer muted or blocked (through `./Filter`'s `notIn`; an unset author is kept, and the anonymous get `always`).
 - **A mute is one-way and private**: it only feeds that filter.
-- **Lists.** `followers` and `following` are public, newest first, `LIMIT`ed (`MAX_PAGE_LIMIT`), and shown through the application's `AccountVisibility` (a private profile, a suspended account), when it supplies one. With one, a subject the viewer can't see answers exactly as an account with no relationships, and `total` is none (the store's count would include accounts the seam hides), so a page may hold fewer than `limit` rows; without one, `total` is the store's. `muted` and `blocked` are the viewer's own.
-- **The follower seam.** `socialFollowers(store)` is `./Subtype`'s `FollowerSeam` over the graph, so a `followers` row is readable by its owner's followers, and stops being the moment the follow ends.
-- **Account erasure** deletes every relationship from or to a member through the store's `eraseAccount`.
+- **Lists.** `followers` and `following` are public, newest first, `LIMIT`ed (`MAX_PAGE_LIMIT`), count approved follows only, and are shown through `AccountVisibility` when supplied. With one, a subject the viewer can't see answers exactly as an account with no relationships, and `total` is none (the store's count would include accounts the seam hides), so a page may hold fewer than `limit` rows; without one, `total` is the store's. `followRequests`, `muted` and `blocked` are the viewer's own.
+- **The follower seam (`PUB-009`).** `socialFollowers(store)` is `./Subtype`'s `FollowerSeam` over approved `follow` rows alone. A pending request neither answers `isFollower` nor appears in `following`, so it reads no `followers` row. Access starts only when an open account's immediate follow or a locked account's approved follow lands, and stops when that follow ends.
+- **Account erasure** deletes every relationship, pending requests included, from or to a member through the store's `eraseAccount`.
 
-**Entry points:** `defineSocial`, `SocialDefinition`, `SocialOps`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
+**Entry points:** `defineSocial`, `SocialDefinition`, `SocialOps`, `AccountVisibility`, `FollowResult`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
 
 ## `./Audience`
 

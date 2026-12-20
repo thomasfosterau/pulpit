@@ -286,8 +286,10 @@ export const viewerFromGuards = <Id, User extends ViewerAccount, Rung extends st
 
 /**
  * The follower seam — the `followers` visibility state's one external fact.
- * `isFollower` answers one row's question; `following` answers a list's, as
- * whatever the list filter's `in` node takes (a subquery in SQL).
+ * `isFollower` answers one row's question from approved follows only;
+ * `following` answers a list's, as whatever the list filter's `in` node takes
+ * (a subquery in SQL). A pending follow request answers false and is absent
+ * from the set, so it opens no row (`PUB-009`).
  *
  * It is also the **audience seam**: the optional `isMember` /
  * `groups` pair answers the `group` visibility state's question, whether an
@@ -299,11 +301,11 @@ export const viewerFromGuards = <Id, User extends ViewerAccount, Rung extends st
  * @since 0.1.0
  */
 export interface FollowerSeam<Following, E, R> {
-  /** Whether `followerId` follows `ownerId`: the single-row question `canViewOwned` asks. */
+  /** Whether `followerId` has an approved follow of `ownerId`: the single-row question. */
   readonly isFollower: (followerId: string, ownerId: string) => Effect.Effect<boolean, E, R>;
   /**
-   * The owners `followerId` follows, as the list filter's `in` set (a
-   * subquery in SQL, never a materialised array).
+   * The owners `followerId` has approved follows of, as the list filter's
+   * `in` set (a subquery in SQL, never a materialised array).
    */
   readonly following: (followerId: string) => Following;
   /**
@@ -726,9 +728,10 @@ export const softDeleteFilter = <Following>(
  * column (an Entity leaf rides no such axis). Given a followers arm (the
  * leaf's `access`, declaring `followersOfColumn` over a view that carries
  * it, and the follower seam), a signed-in viewer also lists the `followers`
- * rows whose column names them or an account they follow:
+ * rows whose column names them or an account they have an approved follow of:
  * `visibility = 'followers' AND (<followersOfColumn> = <viewer> OR
- * <followersOfColumn> IN (<following>))`. Without one (the default,
+ * <followersOfColumn> IN (<following>))`. A pending request is absent from
+ * `<following>` and opens nothing. Without one (the default,
  * `Option.none()`), a `followers` row is the view-private rung's alone.
  * Pass `Option.some({ access, followers })` whenever the leaf declares
  * `followersOfColumn`: `defineSubtype`'s `get` / `getMany` read the
