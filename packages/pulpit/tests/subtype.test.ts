@@ -37,6 +37,7 @@
  * @module tests/subtype
  */
 
+import { ok } from "node:assert/strict";
 import { beforeAll, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import * as Arr from "effect/Array";
@@ -1181,10 +1182,8 @@ describe("defineSubtype — relationship seam failures", () => {
       });
       expect(yield* seam.isFollower("fan", "owner")).toBe(false);
       const isMember = seam.isMember;
-      expect(isMember).toBeDefined();
-      if (isMember !== undefined) {
-        expect(yield* isMember("fan", "group")).toBe(false);
-      }
+      ok(isMember !== undefined);
+      expect(yield* isMember("fan", "group")).toBe(false);
       expect(seam.following("fan")).toEqual(HashSet.make("owner"));
       expect(seam.groups?.("fan")).toEqual(HashSet.make("group"));
     }),
