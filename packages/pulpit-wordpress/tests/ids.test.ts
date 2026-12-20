@@ -176,7 +176,7 @@ describe("integerIds: decode", () => {
     ["MAX_SAFE_INTEGER + 1 as a string", "9007199254740992"],
     ["MAX_SAFE_INTEGER + 2 as a string", "9007199254740993"],
     ["a 400-digit string", "9".repeat(400)],
-  ])("answers none for %s without reading the codec", ([_, wireId]) =>
+  ])("answers none for %s without reading the codec", ([_, wireId = ""]) =>
     Effect.gen(function* () {
       // A codec that fails if read: decode must never reach it, and never fail.
       expect(yield* integerIds(failingCodec).decode([wireId])).toEqual([none]);

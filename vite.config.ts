@@ -254,6 +254,7 @@ export default defineConfig({
     // the package names resolve through `exports` to `src/`, so no build is
     // needed first.
     options: {
+      denyWarnings: true,
       typeAware: true,
       typeCheck: false,
     },

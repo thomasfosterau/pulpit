@@ -52,7 +52,7 @@ export const assignments = <Following, E, R>(seams: {
     onConflict: "ignore",
     // A member classifies their own notes; a moderator anyone's.
     writeGate: ({ viewer, policy, edge }) => {
-      const noteId = textOf(edge["noteId"]);
+      const noteId = textOf(edge["noteId"] ?? null);
       return requireWriter(
         ownedAccess(),
         viewer,

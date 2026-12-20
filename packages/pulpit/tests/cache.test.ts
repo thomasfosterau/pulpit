@@ -473,8 +473,8 @@ describe("makeResourceCache as subtypeHandlers' cache", () => {
           followers: makeInMemoryFollowers([]),
           toResource: (row: LeafRow): Post => ({
             id: row.id,
-            title: textOf(row["title"]),
-            visibility: textOf(row["visibility"]),
+            title: textOf(row["title"] ?? null),
+            visibility: textOf(row["visibility"] ?? null),
           }),
         });
         const handlers = subtypeHandlers(ops, {

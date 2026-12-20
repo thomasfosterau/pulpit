@@ -1032,7 +1032,9 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, Following, 
         Effect.flatMap(liveNode(end, viewer, values), (node) =>
           Option.match(node, {
             onNone: () =>
-              Effect.fail(new NodeNotFound({ type: end.type, id: columnText(values[end.column]) })),
+              Effect.fail(
+                new NodeNotFound({ type: end.type, id: columnText(values[end.column] ?? null) }),
+              ),
             onSome: (row) => Effect.succeed({ alias, end, nodeId: row.id }),
           }),
         ),

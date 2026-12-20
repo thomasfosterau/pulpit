@@ -3769,7 +3769,11 @@ describe("lifecycle hooks — before and after every write", () => {
       viewer: Effect.succeed(viewer),
       policy: gardeneriaPolicy,
       followers: follows,
-      toResource: (row) => ({ id: row.id, title: row["title"], slug: row["slug"] }),
+      toResource: (row) => ({
+        id: row.id,
+        title: row["title"] ?? null,
+        slug: row["slug"] ?? null,
+      }),
       hooks: Effect.succeed(
         options.afterFailure === undefined
           ? lifecycle
@@ -4521,8 +4525,8 @@ describe("the resource cache's compare-on-set", () => {
       followers: follows,
       toResource: (row: LeafRow): Post => ({
         id: row.id,
-        title: row["title"],
-        visibility: row["visibility"],
+        title: row["title"] ?? null,
+        visibility: row["visibility"] ?? null,
       }),
     });
     const cache = makeInMemoryResourceCache((post: Post) => post.visibility === "public");
@@ -4775,8 +4779,8 @@ describe("defineSubtype — the live pointer", () => {
       toResource: (row: LeafRow): Post => ({
         id: row.id,
         version: row.version,
-        title: row["title"],
-        draft: row["draft"],
+        title: row["title"] ?? null,
+        draft: row["draft"] ?? null,
       }),
       publication: {
         live: publication.live,

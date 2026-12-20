@@ -2170,19 +2170,28 @@ export const defineWordPress = <R, Following = never>(
     );
   };
 
-  const authorBody = (wireId: WireId, profile: Author): Schema.JsonObject => ({
-    id: wireId,
-    name: profile.name,
-    url: profile.url,
-    description: profile.description,
-    link: `${site.url}/?author=${wireId}`,
-    slug: profile.slug,
-    avatar_urls: profile.avatarUrls,
-    _links: {
-      self: [{ href: restUrl(`/wp/v2/users/${wireId}`), targetHints: { allow: ["GET"] } }],
-      collection: [{ href: restUrl("/wp/v2/users") }],
-    },
-  });
+  const authorBody = (
+    wireId: WireId,
+    profile: Author,
+    context: "embed" | "view" = "embed",
+  ): Schema.JsonObject => {
+    const body: Schema.JsonObject = {
+      id: wireId,
+      name: profile.name,
+      url: profile.url,
+      description: profile.description,
+      link: `${site.url}/?author=${wireId}`,
+      slug: profile.slug,
+      avatar_urls: profile.avatarUrls,
+    };
+    if (context === "view") Object.assign(body, { meta: [] });
+    return Object.assign(body, {
+      _links: {
+        self: [{ href: restUrl(`/wp/v2/users/${wireId}`), targetHints: { allow: ["GET"] } }],
+        collection: [{ href: restUrl("/wp/v2/users") }],
+      },
+    });
+  };
 
   /**
    * One term on the wire, in `view` or `embed` context. `parent` is the
@@ -2240,10 +2249,8 @@ export const defineWordPress = <R, Following = never>(
   };
 
   /** A user in `view` context: the embed form plus `meta`. */
-  const userBody = (wireId: WireId, profile: Author): Schema.JsonObject => {
-    const { _links, ...shown } = authorBody(wireId, profile);
-    return { ...shown, meta: [], _links };
-  };
+  const userBody = (wireId: WireId, profile: Author): Schema.JsonObject =>
+    authorBody(wireId, profile, "view");
 
   /** An item's `_embedded`, only the rels asked for and only targets the viewer may read. */
   const embeddedOf = (
