@@ -116,7 +116,7 @@ import type {
 
 import type { MediaReferences, NodeRef } from "./Media.ts";
 import type { ExternalIdLink, ExternalIdStore } from "./ReferenceImport.ts";
-import type { Relationship, SocialStore } from "./Social.ts";
+import type { Relationship, RelationshipKey, SocialStore } from "./Social.ts";
 import { PathTaken, type PathEntry, type PathStore } from "./Paths.ts";
 import type { ReportResolution, ReportRow, ReportStore } from "./Moderation.ts";
 import type { ProposalListing, ProposalRow, ProposalStore } from "./Proposals.ts";
@@ -2889,6 +2889,9 @@ export const makeInMemoryCollectionStore = (): InMemoryCollectionStore => {
  * @since 0.1.0
  */
 export interface InMemorySocialStore extends SocialStore<InMemoryFollowing, never, never> {
+  readonly anyOf: (
+    relationships: ReadonlyArray<RelationshipKey>,
+  ) => Effect.Effect<boolean, never, never>;
   /** Every stored relationship. */
   readonly rows: () => ReadonlyArray<Relationship>;
 }
@@ -2997,6 +3000,12 @@ export const makeInMemorySocialStore = (): InMemorySocialStore => {
         return rows.length < before;
       }),
     has: (kind, from, to) => Effect.sync(() => rows.some(relationshipIs(kind, from, to))),
+    anyOf: (relationships) =>
+      Effect.sync(() =>
+        rows.some((row) =>
+          relationships.some((key) => relationshipIs(key.kind, key.from, key.to)(row)),
+        ),
+      ),
     list: ({ kind, side, accountId, limit, offset, total }) =>
       Effect.sync(() => {
         const related = Arr.sort(

@@ -34,6 +34,7 @@ import {
   type NotificationPreferences,
 } from "../src/Notifications.ts";
 import type { ProposalRow } from "../src/Proposals.ts";
+import type { RelationshipKey } from "../src/Social.ts";
 import {
   defineSubtype,
   ownedAccess,
@@ -382,6 +383,62 @@ describe("each kernel kind is derived from its module's write", () => {
 
 // ── Fan-out ───────────────────────────────────────────────────────────
 
+describe("socialSuppression relationship reads", () => {
+  it.effect("uses one anyOf call for all three suppression keys", () =>
+    Effect.gen(function* () {
+      const inner = makeInMemorySocialStore();
+      const batches: Array<ReadonlyArray<RelationshipKey>> = [];
+      let singles = 0;
+      const store = {
+        ...inner,
+        has: (kind: RelationshipKey["kind"], from: string, to: string) =>
+          Effect.suspend(() => {
+            singles += 1;
+            return inner.has(kind, from, to);
+          }),
+        anyOf: (keys: ReadonlyArray<RelationshipKey>) =>
+          Effect.suspend(() => {
+            batches.push(keys);
+            return inner.anyOf(keys);
+          }),
+      };
+      const suppression = socialSuppression(store);
+      expect(yield* suppression.suppressed("recipient", "actor")).toBe(false);
+      expect(batches).toEqual([
+        [
+          { kind: "block", from: "recipient", to: "actor" },
+          { kind: "block", from: "actor", to: "recipient" },
+          { kind: "mute", from: "recipient", to: "actor" },
+        ],
+      ]);
+      expect(singles).toBe(0);
+      yield* inner.add({ kind: "mute", from: "recipient", to: "actor", at: NOW });
+      expect(yield* suppression.suppressed("recipient", "actor")).toBe(true);
+      expect(batches).toHaveLength(2);
+      expect(singles).toBe(0);
+    }),
+  );
+
+  it.effect("falls back to all three has reads", () =>
+    Effect.gen(function* () {
+      const inner = makeInMemorySocialStore();
+      let singles = 0;
+      const store = {
+        ...inner,
+        anyOf: undefined,
+        has: (kind: RelationshipKey["kind"], from: string, to: string) =>
+          Effect.suspend(() => {
+            singles += 1;
+            return inner.has(kind, from, to);
+          }),
+      };
+      yield* inner.add({ kind: "block", from: "recipient", to: "actor", at: NOW });
+      expect(yield* socialSuppression(store).suppressed("recipient", "actor")).toBe(true);
+      expect(singles).toBe(3);
+    }),
+  );
+});
+
 const accounts: ReadonlyArray<ViewerAccount> = [member, otherMember, moderator];
 
 const fanOut = (preferences: ReadonlyArray<readonly [string, NotificationPreferences]> = []) =>
@@ -440,6 +497,62 @@ const toOther = (subjectId: string, kind: KernelNotificationKind = "comment.repl
 });
 
 describe("fan-out tells a recipient only what they may read", () => {
+  it.effect("sweep uses one batched suppression read per event", () =>
+    Effect.gen(function* () {
+      const outbox = makeInMemoryOutbox<KernelNotificationKind>();
+      const inner = makeInMemorySocialStore();
+      let batches = 0;
+      let singles = 0;
+      const social = {
+        ...inner,
+        has: (kind: RelationshipKey["kind"], from: string, to: string) =>
+          Effect.suspend(() => {
+            singles += 1;
+            return inner.has(kind, from, to);
+          }),
+        anyOf: (keys: ReadonlyArray<RelationshipKey>) =>
+          Effect.suspend(() => {
+            batches += 1;
+            return inner.anyOf(keys);
+          }),
+      };
+      const notifications = defineNotifications({
+        outbox,
+        inbox: makeInMemoryInbox<KernelNotificationKind>(),
+        preferences: makeInMemoryPreferenceStore(),
+        delivery: makeInMemoryDelivery<KernelNotificationKind>(),
+        subjects: {},
+        suppression: Option.some(socialSuppression(social)),
+        defaults: { channels: [], mutedKinds: [] },
+        viewer: Effect.succeedNone,
+      });
+      yield* outbox.enqueue(
+        [
+          {
+            kind: "follow.created",
+            recipientId: "recipient-1",
+            actorId: Option.some("actor-1"),
+            subject: accountSubject("actor-1"),
+          },
+          {
+            kind: "follow.created",
+            recipientId: "recipient-2",
+            actorId: Option.some("actor-2"),
+            subject: accountSubject("actor-2"),
+          },
+        ],
+        NOW,
+      );
+      expect(yield* notifications.sweep(10)).toEqual({
+        processed: 2,
+        delivered: 0,
+        suppressed: 0,
+      });
+      expect(batches).toBe(2);
+      expect(singles).toBe(0);
+    }),
+  );
+
   it.effect("a readable subject reaches the inbox and each enabled channel", () =>
     Effect.gen(function* () {
       const { inbox, delivery, notifications, post, notify } = yield* fanOut([
