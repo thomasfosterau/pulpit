@@ -67,7 +67,7 @@ jobs:
       - name: Create or update the version PR
         uses: changesets/action/version@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
-          script: pnpm run version
+          script: vp run changeset:version
           commit-message: "chore: version packages"
           pr-title: "chore: version packages"
 

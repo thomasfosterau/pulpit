@@ -80,8 +80,8 @@
  * - the **handlers config** the factory's operations plug into
  *   ({@link subtypeHandlers}) — the record a JSON:API server's resource
  *   handlers are expected to accept (effect-jsonapi's `ResourceHandlers`,
- *   exported since 0.15.0 but not yet wired here), with the
- *   write-through to the resource cache the application fills.
+ *   wired by {@link subtypeResourceHandlers}), with the write-through to
+ *   the resource cache the application fills.
  *
  * The module guide: https://github.com/thomasfosterau/pulpit/blob/trunk/docs/read-model.md#subtype.
  *

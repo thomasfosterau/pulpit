@@ -31,7 +31,6 @@
  */
 
 import * as Clock from "effect/Clock";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -42,6 +41,7 @@ import {
   type Viewer,
   type ViewerAccount,
 } from "./Subtype.ts";
+import { dateAt } from "./internal/plain-rows.ts";
 
 /**
  * The `WriteRejected` reason a write over its budget carries, so the wire
@@ -306,8 +306,8 @@ export const bindBudget = <E, R>(definition: {
                 type,
                 action,
                 accountId: account.id,
-                since: DateTime.toDate(DateTime.makeUnsafe(millis - windowMillis)),
-                now: DateTime.toDate(DateTime.makeUnsafe(millis)),
+                since: dateAt(millis - windowMillis),
+                now: dateAt(millis),
                 limit: budget.limit,
               }),
               (within) =>
