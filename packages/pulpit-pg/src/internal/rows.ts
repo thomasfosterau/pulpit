@@ -235,7 +235,9 @@ export const readsOver = <I>(leaf: string, client: ClientKey<I>) => {
         .from(source.relation)
         .where(and(renderWhere(query.where, source.columns), isNotNull(column)))
         .as("distinct_values");
-      const valueColumn = columnsOf(values)["value"];
+      const valueColumn = Option.getOrElse(R.get(columnsOf(values), "value"), () => {
+        throw new VersionTreeError({ message: "pulpit-pg: distinct values have no value column" });
+      });
       if (query.total === false) {
         const rows = yield* loose(db)
           .select({ value: valueColumn })

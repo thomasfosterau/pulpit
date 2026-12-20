@@ -22,6 +22,7 @@
     "skipLibCheck": true,
     "sourceMap": true,
     "strict": true,
+    "noUncheckedIndexedAccess": true,
     // An absent optional member and one set to `undefined` are different
     // types under this flag; an options bag takes the first only.
     "exactOptionalPropertyTypes": true,

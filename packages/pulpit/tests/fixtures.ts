@@ -73,7 +73,7 @@ const decodeText = Schema.decodeUnknownSync(Schema.String);
  * A column the test itself wrote as a string, read back as one: decoded, so a
  * value of any other shape is a defect rather than a `"[object Object]"`.
  */
-export const textOf = (value: ColumnValue): string => decodeText(value);
+export const textOf = (value: ColumnValue | undefined): string => decodeText(value);
 
 /** A column value as a test label: a string as itself, any other value formatted. */
 export const showValue = (value: ColumnValue): string =>

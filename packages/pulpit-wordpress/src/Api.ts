@@ -2240,10 +2240,10 @@ export const defineWordPress = <R, Following = never>(
   };
 
   /** A user in `view` context: the embed form plus `meta`. */
-  const userBody = (wireId: WireId, profile: Author): Schema.JsonObject => {
-    const { _links, ...shown } = authorBody(wireId, profile);
-    return { ...shown, meta: [], _links };
-  };
+  const userBody = (wireId: WireId, profile: Author): Schema.JsonObject => ({
+    ...authorBody(wireId, profile),
+    meta: [],
+  });
 
   /** An item's `_embedded`, only the rels asked for and only targets the viewer may read. */
   const embeddedOf = (

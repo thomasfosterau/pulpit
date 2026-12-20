@@ -163,7 +163,7 @@ beforeEach(() =>
           { concurrency: 1 },
         ),
       ),
-      ([a, b]) => [a ?? d1, b ?? d2],
+      ([a, b]) => [a ?? d1, b ?? d2] as const,
     );
     yield* run(
       Effect.gen(function* () {

@@ -126,7 +126,7 @@ import {
 import { NodeNotFound, type ColumnValue } from "./VersionChain.ts";
 
 /** A column value as text for an error: a string as itself, anything else formatted (never `[object Object]`). */
-const columnText = (value: ColumnValue): string =>
+const columnText = (value: ColumnValue | undefined): string =>
   P.isString(value) ? value : Formatter.format(value);
 
 // ── Errors ────────────────────────────────────────────────────────────

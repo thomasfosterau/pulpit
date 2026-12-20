@@ -27,7 +27,10 @@ const store = makeCollectionStore({ table: collection, client: Db });
 let memory = makeInMemoryCollectionStore();
 
 const node = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const [listA, listB, m1, m2, m3, m4, m5] = Arr.map([1, 2, 3, 4, 5, 6, 7], node);
+const [listA = "", listB = "", m1 = "", m2 = "", m3 = "", m4 = "", m5 = ""] = Arr.map(
+  [1, 2, 3, 4, 5, 6, 7],
+  node,
+);
 
 beforeEach(() =>
   run(

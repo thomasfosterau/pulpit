@@ -182,7 +182,7 @@ export const canViewReferenceRow = <A extends Account, E, R>(
     followers,
     referenceRowOf({
       visibility: HashSet.has(viewColumns, VISIBILITY)
-        ? Option.some(row[VISIBILITY])
+        ? Option.some(row[VISIBILITY] ?? null)
         : Option.none(),
       followersOf: Option.flatMap(
         followersColumn(access, viewColumns),
