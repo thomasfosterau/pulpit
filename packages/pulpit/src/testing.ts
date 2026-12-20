@@ -2889,9 +2889,7 @@ export const makeInMemoryCollectionStore = (): InMemoryCollectionStore => {
  * @since 0.1.0
  */
 export interface InMemorySocialStore extends SocialStore<InMemoryFollowing, never, never> {
-  readonly anyOf: (
-    relationships: ReadonlyArray<RelationshipKey>,
-  ) => Effect.Effect<boolean, never, never>;
+  readonly anyOf: (relationships: ReadonlyArray<RelationshipKey>) => Effect.Effect<boolean, never>;
   /** Every stored relationship. */
   readonly rows: () => ReadonlyArray<Relationship>;
 }

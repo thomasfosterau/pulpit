@@ -206,11 +206,11 @@ export const makeSocialStore = <I>(config: {
         SELECT 1 FROM ${raw.table(table)}
         WHERE (${raw.column(table.kind)}, ${raw.column(table.fromId)}, ${raw.column(table.toId)})
           IN (${keys})
-      ) AS "exists"`,
-      Schema.Struct({ exists: Schema.Boolean }),
+      ) AS "hasRelationship"`,
+      Schema.Struct({ hasRelationship: Schema.Boolean }),
     );
     return Option.getOrElse(
-      Option.map(Arr.head(rows), (row) => row.exists),
+      Option.map(Arr.head(rows), (row) => row.hasRelationship),
       () => false,
     );
   });

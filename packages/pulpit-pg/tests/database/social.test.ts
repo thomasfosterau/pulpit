@@ -13,6 +13,7 @@
 import { socialSuppression } from "@thomasfosterau/pulpit/Notifications";
 import {
   defineSocial,
+  hasAny,
   type Relationship,
   type RelationshipKey,
 } from "@thomasfosterau/pulpit/Social";
@@ -37,8 +38,6 @@ import { Db, accounts, relationships } from "../fixtures/tree.ts";
 const { transact: run, direct } = testDatabase();
 
 const store = makeSocialStore({ table: relationships, client: Db });
-const anyOf = store.anyOf;
-if (anyOf === undefined) throw new Error("makeSocialStore must provide anyOf");
 const memory = makeInMemorySocialStore();
 
 const at = (minute: number) =>
@@ -200,6 +199,7 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
 
   it.live("anyOf answers whether any key is stored, including an empty batch", () =>
     Effect.gen(function* () {
+      expect(store.anyOf).toBeDefined();
       const batches: ReadonlyArray<ReadonlyArray<RelationshipKey>> = [
         [
           { kind: "follow", from: "cy", to: "ana" },
@@ -213,7 +213,7 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
         [],
       ];
       const answers = yield* sequence(
-        Arr.map(batches, (keys) => ({ sql: anyOf(keys), memory: memory.anyOf(keys) })),
+        Arr.map(batches, (keys) => ({ sql: hasAny(store, keys), memory: memory.anyOf(keys) })),
       );
       expect(Arr.map(answers, (answer) => answer.sql)).toEqual([true, false, false]);
       expect(Arr.map(answers, (answer) => answer.sql)).toEqual(
@@ -236,7 +236,7 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
         anyOf: (keys: ReadonlyArray<RelationshipKey>) =>
           Effect.suspend(() => {
             batches += 1;
-            return anyOf(keys);
+            return hasAny(store, keys);
           }),
       };
       const social = defineSocial({ store: counted, viewer: Effect.succeedNone });
