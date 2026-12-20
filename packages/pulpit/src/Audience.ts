@@ -482,13 +482,13 @@ export interface AudienceOps<E, R> {
   ) => Effect.Effect<number, Unauthorized | Forbidden | GroupNotFound | E, R>;
 }
 
-const window = (request: MembersPageRequest) => {
-  const query: { limit: number; offset: number; total?: boolean } = {
+const window = (request: MembersPageRequest): MembersPageRequest => {
+  const query = {
     limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
     offset: Math.max(0, Math.trunc(request.offset)),
-  };
+  } satisfies MembersPageRequest;
   if (request.total === false) {
-    query.total = false;
+    Object.assign(query, { total: false });
   }
   return query;
 };

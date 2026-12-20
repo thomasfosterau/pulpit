@@ -874,14 +874,20 @@ const validateEnds = <E, R>(type: string, ends: EdgeEnds<E, R>): void => {
   }
 };
 
+interface EdgePageWindow {
+  readonly limit: number;
+  readonly offset: number;
+  readonly total?: boolean;
+}
+
 /** The request's page window: the limit clamped to `[1, MAX_PAGE_LIMIT]` (`SEC-INPUT-003`), the offset to `≥ 0`. */
-const pageWindow = (request: EdgeListRequest) => {
-  const query: { limit: number; offset: number; total?: boolean } = {
+const pageWindow = (request: EdgeListRequest): EdgePageWindow => {
+  const query = {
     limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
     offset: Math.max(0, Math.trunc(request.offset)),
-  };
+  } satisfies EdgePageWindow;
   if (request.total === false) {
-    query.total = false;
+    Object.assign(query, { total: false });
   }
   return query;
 };
