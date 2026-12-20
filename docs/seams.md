@@ -204,7 +204,7 @@ Method contract:
 
 Filled by the application; no library is expected to provide them.
 
-- `MetadataExtractor.extract(upload)` reads the upload's bytes (an EXIF parser, `ffprobe`, a media service's probe) and returns `MediaMetadata`: the `kind`, and each of `width`, `height`, `durationSeconds` and `exif` as an `Option`. It applies no policy; `stripLocation` is applied after it. A failure (its `E`) fails the upload before anything is written. An extractor that re-encodes to strip the bytes' own EXIF does so here, before the bytes reach the store.
+- `MetadataExtractor.extract(upload)` reads the upload's bytes (an EXIF parser, `ffprobe`, a media service's probe) and returns `MediaMetadata`: the `kind`, and each of `width`, `height`, `durationSeconds` and `exif` as an `Option`. It applies no policy; `defineMediaUploads` applies its `keepLocation` setting after it. A failure (its `E`) fails the upload before anything is written. An extractor that re-encodes to strip the bytes' own EXIF does so here, before the bytes reach the store.
 - `MediaReferences.referencing(contentHash, limit)` lists up to `limit` `{ type, id }` nodes whose versions reference the hash, in any order: an index on the file leaves' `content_hash` (`SELECT type, id FROM file_versions WHERE content_hash = $1 LIMIT $2`), or the file-usage edges. It applies no visibility: the gate re-reads each node through its own leaf, and a ref the reader can't see counts for nothing.
 - `RenditionTransform.render({ contentHash, width, format })` produces the variant (a URL, a response, bytes), keyed by all three so it can be cached immutably. It is called only after the gate has passed, with a width from the policy's buckets and a format from its list.
 
