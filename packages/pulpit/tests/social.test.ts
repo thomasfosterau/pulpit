@@ -343,10 +343,10 @@ describe("interactionAllowed relationship reads", () => {
   it.effect("keeps the short-circuiting has fallback for stores without anyOf", () =>
     Effect.gen(function* () {
       const inner = makeInMemorySocialStore();
+      const { anyOf: _omitted, ...base } = inner;
       let singles = 0;
       const store: SocialStore<InMemoryFollowing, never, never> = {
-        ...inner,
-        anyOf: undefined,
+        ...base,
         has: (kind, from, to) =>
           Effect.suspend(() => {
             singles += 1;

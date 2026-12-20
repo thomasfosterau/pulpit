@@ -422,10 +422,10 @@ describe("socialSuppression relationship reads", () => {
   it.effect("falls back to all three has reads", () =>
     Effect.gen(function* () {
       const inner = makeInMemorySocialStore();
+      const { anyOf: _omitted, ...base } = inner;
       let singles = 0;
       const store = {
-        ...inner,
-        anyOf: undefined,
+        ...base,
         has: (kind: RelationshipKey["kind"], from: string, to: string) =>
           Effect.suspend(() => {
             singles += 1;
