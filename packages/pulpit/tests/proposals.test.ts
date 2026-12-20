@@ -66,6 +66,8 @@ const snapshot = (version: bigint, state: ChainState): VersionSnapshot => ({
   action: "update",
   timestamp: NOW,
   state,
+  changeNote: Option.none(),
+  minor: false,
 });
 
 describe("classifyProposalBase", () => {

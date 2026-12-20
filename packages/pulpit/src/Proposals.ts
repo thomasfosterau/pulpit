@@ -316,12 +316,15 @@ export type TouchedLocales = { readonly [locale: string]: ReadonlyArray<string> 
  * @example
  * ```ts
  * import { deepStrictEqual } from "node:assert";
+ * import * as Option from "effect/Option";
  * import { classifyProposalConflict } from "@thomasfosterau/pulpit/Proposals";
  *
  * const at = (version: bigint, state: { readonly [column: string]: string }) => ({
  *   version,
  *   action: "update" as const,
  *   timestamp: new Date(0),
+ *   changeNote: Option.none(),
+ *   minor: false,
  *   state,
  * });
  * deepStrictEqual(

@@ -18,6 +18,9 @@
  */
 export * as Content from "./Content.ts";
 
+/** The optional editorial facet, its resource fields and its chain-derived projection. */
+export * as Editorial from "./Editorial.ts";
+
 /**
  * The registry flag vocabulary, `validateRegistry`, and the derived families /
  * branches.

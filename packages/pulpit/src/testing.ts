@@ -153,8 +153,11 @@ import {
   type Precondition,
   type UpdateInput,
   type VersionAction,
+  type VersionChange,
+  type VersionChangesRequest,
   type VersionChain,
   type VersionChainEntry,
+  type VersionCursor,
   type VersionRow,
   type VersionSnapshot,
 } from "./VersionChain.ts";
@@ -371,7 +374,53 @@ const entryOf = (row: VersionRow): VersionChainEntry => ({
   version: row.version,
   action: row.action,
   timestamp: row.timestamp,
+  changeNote: row.changeNote,
+  minor: row.minor,
 });
+
+/** A raw change and the chain dates derived from its node's history. */
+const changeOf = (row: VersionRow, siblings: ReadonlyArray<VersionRow>): VersionChange => {
+  const createdAt = Option.getOrElse(
+    Option.map(
+      Arr.findFirst(siblings, (candidate) => candidate.version === 0n),
+      (candidate) => candidate.timestamp,
+    ),
+    () => row.timestamp,
+  );
+  const substantive = Arr.last(
+    Arr.filter(siblings, (candidate) => candidate.version <= row.version && !candidate.minor),
+  );
+  const change = {
+    ...entryOf(row),
+    id: row.id,
+    type: row.type,
+    state: row.state,
+    createdAt,
+    modifiedAt: Option.getOrElse(
+      Option.map(substantive, (candidate) => candidate.timestamp),
+      () => row.timestamp,
+    ),
+  };
+  return {
+    ...change,
+    ...(row.locales === undefined ? undefined : { locales: row.locales }),
+  };
+};
+
+/** The raw cross-node order and its strict `after` arm. */
+const compareVersions: Order.Order<VersionRow> = Order.make((left, right) => {
+  const timestamp = Order.Number(right.timestamp.getTime(), left.timestamp.getTime());
+  if (timestamp !== 0) return timestamp;
+  const id = byCodePoint(left.id, right.id);
+  return id !== 0 ? id : Order.flip(Order.BigInt)(left.version, right.version);
+});
+
+const afterVersion = (row: VersionRow, cursor: VersionCursor): boolean => {
+  const time = row.timestamp.getTime() - cursor.timestamp.getTime();
+  if (time !== 0) return time < 0;
+  const id = byCodePoint(row.id, cursor.id);
+  return id > 0 || (id === 0 && row.version < cursor.version);
+};
 
 /**
  * An in-memory {@link VersionChain} for leaf `type`: the port's
@@ -461,7 +510,18 @@ export const makeInMemoryVersionChain = (type: string): InMemoryVersionChain => 
     }
     const version = previous.version + 1n;
     const timestamp = yield* nowDate;
-    yield* append({ id, type, version, action, timestamp, ...content, actorId, proposedBy });
+    yield* append({
+      id,
+      type,
+      version,
+      action,
+      timestamp,
+      ...content,
+      actorId,
+      proposedBy,
+      changeNote: Option.fromUndefinedOr(precondition.changeNote),
+      minor: precondition.minor ?? false,
+    });
     return { id, version };
   });
 
@@ -502,6 +562,8 @@ export const makeInMemoryVersionChain = (type: string): InMemoryVersionChain => 
           ...nextContent({ state: {} }, input.state, input.locales ?? {}),
           actorId: input.actorId,
           proposedBy: Option.none(),
+          changeNote: Option.fromUndefinedOr(input.changeNote),
+          minor: input.minor ?? false,
         }).pipe(
           // A racing create that took the id between the check above and
           // this append surfaces as the version-0 collision.
@@ -563,6 +625,28 @@ export const makeInMemoryVersionChain = (type: string): InMemoryVersionChain => 
         });
       }),
     head,
+    versions: (request: VersionChangesRequest) =>
+      Effect.sync(() => {
+        const limit = Number.isFinite(request.limit)
+          ? Math.max(1, Math.min(Math.trunc(request.limit), MAX_HISTORY_LIMIT))
+          : MAX_HISTORY_LIMIT;
+        const matching = Arr.sort(
+          Arr.filter(
+            log,
+            (row) =>
+              (request.id === undefined || row.id === request.id) &&
+              (request.version === undefined || row.version === request.version) &&
+              (request.excludeMinor !== true || !row.minor) &&
+              (request.after === undefined || afterVersion(row, request.after)),
+          ),
+          compareVersions,
+        );
+        const page = matching.slice(0, limit + 1);
+        return {
+          rows: page.slice(0, limit).map((row) => changeOf(row, rowsOf(row.id))),
+          more: Arr.length(page) > limit,
+        };
+      }),
     purge: (id) =>
       Effect.sync(() => {
         log = log.filter((row) => row.id !== id);
@@ -714,6 +798,12 @@ export const versionChainConformance = <E, R>(
   const created = async () => {
     const context = await harness.make();
     await value(context.chain.create({ id: Option.some(ID), state: initial, actorId: ACTOR }));
+    return context;
+  };
+  /** A fresh chain holding `ID` and `OTHER`, each at version 0 with `initial`. */
+  const createdWithOther = async () => {
+    const context = await created();
+    await value(context.chain.create({ id: Option.some(OTHER), state: initial, actorId: ACTOR }));
     return context;
   };
   /** The chain's versions and actions, oldest first. */
@@ -971,6 +1061,138 @@ export const versionChainConformance = <E, R>(
       });
     });
 
+    describe("change metadata and cross-node versions", () => {
+      it("records a note and minor flag on every write and reads them back", async () => {
+        const { chain } = await harness.make();
+        await value(
+          chain.create({
+            id: Option.some(ID),
+            state: initial,
+            actorId: ACTOR,
+            changeNote: "Created",
+            minor: false,
+          }),
+        );
+        await value(
+          chain.update({
+            id: ID,
+            patch: { title: "Second" },
+            actorId: ACTOR,
+            changeNote: "Typo",
+            minor: true,
+          }),
+        );
+        await value(
+          chain.restore({
+            id: ID,
+            patch: { title: "Third" },
+            actorId: ACTOR,
+            changeNote: "Edited",
+            minor: false,
+          }),
+        );
+        await value(chain.delete(ID, ACTOR, { changeNote: "Deleted", minor: false }));
+        await value(chain.restoreVersion(ID, 0n, ACTOR, { changeNote: "Restored", minor: true }));
+        const entries = await value(chain.history(ID));
+        expect(Arr.map(entries, (entry) => [entry.changeNote, entry.minor])).toEqual([
+          [Option.some("Created"), false],
+          [Option.some("Typo"), true],
+          [Option.some("Edited"), false],
+          [Option.some("Deleted"), false],
+          [Option.some("Restored"), true],
+        ]);
+        expect(
+          Option.map(await value(chain.head(ID)), (entry) => [entry.changeNote, entry.minor]),
+        ).toEqual(Option.some([Option.some("Restored"), true]));
+        expect((await value(chain.getVersion(ID, 1n))).changeNote).toEqual(Option.some("Typo"));
+      });
+
+      it("walks every raw version newest first without gaps or repeats, and derives chain dates", async () => {
+        const { chain } = await createdWithOther();
+        await value(
+          chain.update({
+            id: ID,
+            patch: { title: "Second" },
+            actorId: ACTOR,
+            changeNote: "Typo",
+            minor: true,
+          }),
+        );
+        await value(
+          chain.update({
+            id: OTHER,
+            patch: { title: "Other" },
+            actorId: ACTOR,
+            changeNote: "Other edit",
+          }),
+        );
+        await value(chain.update({ id: ID, patch: { title: "Third" }, actorId: ACTOR }));
+
+        const first = await value(chain.versions({ limit: 2 }));
+        expect(first.rows.length).toBe(2);
+        expect(first.more).toBe(true);
+        const walk = async (page: typeof first): Promise<ReadonlyArray<VersionChange>> => {
+          if (!page.more) return page.rows;
+          const last = Arr.last(page.rows);
+          if (Option.isNone(last)) {
+            throw new ConformanceFailure({ message: `${type}: a more page had no last row` });
+          }
+          const next = await value(
+            chain.versions({
+              limit: 2,
+              after: {
+                timestamp: last.value.timestamp,
+                id: last.value.id,
+                version: last.value.version,
+              },
+            }),
+          );
+          return [...page.rows, ...(await walk(next))];
+        };
+        const all = await walk(first);
+        expect(all.length).toBe(5);
+        expect(
+          HashSet.size(
+            HashSet.fromIterable(Arr.map(all, (row) => versionKey(row.id, row.version))),
+          ),
+        ).toBe(5);
+        expect(
+          all.every((row, index) => {
+            const previous = all[index - 1];
+            if (previous === undefined) return true;
+            const timestamp = Order.Number(previous.timestamp.getTime(), row.timestamp.getTime());
+            if (timestamp !== 0) return timestamp > 0;
+            const id = byCodePoint(previous.id, row.id);
+            return id !== 0 ? id < 0 : previous.version >= row.version;
+          }),
+        ).toBe(true);
+
+        const exact = await value(chain.versions({ id: ID, version: 1n, limit: 10 }));
+        const minor = Arr.head(exact.rows);
+        const createdPage = await value(chain.versions({ id: ID, version: 0n, limit: 1 }));
+        const creation = Arr.head(createdPage.rows);
+        expect(Option.map(minor, (row) => row.changeNote)).toEqual(
+          Option.some(Option.some("Typo")),
+        );
+        expect(Option.map(minor, (row) => row.minor)).toEqual(Option.some(true));
+        expect(Option.map(minor, (row) => row.createdAt)).toEqual(
+          Option.map(creation, (row) => row.timestamp),
+        );
+        expect(Option.map(minor, (row) => row.modifiedAt)).toEqual(
+          Option.map(creation, (row) => row.timestamp),
+        );
+        const latestPage = await value(chain.versions({ id: ID, version: 2n, limit: 1 }));
+        const latest = Arr.head(latestPage.rows);
+        expect(Option.map(latest, (row) => row.modifiedAt)).toEqual(
+          Option.map(latest, (row) => row.timestamp),
+        );
+        const substantive = await value(chain.versions({ limit: 100, excludeMinor: true }));
+        expect(substantive.rows.length).toBe(4);
+        expect(substantive.rows.every((row) => !row.minor)).toBe(true);
+        expect((await value(chain.versions({ limit: 0 }))).rows.length).toBe(1);
+      });
+    });
+
     describe("expectedVersion — a precondition on the append", () => {
       Arr.forEach(extending, ([name, write]) => {
         it(`${name}: writes when the expected version is the head`, async () => {
@@ -1075,8 +1297,7 @@ export const versionChainConformance = <E, R>(
 
     describe("purge — the erasure's whole-chain delete", () => {
       it("deletes the node's whole chain and nothing else; an unknown id is a no-op", async () => {
-        const { chain } = await created();
-        await value(chain.create({ id: Option.some(OTHER), state: initial, actorId: ACTOR }));
+        const { chain } = await createdWithOther();
         await value(chain.update({ id: ID, patch: {}, actorId: ACTOR }));
         await value(chain.purge(ID));
         expect(await value(chain.head(ID))).toEqual(Option.none());

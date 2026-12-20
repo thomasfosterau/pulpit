@@ -18,6 +18,7 @@ import {
   StaleVersion,
   VersionConflict,
   VersionNotFound,
+  type VersionChange,
   type VersionChainEntry,
 } from "@thomasfosterau/pulpit/VersionChain";
 import * as Arr from "effect/Array";
@@ -25,6 +26,7 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as HashMap from "effect/HashMap";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
@@ -34,6 +36,7 @@ import * as Str from "effect/String";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import {
+  ChangeMetadataUnrecorded,
   fromLeafChain,
   ProposedByUnrecorded,
   type ErasedLeafChain,
@@ -93,6 +96,45 @@ const present = <K extends string, V>(key: K, value: Option.Option<V>) =>
     onSome: (defined) => R.singleton(key, defined),
   });
 
+const toMetadataVersion = (change: VersionChange) => ({
+  version: change.version,
+  action: change.action,
+  timestamp: change.timestamp,
+  changeNote: change.changeNote,
+  minor: change.minor,
+  id: change.id,
+  type: change.type,
+  createdAt: change.createdAt,
+  modifiedAt: change.modifiedAt,
+});
+
+const metadataReader = (memory: InMemoryVersionChain): ErasedLeafChain<never>["metadata"] => ({
+  entries: (id, versions) =>
+    Effect.sync(() =>
+      HashMap.fromIterable(
+        Arr.map(
+          Arr.filter(memory.rows(), (row) => row.id === id && Arr.contains(versions, row.version)),
+          (row) =>
+            [
+              String(row.version),
+              {
+                version: row.version,
+                action: row.action,
+                timestamp: row.timestamp,
+                changeNote: row.changeNote,
+                minor: row.minor,
+              },
+            ] as const,
+        ),
+      ),
+    ),
+  versions: (request) =>
+    Effect.map(memory.versions(request), (page) => ({
+      rows: Arr.map(page.rows, toMetadataVersion),
+      more: page.more,
+    })),
+});
+
 /** An effect-orm leaf chain over the kernel's in-memory one. */
 const fakeLeafChain = (memory: InMemoryVersionChain, roots: RootLog): ErasedLeafChain<never> => {
   const merge =
@@ -106,6 +148,8 @@ const fakeLeafChain = (memory: InMemoryVersionChain, roots: RootLog): ErasedLeaf
           ...present("locales", Option.fromUndefinedOr(input.keyed)),
           actorId: Option.fromUndefinedOr(input.actor),
           ...present("expectedVersion", Option.fromUndefinedOr(input.expectedVersion)),
+          ...present("changeNote", Option.fromUndefinedOr(input.root?.changeNote)),
+          ...present("minor", Option.fromUndefinedOr(input.root?.minor)),
         }),
         writeErrors,
       );
@@ -118,6 +162,8 @@ const fakeLeafChain = (memory: InMemoryVersionChain, roots: RootLog): ErasedLeaf
           state: input.state,
           ...present("locales", Option.fromUndefinedOr(input.keyed)),
           actorId: Option.fromUndefinedOr(input.actor),
+          ...present("changeNote", Option.fromUndefinedOr(input.root?.changeNote)),
+          ...present("minor", Option.fromUndefinedOr(input.root?.minor)),
         }),
         createErrors,
       ),
@@ -125,23 +171,23 @@ const fakeLeafChain = (memory: InMemoryVersionChain, roots: RootLog): ErasedLeaf
     restore: merge(memory.restore),
     delete: (id, options) =>
       Effect.mapError(
-        memory.delete(
-          id,
-          Option.fromUndefinedOr(options.actor),
-          present("expectedVersion", Option.fromUndefinedOr(options.expectedVersion)),
-        ),
+        memory.delete(id, Option.fromUndefinedOr(options.actor), {
+          ...present("expectedVersion", Option.fromUndefinedOr(options.expectedVersion)),
+          ...present("changeNote", Option.fromUndefinedOr(options.root?.changeNote)),
+          ...present("minor", Option.fromUndefinedOr(options.root?.minor)),
+        }),
         writeErrors,
       ),
     restoreVersion: (id, version, options) =>
       Effect.mapError(
-        memory.restoreVersion(
-          id,
-          version,
-          Option.fromUndefinedOr(options.actor),
-          present("expectedVersion", Option.fromUndefinedOr(options.expectedVersion)),
-        ),
+        memory.restoreVersion(id, version, Option.fromUndefinedOr(options.actor), {
+          ...present("expectedVersion", Option.fromUndefinedOr(options.expectedVersion)),
+          ...present("changeNote", Option.fromUndefinedOr(options.root?.changeNote)),
+          ...present("minor", Option.fromUndefinedOr(options.root?.minor)),
+        }),
         restoreErrors,
       ),
+    metadata: metadataReader(memory),
     getVersion: (id, version) =>
       Effect.mapBoth(memory.getVersion(id, version), {
         onFailure: pg.VersionNotFound,
@@ -176,6 +222,8 @@ const harness = (recordsProposedBy: boolean) => {
     type: "notes",
     purge: memory.purge,
     recordsProposedBy,
+    recordsChangeNote: recordsProposedBy,
+    recordsMinor: recordsProposedBy,
   });
   return { memory, roots, chain };
 };
@@ -240,6 +288,39 @@ describe("fromLeafChain — proposedBy, the root version extra", () => {
   );
 });
 
+describe("fromLeafChain — change metadata root extras", () => {
+  const ID = "00000000-0000-4000-8000-000000000003";
+  const actorId = Option.some("u-editor");
+
+  it.effect.each(["changeNote", "minor"] as const)(
+    "dies rather than dropping %s the tree cannot record",
+    (column) =>
+      Effect.gen(function* () {
+        const memory = makeInMemoryVersionChain("notes");
+        const chain = fromLeafChain(fakeLeafChain(memory, []), {
+          type: "notes",
+          purge: memory.purge,
+          recordsProposedBy: false,
+          recordsChangeNote: false,
+          recordsMinor: false,
+        });
+        yield* chain.create({ id: Option.some(ID), state: {}, actorId });
+        const exit = yield* Effect.exit(
+          chain.update({
+            id: ID,
+            patch: {},
+            actorId,
+            ...(column === "changeNote" ? { changeNote: "Edited" } : { minor: true }),
+          }),
+        );
+        const defect = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
+        expect(Schema.is(ChangeMetadataUnrecorded)(defect)).toBe(true);
+        expect(Schema.is(ChangeMetadataUnrecorded)(defect) ? defect.column : "").toBe(column);
+        expect(yield* memory.history(ID)).toHaveLength(1);
+      }),
+  );
+});
+
 describe("fromLeafChain — the driver's own failure", () => {
   const failure = new SqlError.SqlError({
     reason: new SqlError.ConnectionError({ cause: "the pool is gone" }),
@@ -254,11 +335,14 @@ describe("fromLeafChain — the driver's own failure", () => {
     getVersion: () => failed,
     head: () => failed,
     history: () => failed,
+    metadata: { entries: () => failed, versions: () => failed },
   };
   const chain = fromLeafChain(failing, {
     type: "notes",
     purge: () => failed,
     recordsProposedBy: true,
+    recordsChangeNote: true,
+    recordsMinor: true,
   });
   const ID = "00000000-0000-4000-8000-000000000002";
   const actorId = Option.none<string>();
@@ -275,11 +359,12 @@ describe("fromLeafChain — the driver's own failure", () => {
           Effect.flip(chain.getVersion(ID, 0n)),
           Effect.flip(chain.history(ID)),
           Effect.flip(chain.head(ID)),
+          Effect.flip(chain.versions({ limit: 10 })),
           Effect.flip(chain.purge(ID)),
         ],
         { concurrency: 1 },
       );
-      expect(Arr.map(outcomes, (error) => error === failure)).toEqual(Arr.replicate(true, 9));
+      expect(Arr.map(outcomes, (error) => error === failure)).toEqual(Arr.replicate(true, 10));
     }),
   );
 });
@@ -323,6 +408,7 @@ describe("makeVersionChains", () => {
       "restore",
       "restoreVersion",
       "update",
+      "versions",
     ]);
   });
 

@@ -71,8 +71,11 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import * as P from "effect/Predicate";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import { editorialMetadata, type EditorialMetadata } from "./Editorial.ts";
 import {
   always,
   and,
@@ -99,7 +102,14 @@ import {
   type LeafRow,
   type SubtypeDefinition,
 } from "./Subtype.ts";
-import type { ColumnValue } from "./VersionChain.ts";
+import type {
+  ColumnValue,
+  VersionAction,
+  VersionChange,
+  VersionChangesPage,
+  VersionChangesRequest,
+  VersionCursor,
+} from "./VersionChain.ts";
 
 // ── The metadata projection ───────────────────────────────────────────
 
@@ -130,7 +140,16 @@ export interface DiscoveryMetadata {
   readonly schemaType: string;
   readonly published: Option.Option<Date>;
   readonly modified: Option.Option<Date>;
+  /** The leaf's optional editorial facet and its chain-derived dates. */
+  readonly editorial: Option.Option<EditorialMetadata>;
 }
+
+/**
+ * The family-supplied part of {@link DiscoveryMetadata}; Discovery attaches `editorial`.
+ *
+ * @since 0.4.0
+ */
+export type DiscoveryMetadataProjection = Omit<DiscoveryMetadata, "editorial">;
 
 /**
  * The sitemap's `lastmod` for an item: its `modified` date, else its `published` one.
@@ -232,6 +251,83 @@ export interface DiscoveryPage<Resource> {
 }
 
 /**
+ * One public version in a site changelog, with its feed-ready projection.
+ *
+ * @since 0.4.0
+ */
+export interface RecentChange<Resource> extends DiscoveryItem<Resource> {
+  readonly version: bigint;
+  readonly action: VersionAction;
+  readonly timestamp: Date;
+  readonly changeNote: Option.Option<string>;
+  readonly minor: boolean;
+}
+
+/**
+ * One family's raw position in a site-wide recent-changes cursor.
+ *
+ * @since 0.4.0
+ */
+export interface RecentChangesFamilyCursor {
+  readonly type: string;
+  readonly after: Option.Option<VersionCursor>;
+}
+
+/**
+ * The per-family keyset positions that resume a site-wide merge without gaps.
+ *
+ * @since 0.4.0
+ */
+export interface RecentChangesCursor {
+  readonly families: ReadonlyArray<RecentChangesFamilyCursor>;
+}
+
+/**
+ * A site changelog request. Keep `excludeMinor` fixed while walking pages.
+ *
+ * @since 0.4.0
+ */
+export interface RecentChangesRequest {
+  readonly limit: number;
+  readonly after?: RecentChangesCursor;
+  readonly excludeMinor?: boolean;
+}
+
+/**
+ * One site changelog page. A version's locales stay together, even past `limit`.
+ *
+ * @since 0.4.0
+ */
+export interface RecentChangesPage<Resource> {
+  readonly items: ReadonlyArray<RecentChange<Resource>>;
+  readonly next: Option.Option<RecentChangesCursor>;
+}
+
+/**
+ * The raw read and guarded projection one Discovery family contributes to a site changelog.
+ *
+ * @since 0.4.0
+ */
+export interface RecentChangesFamily<Resource, E, R> {
+  readonly type: string;
+  readonly versions: (request: VersionChangesRequest) => Effect.Effect<VersionChangesPage, E, R>;
+  readonly read: (
+    change: VersionChange,
+  ) => Effect.Effect<ReadonlyArray<RecentChange<Resource>>, E, R>;
+}
+
+/**
+ * A site-wide, newest-first recent-changes enumeration.
+ *
+ * @since 0.4.0
+ */
+export interface RecentChangesOps<Resource, E, R> {
+  readonly changes: (
+    request: RecentChangesRequest,
+  ) => Effect.Effect<RecentChangesPage<Resource>, E, R>;
+}
+
+/**
  * A discoverable family's declaration.
  *
  * @since 0.2.0
@@ -255,7 +351,7 @@ export interface DiscoveryDefinition<Row extends LeafRow, Resource, Following, E
    */
   readonly feedColumn: string;
   /** The family's metadata, from the resource an anonymous reader gets. */
-  readonly project: (resource: Resource) => DiscoveryMetadata;
+  readonly project: (resource: Resource) => DiscoveryMetadataProjection;
   /**
    * The second guard, the public cache's own gate. Omitted, it is
    * `./Publication`'s {@link serveablePolicy} at the leaf's posture: `owned`
@@ -277,6 +373,8 @@ export interface DiscoveryOps<Resource, E, R> {
   readonly feed: (request: DiscoveryRequest) => Effect.Effect<DiscoveryPage<Resource>, E, R>;
   /** The sitemap: by `id`, a stable order, keyset-paged; `lastmod` is {@link lastModified}. */
   readonly sitemap: (request: DiscoveryRequest) => Effect.Effect<DiscoveryPage<Resource>, E, R>;
+  /** This family's contribution to {@link defineRecentChanges}. */
+  readonly recent: RecentChangesFamily<Resource, E, R>;
 }
 
 /** A row read with the resource it maps to, so the cursor can read the row's own key. */
@@ -357,6 +455,7 @@ export const defineDiscovery = <Row extends LeafRow, Resource, Following, E, R>(
   const { leaf, paths, feedColumn, project } = definition;
   const type = leaf.type;
   const localised = leaf.locales !== undefined;
+  const editorial = Option.fromUndefinedOr(leaf.editorial);
   const serveable =
     definition.serveable ??
     serveablePolicy({
@@ -391,36 +490,52 @@ export const defineDiscovery = <Row extends LeafRow, Resource, Following, E, R>(
     );
   };
 
+  const editorialFor = (row: Row): Effect.Effect<Option.Option<EditorialMetadata>, E, R> =>
+    Option.match(editorial, {
+      onNone: () => Effect.succeedNone,
+      onSome: (facet) =>
+        Effect.map(leaf.chain.versions({ id: row.id, version: row.version, limit: 1 }), (page) =>
+          Option.map(Arr.head(page.rows), (change) => editorialMetadata(facet, change)),
+        ),
+    });
+
   /** One node's listed reads as items: every locale's alternates the others'. */
   const itemsOf = (
     reads: Arr.NonEmptyReadonlyArray<Read<Row, Resource>>,
     alternates: boolean,
     path: Option.Option<string>,
-  ) => {
+  ): Effect.Effect<ReadonlyArray<DiscoveryItem<Resource>>, E, R> => {
     const listed = Arr.filter(reads, (read) => serveable(read.resource));
-    if (!Arr.isReadonlyArrayNonEmpty(listed)) return [];
+    if (!Arr.isReadonlyArrayNonEmpty(listed)) {
+      return Effect.succeed<ReadonlyArray<DiscoveryItem<Resource>>>([]);
+    }
     const id = listed[0].row.id;
     const locales = Arr.sort(
       Arr.getSomes(Arr.map(listed, (read) => localeOf(read.row))),
       byCodePoint,
     );
     return Option.match(path, {
-      onNone: () => [],
+      onNone: () => Effect.succeed<ReadonlyArray<DiscoveryItem<Resource>>>([]),
       onSome: (canonical) =>
-        Arr.map(listed, (read): DiscoveryItem<Resource> => {
-          const locale = localeOf(read.row);
-          return {
-            type,
-            id,
-            path: canonical,
-            resource: read.resource,
-            metadata: project(read.resource),
-            locale,
-            alternates: alternates
-              ? Arr.filter(locales, (tag) => !Option.contains(locale, tag))
-              : [],
-          };
-        }),
+        Effect.forEach(
+          listed,
+          (read) =>
+            Effect.map(editorialFor(read.row), (projectedEditorial): DiscoveryItem<Resource> => {
+              const locale = localeOf(read.row);
+              return {
+                type,
+                id,
+                path: canonical,
+                resource: read.resource,
+                metadata: { ...project(read.resource), editorial: projectedEditorial },
+                locale,
+                alternates: alternates
+                  ? Arr.filter(locales, (tag) => !Option.contains(locale, tag))
+                  : [],
+              };
+            }),
+          { concurrency: 1 },
+        ),
     });
   };
 
@@ -464,7 +579,11 @@ export const defineDiscovery = <Row extends LeafRow, Resource, Following, E, R>(
     );
     const canonical = yield* canonicalPaths(Arr.map(read.rows, (entry) => entry.row.id));
     const items = Arr.flatten(
-      Arr.map(read.rows, (entry) => itemsOf([entry], false, HashMap.get(canonical, entry.row.id))),
+      yield* Effect.forEach(
+        read.rows,
+        (entry) => itemsOf([entry], false, HashMap.get(canonical, entry.row.id)),
+        { concurrency: 1 },
+      ),
     );
     const next =
       read.more === true
@@ -514,7 +633,11 @@ export const defineDiscovery = <Row extends LeafRow, Resource, Following, E, R>(
       Arr.map(Arr.flatten(complete), (entry) => entry.row.id),
     );
     const items = Arr.flatten(
-      Arr.map(complete, (run) => itemsOf(run, localised, HashMap.get(canonical, run[0].row.id))),
+      yield* Effect.forEach(
+        complete,
+        (run) => itemsOf(run, localised, HashMap.get(canonical, run[0].row.id)),
+        { concurrency: 1 },
+      ),
     );
     const last = Arr.last(Arr.flatten(complete));
     const ended = Option.map(last, ({ row }): DiscoveryCursor => ({
@@ -526,7 +649,160 @@ export const defineDiscovery = <Row extends LeafRow, Resource, Following, E, R>(
     return { items, next: remains ? ended : Option.none() };
   });
 
-  return { type, feed, sitemap };
+  const readRecent = Effect.fn(`${type}.discovery.recent`)(function* (change: VersionChange) {
+    const visible = yield* anonymous.publicVersion(change);
+    if (Option.isNone(visible) || !serveable(visible.value.current.resource)) return [];
+    const path = yield* paths.canonicalOf(change.id);
+    if (Option.isNone(path)) return [];
+    const projectedEditorial = Option.map(editorial, (facet) => editorialMetadata(facet, change));
+    return Arr.filterMap(visible.value.changes, (read) =>
+      serveable(read.resource.resource)
+        ? Result.succeed<RecentChange<Resource>>({
+            type,
+            id: change.id,
+            path: path.value,
+            resource: read.resource.resource,
+            metadata: { ...project(read.resource.resource), editorial: projectedEditorial },
+            locale: read.locale,
+            alternates: [],
+            version: change.version,
+            action: change.action,
+            timestamp: change.timestamp,
+            changeNote: change.changeNote,
+            minor: change.minor,
+          })
+        : Result.failVoid,
+    );
+  });
+
+  const recent: RecentChangesFamily<Resource, E, R> = {
+    type,
+    versions: (request) => leaf.chain.versions(request),
+    read: readRecent,
+  };
+
+  return { type, feed, sitemap, recent };
+};
+
+// ── Site-wide recent changes ──────────────────────────────────────────
+
+/**
+ * Merge Discovery families into one newest-first public-version changelog.
+ * The cursor carries each family's raw chain position, so rows thinned by the
+ * anonymous, serveability or canonical-path guards never cause a skip or
+ * repeat. Family types must be unique.
+ *
+ * @since 0.4.0
+ */
+export const defineRecentChanges = <Resource, E, R>(
+  families: ReadonlyArray<DiscoveryOps<Resource, E, R>>,
+): RecentChangesOps<Resource, E, R> => {
+  const duplicate = Arr.findFirst(families, (family, index) =>
+    Arr.some(families.slice(0, index), (other) => other.type === family.type),
+  );
+  if (Option.isSome(duplicate)) {
+    throw new DiscoveryDeclarationError({
+      message: `recent changes: duplicate family type '${duplicate.value.type}'`,
+    });
+  }
+
+  interface FamilyState {
+    readonly family: RecentChangesFamily<Resource, E, R>;
+    after: Option.Option<VersionCursor>;
+    readonly buffer: Array<VersionChange>;
+    exhausted: boolean;
+  }
+
+  const compareHeads: Order.Order<FamilyState> = Order.make((left, right) => {
+    const leftRow = left.buffer[0];
+    const rightRow = right.buffer[0];
+    if (leftRow === undefined || rightRow === undefined) return 0;
+    const timestamp = Order.Number(rightRow.timestamp.getTime(), leftRow.timestamp.getTime());
+    if (timestamp !== 0) return timestamp;
+    const type = byCodePoint(left.family.type, right.family.type);
+    if (type !== 0) return type;
+    const id = byCodePoint(leftRow.id, rightRow.id);
+    return id !== 0 ? id : Order.flip(Order.BigInt)(leftRow.version, rightRow.version);
+  });
+
+  const fill = Effect.fnUntraced(function* (
+    state: FamilyState,
+    request: RecentChangesRequest,
+    limit: number,
+  ) {
+    const raw = {
+      limit: Math.min(limit + 1, MAX_PAGE_LIMIT),
+      ...(Option.isSome(state.after) ? { after: state.after.value } : undefined),
+      ...(request.excludeMinor === undefined ? undefined : { excludeMinor: request.excludeMinor }),
+    };
+    const page = yield* state.family.versions(raw);
+    if (Arr.isReadonlyArrayEmpty(page.rows) && page.more) {
+      return yield* Effect.die(
+        new DiscoveryDeclarationError({
+          message: `${state.family.type}: a raw version page reported more rows but returned none`,
+        }),
+      );
+    }
+    state.buffer.push(...page.rows);
+    state.exhausted = !page.more;
+    return yield* Effect.void;
+  });
+
+  const nextCursor = (states: ReadonlyArray<FamilyState>): Option.Option<RecentChangesCursor> =>
+    Arr.some(states, (state) => Arr.isReadonlyArrayNonEmpty(state.buffer) || !state.exhausted)
+      ? Option.some({
+          families: Arr.map(states, (state) => ({
+            type: state.family.type,
+            after: state.after,
+          })),
+        })
+      : Option.none();
+
+  const changes = Effect.fn("discovery.recentChanges")(function* (request: RecentChangesRequest) {
+    const limit = pageWindow({ limit: request.limit, offset: 0 }).limit;
+    const states: Array<FamilyState> = Arr.map(families, (family) => ({
+      family: family.recent,
+      after: Option.flatMap(
+        Arr.findFirst(request.after?.families ?? [], (cursor) => cursor.type === family.type),
+        (cursor) => cursor.after,
+      ),
+      buffer: [],
+      exhausted: false,
+    }));
+    const items: Array<RecentChange<Resource>> = [];
+
+    const loop: () => Effect.Effect<void, E, R> = Effect.fnUntraced(function* () {
+      if (Arr.length(items) >= limit) return;
+      const pending = Arr.filter(
+        states,
+        (state) => Arr.isReadonlyArrayEmpty(state.buffer) && !state.exhausted,
+      );
+      yield* Effect.forEach(pending, (state) => fill(state, request, limit), { concurrency: 1 });
+
+      const available = Arr.filter(states, (state) => Arr.isReadonlyArrayNonEmpty(state.buffer));
+      if (!Arr.isReadonlyArrayNonEmpty(available)) return;
+      const chosen = Arr.min(compareHeads)(available);
+      const row = chosen.buffer[0];
+      if (row === undefined) return;
+      const projected = yield* chosen.family.read(row);
+      if (Arr.isReadonlyArrayNonEmpty(items) && Arr.length(items) + Arr.length(projected) > limit) {
+        return;
+      }
+      chosen.buffer.shift();
+      chosen.after = Option.some({
+        timestamp: row.timestamp,
+        id: row.id,
+        version: row.version,
+      });
+      items.push(...projected);
+      yield* loop();
+    });
+    yield* loop();
+
+    return { items, next: nextCursor(states) };
+  });
+
+  return { changes };
 };
 
 // ── Purge hints ───────────────────────────────────────────────────────

@@ -97,6 +97,28 @@ export const VersionAction = Schema.Literals(["create", "update", "delete"]);
 export type VersionAction = typeof VersionAction.Type;
 
 /**
+ * The optional change metadata a write records beside its state.
+ *
+ * @since 0.4.0
+ */
+export interface VersionWriteMetadata {
+  /** A human-readable note for a site changelog; absent, the version has none. */
+  readonly changeNote?: string;
+  /** Whether the edit is minor; absent, it is substantive. */
+  readonly minor?: boolean;
+}
+
+/**
+ * The change metadata recorded on one version.
+ *
+ * @since 0.4.0
+ */
+export interface VersionChangeMetadata {
+  readonly changeNote: Option.Option<string>;
+  readonly minor: boolean;
+}
+
+/**
  * One column's value in a leaf's state: a JSON value, or one of the two
  * non-JSON scalars a database row carries (`Date` for timestamps, `bigint` for
  * `bigint` columns). A content-addressed document is carried as its
@@ -154,7 +176,7 @@ export type LocalePatch = { readonly [locale: string]: ChainPatch | null | undef
  *
  * @since 0.1.0
  */
-export interface VersionChainEntry {
+export interface VersionChainEntry extends VersionChangeMetadata {
   /** The version number (0 is the create). */
   readonly version: bigint;
   /** The edit action this version recorded. */
@@ -197,6 +219,58 @@ export interface VersionRow extends VersionSnapshot {
    * version row (docs/seams.md → `VersionChain`).
    */
   readonly proposedBy: Option.Option<string>;
+}
+
+/**
+ * One reconstructed version in a cross-node change enumeration, with the
+ * chain dates an editorial projection needs.
+ *
+ * @since 0.4.0
+ */
+export interface VersionChange extends VersionSnapshot {
+  readonly id: string;
+  readonly type: string;
+  /** The version-0 commit time. */
+  readonly createdAt: Date;
+  /** The latest substantive version's commit time, at this version. */
+  readonly modifiedAt: Date;
+}
+
+/**
+ * A position in the cross-node order: timestamp descending, id ascending,
+ * then version descending.
+ *
+ * @since 0.4.0
+ */
+export interface VersionCursor {
+  readonly timestamp: Date;
+  readonly id: string;
+  readonly version: bigint;
+}
+
+/**
+ * A bounded raw version read. `id` and `version` narrow it to one node or
+ * one exact version; `after` resumes the cross-node order.
+ *
+ * @since 0.4.0
+ */
+export interface VersionChangesRequest {
+  readonly limit: number;
+  readonly after?: VersionCursor;
+  readonly id?: string;
+  readonly version?: bigint;
+  readonly excludeMinor?: boolean;
+}
+
+/**
+ * One raw version page. `more` reports rows past this page under the same
+ * filters, before any Discovery guard is applied.
+ *
+ * @since 0.4.0
+ */
+export interface VersionChangesPage {
+  readonly rows: ReadonlyArray<VersionChange>;
+  readonly more: boolean;
 }
 
 /**
@@ -396,6 +470,14 @@ export interface VersionChain<E, R> {
   ) => Effect.Effect<ReadonlyArray<VersionChainEntry>, E | NodeNotFound, R>;
   /** The node's latest version entry, or none for an id with no versions of this leaf. */
   readonly head: (id: string) => Effect.Effect<Option.Option<VersionChainEntry>, E, R>;
+  /**
+   * Reconstructed versions across this leaf, newest first by timestamp, then
+   * id ascending and version descending, keyset-paged and bounded by
+   * {@link MAX_HISTORY_LIMIT}. This store-level read applies no access policy;
+   * `./Discovery` puts its anonymous, serveability and canonical-path guards
+   * over it before exposing a change.
+   */
+  readonly versions: (request: VersionChangesRequest) => Effect.Effect<VersionChangesPage, E, R>;
   /**
    * Hard-delete the node's whole chain, every level and the identity row
    * (pulpit-pg's store: one identity delete that cascades). The erasure's
@@ -640,7 +722,7 @@ export interface VersionComparison {
  *
  * @since 0.1.0
  */
-export interface CreateInput {
+export interface CreateInput extends VersionWriteMetadata {
   /** A caller-supplied node id (client-generated ids); minted by the store when absent. */
   readonly id: Option.Option<string>;
   /** The leaf's full state at version 0: its shared columns, on a localised leaf. */
@@ -660,7 +742,7 @@ export interface CreateInput {
  *
  * @since 0.1.0
  */
-export interface Precondition {
+export interface Precondition extends VersionWriteMetadata {
   /**
    * The head version the caller last read. When present, the write fails
    * {@link StaleVersion}, writing nothing, unless the head it extends is
@@ -855,6 +937,8 @@ const sameLocales = (left: LocaleStates, right: LocaleStates): boolean =>
 
 /** The precondition a hooked write appends under: the caller's, else the head the hooks saw. */
 const pinned = (precondition: Precondition, head: VersionSnapshot): Precondition => ({
+  ...(precondition.changeNote === undefined ? undefined : { changeNote: precondition.changeNote }),
+  ...(precondition.minor === undefined ? undefined : { minor: precondition.minor }),
   expectedVersion: precondition.expectedVersion ?? head.version,
 });
 
@@ -952,12 +1036,15 @@ export const defineVersionChain = <E, R>(
       actorId: input.actorId,
     });
     const locales = applyLocalePatch({}, written.locales);
-    const next: CreateInput = {
+    const next = {
       id: Option.some(id),
       state: applyPatch({}, written.patch),
       actorId: input.actorId,
+      ...(input.changeNote === undefined ? undefined : { changeNote: input.changeNote }),
+      ...(input.minor === undefined ? undefined : { minor: input.minor }),
+      ...(R.isEmptyRecord(locales) ? undefined : { locales }),
     };
-    return yield* chain.create(R.isEmptyRecord(locales) ? next : { ...next, locales });
+    return yield* chain.create(next);
   });
 
   const merge = Effect.fnUntraced(function* (input: UpdateInput, allowDeleted: boolean) {
@@ -1082,6 +1169,9 @@ export const defineVersionChain = <E, R>(
     restoreVersion,
     history: Effect.fn(`${type}.history`)(function* (id: string, limit?: number) {
       return yield* chain.history(id, limit);
+    }),
+    versions: Effect.fn(`${type}.versions`)(function* (request: VersionChangesRequest) {
+      return yield* chain.versions(request);
     }),
   };
 };
