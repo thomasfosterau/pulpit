@@ -1100,36 +1100,36 @@ class RelationshipDown extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("RelationshipDown", {}) {}
 
-describe("defineSubtype — relationship seam failures", () => {
-  const outageLeaf = (
-    access: LeafAccess,
-    columns: ReadonlyArray<string>,
-    followers: FollowerSeam<Following, RelationshipDown, never>,
-  ) => {
-    const chain = makeInMemoryVersionChain("posts");
-    const leaves = makeInMemoryLeafStore(chain, { columns, now: NOW });
-    let viewer: Viewer = as(member);
-    const ops = defineSubtype({
-      type: "posts",
-      access,
-      chain,
-      leaves,
-      viewer: Effect.sync(() => viewer),
-      policy: gardeneriaPolicy,
-      followers,
-      toResource: (row: LeafRow) => ({ id: row.id }),
-    });
-    return {
-      ops,
-      create: (state: ChainState) => ops.create({ id: Option.none(), state }),
-      actAs: <A, E>(who: Viewer, effect: Effect.Effect<A, E>) =>
-        Effect.suspend(() => {
-          viewer = who;
-          return effect;
-        }),
-    };
+const outageLeaf = (
+  access: LeafAccess,
+  columns: ReadonlyArray<string>,
+  followers: FollowerSeam<Following, RelationshipDown, never>,
+) => {
+  const chain = makeInMemoryVersionChain("posts");
+  const leaves = makeInMemoryLeafStore(chain, { columns, now: NOW });
+  let viewer: Viewer = as(member);
+  const ops = defineSubtype({
+    type: "posts",
+    access,
+    chain,
+    leaves,
+    viewer: Effect.sync(() => viewer),
+    policy: gardeneriaPolicy,
+    followers,
+    toResource: (row: LeafRow) => ({ id: row.id }),
+  });
+  return {
+    ops,
+    create: (state: ChainState) => ops.create({ id: Option.none(), state }),
+    actAs: <A, E>(who: Viewer, effect: Effect.Effect<A, E>) =>
+      Effect.suspend(() => {
+        viewer = who;
+        return effect;
+      }),
   };
+};
 
+describe("defineSubtype — relationship seam failures", () => {
   it.effect("get fails with the follower store error, not NodeNotFound", () =>
     Effect.gen(function* () {
       const error = new RelationshipDown();
@@ -1181,8 +1181,10 @@ describe("defineSubtype — relationship seam failures", () => {
       });
       expect(yield* seam.isFollower("fan", "owner")).toBe(false);
       const isMember = seam.isMember;
-      if (isMember === undefined) return expect.fail("the audience pair was dropped");
-      expect(yield* isMember("fan", "group")).toBe(false);
+      expect(isMember).toBeDefined();
+      if (isMember !== undefined) {
+        expect(yield* isMember("fan", "group")).toBe(false);
+      }
       expect(seam.following("fan")).toEqual(HashSet.make("owner"));
       expect(seam.groups?.("fan")).toEqual(HashSet.make("group"));
     }),

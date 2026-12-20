@@ -31,7 +31,7 @@ import { loose } from "../../src/internal/client.ts";
 import { testDatabase, truncate } from "../fixtures/database.ts";
 import { Db, accounts, groups, memberships } from "../fixtures/tree.ts";
 
-const { transact: run } = testDatabase();
+const { transact: run, direct } = testDatabase();
 
 const store = makeMembershipStore({ table: memberships, client: Db });
 const memory = makeInMemoryMembershipStore();
@@ -396,13 +396,13 @@ describe("beyond the in-memory fakes", () => {
 
   it.live("isMember propagates a database failure", () =>
     Effect.gen(function* () {
-      const error = yield* run(
+      yield* run(
         Effect.gen(function* () {
           const db = yield* Db;
-          yield* db.sql`DROP TABLE pulpit_test.membership CASCADE`;
-          return yield* Effect.flip(store.isMember("ana", "g1"));
+          return yield* db.sql`DROP TABLE pulpit_test.membership CASCADE`;
         }),
       );
+      const error = yield* direct(Effect.flip(store.isMember("ana", "g1")));
       expect(SqlError.isSqlError(error)).toBe(true);
     }),
   );

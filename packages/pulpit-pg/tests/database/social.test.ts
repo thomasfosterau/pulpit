@@ -28,7 +28,7 @@ import { loose } from "../../src/internal/client.ts";
 import { testDatabase, truncate } from "../fixtures/database.ts";
 import { Db, accounts, relationships } from "../fixtures/tree.ts";
 
-const { transact: run } = testDatabase();
+const { transact: run, direct } = testDatabase();
 
 const store = makeSocialStore({ table: relationships, client: Db });
 const memory = makeInMemorySocialStore();
@@ -289,13 +289,13 @@ describe("beyond the in-memory fake", () => {
 
   it.live("isFollowing propagates a database failure", () =>
     Effect.gen(function* () {
-      const error = yield* run(
+      yield* run(
         Effect.gen(function* () {
           const db = yield* Db;
-          yield* db.sql`DROP TABLE pulpit_test.relationship CASCADE`;
-          return yield* Effect.flip(store.isFollowing("ana", "ben"));
+          return yield* db.sql`DROP TABLE pulpit_test.relationship CASCADE`;
         }),
       );
+      const error = yield* direct(Effect.flip(store.isFollowing("ana", "ben")));
       expect(SqlError.isSqlError(error)).toBe(true);
     }),
   );

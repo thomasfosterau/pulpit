@@ -33,6 +33,7 @@
  * @internal
  */
 import { Guard, Ladder, OwnedAccess, ReferenceAccess } from "@thomasfosterau/effect-auth";
+import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -121,6 +122,27 @@ const resolvedAnswer = (
   return index < 0 ? false : (answers[index] ?? false);
 };
 
+const runDecision = <A extends Account>(
+  decision: Effect.Effect<boolean, never, BridgedViewer>,
+  viewer: Option.Option<A>,
+  policy: PrivateRung<A>,
+  isFollower: (followerId: string, ownerId: string) => Effect.Effect<boolean>,
+  isMember?: (accountId: string, groupId: string) => Effect.Effect<boolean>,
+) => {
+  const asViewer = decision.pipe(
+    Effect.provideService(BridgedViewer, bridged(viewer, policy)),
+    Effect.provideService(OwnedAccess.IsFollower, {
+      isFollower,
+      following: () => OwnedAccess.nobody,
+    }),
+  );
+  if (isMember === undefined) return asViewer;
+  return Effect.provideService(asViewer, OwnedAccess.IsMember, {
+    isMember,
+    groupsOf: () => OwnedAccess.nobody,
+  });
+};
+
 /** Run one of effect-auth's read decisions as `viewer`, resolving its relationship questions outside effect-auth. */
 const decide = <A extends Account, E, R>(
   decision: Effect.Effect<boolean, never, BridgedViewer>,
@@ -132,25 +154,11 @@ const decide = <A extends Account, E, R>(
     const context = yield* Effect.context<R>();
     const followerQuestions: Array<Question> = [];
     const memberQuestions: Array<Question> = [];
-    const runDecision = (
-      isFollower: (followerId: string, ownerId: string) => Effect.Effect<boolean>,
-      isMember?: (accountId: string, groupId: string) => Effect.Effect<boolean>,
-    ) => {
-      const asViewer = decision.pipe(
-        Effect.provideService(BridgedViewer, bridged(viewer, policy)),
-        Effect.provideService(OwnedAccess.IsFollower, {
-          isFollower,
-          following: () => OwnedAccess.nobody,
-        }),
-      );
-      if (isMember === undefined) return asViewer;
-      return Effect.provideService(asViewer, OwnedAccess.IsMember, {
-        isMember,
-        groupsOf: () => OwnedAccess.nobody,
-      });
-    };
     const isMember = seam.isMember;
     const allowed = yield* runDecision(
+      decision,
+      viewer,
+      policy,
       (followerId, ownerId) => {
         followerQuestions.push([followerId, ownerId]);
         return Effect.succeed(false);
@@ -162,7 +170,10 @@ const decide = <A extends Account, E, R>(
             return Effect.succeed(false);
           },
     );
-    if (allowed || (followerQuestions.length === 0 && memberQuestions.length === 0)) {
+    if (
+      allowed ||
+      (Arr.isReadonlyArrayEmpty(followerQuestions) && Arr.isReadonlyArrayEmpty(memberQuestions))
+    ) {
       return allowed;
     }
     const followerAnswers = yield* Effect.forEach(
@@ -180,6 +191,9 @@ const decide = <A extends Account, E, R>(
             { concurrency: 1 },
           );
     return yield* runDecision(
+      decision,
+      viewer,
+      policy,
       (followerId, ownerId) =>
         Effect.succeed(resolvedAnswer(followerQuestions, followerAnswers, followerId, ownerId)),
       isMember === undefined

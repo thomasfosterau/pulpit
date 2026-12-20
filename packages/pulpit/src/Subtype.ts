@@ -352,18 +352,19 @@ export const followersOrNobody = <Following, E, R>(
       Effect.tapError(effect, (error) => Effect.logWarning(message, error)),
       () => false,
     );
-  return {
+  const adapted: {
+    -readonly [K in keyof FollowerSeam<Following, never, R>]: FollowerSeam<Following, never, R>[K];
+  } = {
     isFollower: (followerId, ownerId) =>
       orFalse(seam.isFollower(followerId, ownerId), "Follower seam failed; answering false"),
     following: seam.following,
-    ...(isMember === undefined
-      ? {}
-      : {
-          isMember: (accountId: string, groupId: string) =>
-            orFalse(isMember(accountId, groupId), "Member seam failed; answering false"),
-        }),
-    ...(seam.groups === undefined ? {} : { groups: seam.groups }),
   };
+  if (isMember !== undefined) {
+    adapted.isMember = (accountId, groupId) =>
+      orFalse(isMember(accountId, groupId), "Member seam failed; answering false");
+  }
+  if (seam.groups !== undefined) adapted.groups = seam.groups;
+  return adapted;
 };
 
 // ── Errors ────────────────────────────────────────────────────────────
