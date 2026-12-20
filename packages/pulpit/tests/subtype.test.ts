@@ -760,13 +760,13 @@ describe("defineSubtype — an owned leaf", () => {
       limit: MAX_PAGE_LIMIT,
       offset: 2,
     });
-    for (const value of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    Arr.forEach([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY], (value) => {
       expect(pageWindow({ limit: value, offset: 0 })).toEqual({
         limit: MAX_PAGE_LIMIT,
         offset: 0,
       });
       expect(pageWindow({ limit: 1, offset: value })).toEqual({ limit: 1, offset: 0 });
-    }
+    });
   });
 
   it.effect("list clamps the page to the cap and reports the unpaged total", () =>
@@ -785,14 +785,21 @@ describe("defineSubtype — an owned leaf", () => {
         ops.list({ limit: 1e9, offset: -5, includeDeleted: false, where: always }),
       );
       expect(huge.rows).toHaveLength(2);
-      for (const value of [Number.NaN, Number.POSITIVE_INFINITY]) {
-        const nonFinite = yield* actAs(
-          anonymous,
-          ops.list({ limit: value, offset: value, includeDeleted: false, where: always }),
-        );
-        expect(nonFinite.rows).toHaveLength(2);
-        expect(nonFinite.total).toBe(2);
-      }
+      yield* Effect.forEach(
+        [Number.NaN, Number.POSITIVE_INFINITY],
+        (value) =>
+          Effect.map(
+            actAs(
+              anonymous,
+              ops.list({ limit: value, offset: value, includeDeleted: false, where: always }),
+            ),
+            (nonFinite) => {
+              expect(nonFinite.rows).toHaveLength(2);
+              expect(nonFinite.total).toBe(2);
+            },
+          ),
+        { concurrency: 1, discard: true },
+      );
     }),
   );
 

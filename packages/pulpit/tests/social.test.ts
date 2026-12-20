@@ -76,13 +76,17 @@ describe("defineSocial — follows, mutes and blocks", () => {
         Option.some(2),
         ["u-a", "u-c"],
       ]);
-      for (const value of [Number.NaN, Number.POSITIVE_INFINITY]) {
-        const nonFinite = yield* social.followers("u-b", { limit: value, offset: value });
-        expect([nonFinite.total, Arr.sort(ids(nonFinite.rows), Order.String)]).toEqual([
-          Option.some(2),
-          ["u-a", "u-c"],
-        ]);
-      }
+      yield* Effect.forEach(
+        [Number.NaN, Number.POSITIVE_INFINITY],
+        (value) =>
+          Effect.map(social.followers("u-b", { limit: value, offset: value }), (nonFinite) => {
+            expect([nonFinite.total, Arr.sort(ids(nonFinite.rows), Order.String)]).toEqual([
+              Option.some(2),
+              ["u-a", "u-c"],
+            ]);
+          }),
+        { concurrency: 1, discard: true },
+      );
       expect(ids((yield* social.following("u-a", page)).rows)).toEqual(["u-b"]);
       expect(yield* as("u-a", social.unfollow("u-b"))).toEqual({ changed: true });
       expect(yield* as("u-a", social.unfollow("u-b"))).toEqual({ changed: false });

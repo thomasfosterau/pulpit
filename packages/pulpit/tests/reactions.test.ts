@@ -227,18 +227,22 @@ describe("defineReactions", () => {
           reactions.mine({ limit: 10, offset: 0 }),
         );
         expect(theirs.map((row) => row.nodeId)).toEqual([other]);
-        for (const value of [Number.NaN, Number.POSITIVE_INFINITY]) {
-          const nonFinite = yield* as(
-            Option.some(member),
-            reactions.mine({ limit: value, offset: value }),
-          );
-          expect(
-            Arr.sort(
-              nonFinite.map((row) => row.nodeId),
-              Order.String,
+        yield* Effect.forEach(
+          [Number.NaN, Number.POSITIVE_INFINITY],
+          (value) =>
+            Effect.map(
+              as(Option.some(member), reactions.mine({ limit: value, offset: value })),
+              (nonFinite) => {
+                expect(
+                  Arr.sort(
+                    nonFinite.map((row) => row.nodeId),
+                    Order.String,
+                  ),
+                ).toEqual(Arr.sort([open, owned], Order.String));
+              },
             ),
-          ).toEqual(Arr.sort([open, owned], Order.String));
-        }
+          { concurrency: 1, discard: true },
+        );
       }),
   );
 

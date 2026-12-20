@@ -572,17 +572,21 @@ describe("the inbox is the viewer's own", () => {
       );
       expect(page.total).toBe(3);
       expect(Arr.map(page.rows, (entry) => entry.event.id)).toEqual(["n-000003", "n-000002"]);
-      for (const value of [Number.NaN, Number.POSITIVE_INFINITY]) {
-        const nonFinite = yield* viewAs(
-          other,
-          notifications.inbox({ unreadOnly: false, limit: value, offset: value }),
-        );
-        expect(Arr.map(nonFinite.rows, (entry) => entry.event.id)).toEqual([
-          "n-000003",
-          "n-000002",
-          "n-000001",
-        ]);
-      }
+      yield* Effect.forEach(
+        [Number.NaN, Number.POSITIVE_INFINITY],
+        (value) =>
+          Effect.map(
+            viewAs(other, notifications.inbox({ unreadOnly: false, limit: value, offset: value })),
+            (nonFinite) => {
+              expect(Arr.map(nonFinite.rows, (entry) => entry.event.id)).toEqual([
+                "n-000003",
+                "n-000002",
+                "n-000001",
+              ]);
+            },
+          ),
+        { concurrency: 1, discard: true },
+      );
       expect(yield* viewAs(other, notifications.unreadCount)).toBe(3);
       const ids = Arr.map(outbox.events(), (stored) => stored.id);
       expect(yield* viewAs(Option.some(member), notifications.markRead(ids))).toBe(0);

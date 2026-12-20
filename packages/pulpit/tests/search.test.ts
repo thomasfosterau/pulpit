@@ -109,7 +109,7 @@ describe("fuseRankings", () => {
     expect(ids(fuseRankings([{ name: "text", hits: hitsOf("a", "b") }], { limit: 1 }))).toEqual([
       "a",
     ]);
-    for (const value of [Number.NaN, Number.POSITIVE_INFINITY]) {
+    Arr.forEach([Number.NaN, Number.POSITIVE_INFINITY], (value) => {
       expect(
         ids(
           fuseRankings([{ name: "text", hits: hitsOf("a", "b", "c") }], {
@@ -118,7 +118,7 @@ describe("fuseRankings", () => {
           }),
         ),
       ).toEqual(["a", "b", "c"]);
-    }
+    });
   });
 
   it("takes k, and falls back to RRF_K for a k that is not finite and positive", () => {
