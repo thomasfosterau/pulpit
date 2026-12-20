@@ -219,7 +219,7 @@ export const versionMetadataReader = <I>(config: {
             versions.length,
             false,
           ),
-          (found) => decodeMetadataRows(found).pipe(Effect.orDie),
+          (input) => decodeMetadataRows(input).pipe(Effect.orDie),
         );
         return HashMap.fromIterable(
           Arr.map(found, (row) => [String(row.version), entryOf(row)] as const),
@@ -232,7 +232,7 @@ export const versionMetadataReader = <I>(config: {
         const db = yield* client;
         const found = yield* Effect.flatMap(
           rows(db, predicatesFor(request), limit + 1, true),
-          (found) => decodeMetadataRows(found).pipe(Effect.orDie),
+          (input) => decodeMetadataRows(input).pipe(Effect.orDie),
         );
         const page = found.slice(0, limit);
         return {
