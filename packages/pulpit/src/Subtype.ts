@@ -916,26 +916,24 @@ const emptyPage = <A>(request: { readonly total?: boolean }): Page<A> =>
  */
 export const MAX_PAGE_LIMIT = 1000;
 
+interface PageWindow {
+  readonly limit: number;
+  readonly offset: number;
+  readonly total?: boolean;
+}
+
 /**
  * SEC-INPUT-003: a page window clamped to [1, MAX_PAGE_LIMIT] and offset >= 0; a non-finite limit reads as MAX_PAGE_LIMIT, a non-finite offset as 0. Forwards `total: false` so the store reports `more` instead of `total`.
  *
  * @since 0.4.0
  */
-export const pageWindow = (request: {
-  readonly limit: number;
-  readonly offset: number;
-  readonly total?: boolean;
-}): {
-  readonly limit: number;
-  readonly offset: number;
-  readonly total?: boolean;
-} => {
+export const pageWindow = (request: PageWindow): PageWindow => {
   const query = {
     limit: Number.isFinite(request.limit)
       ? Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT))
       : MAX_PAGE_LIMIT,
     offset: Number.isFinite(request.offset) ? Math.max(0, Math.trunc(request.offset)) : 0,
-  };
+  } satisfies PageWindow;
   if (request.total === false) {
     Object.assign(query, { total: false });
   }
