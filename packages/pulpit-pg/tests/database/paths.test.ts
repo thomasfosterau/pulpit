@@ -87,18 +87,16 @@ describe("PathStore over PostgreSQL agrees with the in-memory store", () => {
     ["canonicalOf an id that is no UUID", (s) => s.canonicalOf("x")],
   ];
   it.live("claims, lookups and releases agree at every step", () =>
-    Effect.gen(function* () {
-      yield* Effect.forEach(
-        steps,
-        ([_name, step]) =>
-          Effect.gen(function* () {
-            expect(outcome(yield* run(step(store)))).toEqual(
-              outcome(yield* Effect.exit(step(memory))),
-            );
-          }),
-        { concurrency: 1 },
-      );
-    }),
+    Effect.forEach(
+      steps,
+      ([_name, step]) =>
+        Effect.gen(function* () {
+          expect(outcome(yield* run(step(store)))).toEqual(
+            outcome(yield* Effect.exit(step(memory))),
+          );
+        }),
+      { concurrency: 1 },
+    ),
   );
 });
 

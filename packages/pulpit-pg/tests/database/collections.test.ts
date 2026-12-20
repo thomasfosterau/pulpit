@@ -66,33 +66,30 @@ const entriesBoth = (parentId: string, limit: number) =>
 
 describe("CollectionStore over PostgreSQL agrees with the in-memory store", () => {
   it.live("replace rewrites the whole order through reorders, removals and a refill", () =>
-    Effect.gen(function* () {
-      yield* Effect.forEach(
-        [
-          { label: "a first order", entries: order(m1, m2, m3) },
-          { label: "a reorder", entries: order(m3, m1, m2) },
-          { label: "an append and a removal", entries: order(m1, m2, m4, m5) },
-          {
-            label: "a tie on position, broken by member id",
-            entries: [
-              { memberId: m4, position: 0 },
-              { memberId: m2, position: 0 },
-              { memberId: m1, position: 1 },
-            ],
-          },
-          { label: "an emptying", entries: order() },
-          { label: "a refill", entries: order(m5, m4) },
-        ],
-        ({ label, entries }) =>
-          Effect.gen(function* () {
-            yield* replaceBoth(listA, entries);
-            const read = yield* entriesBoth(listA, 10);
-            expect(read.sql, label).toEqual(read.memory);
-            expect(read.sql, label).toHaveLength(entries.length);
-          }),
-        { concurrency: 1 },
-      );
-    }),
+    Effect.forEach(
+      [
+        { entries: order(m1, m2, m3) },
+        { entries: order(m3, m1, m2) },
+        { entries: order(m1, m2, m4, m5) },
+        {
+          entries: [
+            { memberId: m4, position: 0 },
+            { memberId: m2, position: 0 },
+            { memberId: m1, position: 1 },
+          ],
+        },
+        { entries: order() },
+        { entries: order(m5, m4) },
+      ],
+      ({ entries }) =>
+        Effect.gen(function* () {
+          yield* replaceBoth(listA, entries);
+          const read = yield* entriesBoth(listA, 10);
+          expect(read.sql).toEqual(read.memory);
+          expect(read.sql).toHaveLength(entries.length);
+        }),
+      { concurrency: 1 },
+    ),
   );
 
   it.live("entries is at most limit, and none for a limit below one or an unknown parent", () =>
