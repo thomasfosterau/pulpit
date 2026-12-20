@@ -75,6 +75,10 @@ describe("PathStore over PostgreSQL agrees with the in-memory store", () => {
     ["A re-claims its canonical path: a no-op", (s) => s.claim(A, "about-us")],
     ["canonicalOf A", (s) => s.canonicalOf(A)],
     [
+      "canonicalOfMany A, B, C and an invalid id",
+      (s) => s.canonicalOfMany?.([A, B, C, "x"]) ?? Effect.succeedNone,
+    ],
+    [
       "A moves to team, then back to about-us (its alias is promoted)",
       (s) => Effect.andThen(s.claim(A, "team"), s.claim(A, "about-us")),
     ],

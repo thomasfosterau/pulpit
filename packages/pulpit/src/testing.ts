@@ -1249,6 +1249,9 @@ export const makeInMemoryLeafStore = (
  * @since 0.1.0
  */
 export interface InMemoryPathStore extends PathStore<never, never> {
+  readonly canonicalOfMany: (
+    nodeIds: ReadonlyArray<string>,
+  ) => Effect.Effect<HashMap.HashMap<string, string>>;
   /** Every stored path and its entry, aliases included. */
   readonly entries: () => HashMap.HashMap<string, PathEntry>;
 }
@@ -1277,6 +1280,16 @@ export const makeInMemoryPathStore = (): InMemoryPathStore => {
   return {
     lookup: (path) => Effect.sync(() => HashMap.get(entries, path)),
     canonicalOf: (nodeId) => Effect.sync(() => canonicalOf(nodeId)),
+    canonicalOfMany: (nodeIds) =>
+      Effect.sync(() =>
+        HashMap.fromIterable(
+          Arr.getSomes(
+            Arr.map(Arr.dedupe(nodeIds), (nodeId) =>
+              Option.map(canonicalOf(nodeId), (path) => [nodeId, path] as const),
+            ),
+          ),
+        ),
+      ),
     claim: (nodeId, path) =>
       Effect.suspend(() => {
         const held = HashMap.get(entries, path);

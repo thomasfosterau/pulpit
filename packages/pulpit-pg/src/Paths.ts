@@ -14,7 +14,7 @@
  * @since 0.0.0
  */
 
-import { and, eq, ne, sql } from "@thomasfosterau/effect-orm/Expr";
+import { and, eq, inArray, ne, sql } from "@thomasfosterau/effect-orm/Expr";
 import type * as Table from "@thomasfosterau/effect-orm/Table";
 import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import * as Column from "@thomasfosterau/effect-orm-pg/Column";
@@ -22,6 +22,7 @@ import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
 import { PathTaken, type PathStore } from "@thomasfosterau/pulpit/Paths";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { ClientKey, StoreError } from "./internal/client.ts";
@@ -86,7 +87,7 @@ export type PathTable = ReturnType<typeof makePathTable>["table"];
  * transaction.
  *
  * - `lookup(path)` is the row by key; `canonicalOf(id)` the node's canonical
- *   row.
+ *   row; `canonicalOfMany(ids)` reads their canonical rows in one statement.
  * - `claim(id, path)` first checks the row at `path` under `FOR UPDATE`, and
  *   fails `PathTaken` when another node holds it canonically, before
  *   writing anything. It then turns the node's previous canonical row into
@@ -130,6 +131,19 @@ export const makePathStore = <I>(config: {
             return Option.map(Arr.head(rows), (row) => row.path);
           })
         : Effect.succeedNone,
+    canonicalOfMany: (nodeIds) => {
+      const valid = Arr.dedupe(Arr.filter(nodeIds, isNodeId));
+      if (!Arr.isReadonlyArrayNonEmpty(valid)) return Effect.succeed(HashMap.empty());
+      return Effect.flatMap(client, (db) =>
+        Effect.map(
+          db
+            .select({ nodeId: table.nodeId, path: table.path })
+            .from(table)
+            .where(and(inArray(table.nodeId, valid), eq(table.canonical, true))),
+          (rows) => HashMap.fromIterable(Arr.map(rows, (row) => [row.nodeId, row.path] as const)),
+        ),
+      );
+    },
     claim: (nodeId, path) =>
       Effect.gen(function* () {
         const db = yield* client;

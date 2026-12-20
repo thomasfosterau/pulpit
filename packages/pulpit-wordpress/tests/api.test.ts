@@ -61,6 +61,7 @@ import {
   type RenderRequest,
   type SearchRequest,
   type WordPressConfig,
+  type WordPressCaching,
   type Taxonomy,
   type TermFields,
   type WordPressResponse,
@@ -159,6 +160,7 @@ type Target = "posts" | "pages" | "media";
 /** What a test may vary about {@link site}: the bound columns, which types are bound, a failing seam. */
 interface SiteOptions {
   readonly columns?: PostColumns;
+  readonly caching?: WordPressCaching;
   readonly bound?: ReadonlyArray<PostType>;
   readonly failing?: "render" | "list";
   /** Bind `category` and `post_tag` over two term leaves and their assignment families (phase 2). */
@@ -460,6 +462,7 @@ const site = (options: SiteOptions = {}) => {
         }),
     },
   };
+  if (options.caching !== undefined) Object.assign(config, { caching: options.caching });
   const api = defineWordPress(
     options.terms === true
       ? {
@@ -983,6 +986,42 @@ describe("the wp/v2 read API — caching (CACHE-AUTH-005)", () => {
       ).toEqual(["public", "private, no-store", "private, no-store", "private, no-store"]);
     }),
   );
+
+  it.effect("adds configured freshness and purge tags to public responses only", () =>
+    Effect.gen(function* () {
+      const wp = site({
+        terms: true,
+        caching: {
+          sMaxAge: 60,
+          maxAge: 30,
+          staleWhileRevalidate: 15,
+          cacheTags: true,
+        },
+      });
+      const post = yield* wp.create("posts", {});
+      const item = yield* wp.get(`/wp/v2/posts/${post.wireId}`);
+      const list = yield* wp.get("/wp/v2/posts");
+      const index = yield* wp.get("/");
+      const privateItem = yield* wp.get(`/wp/v2/posts/${post.wireId}`, [], Option.some(member));
+      const parent = yield* wp.createTerm("category");
+      const child = yield* wp.createTerm("category", { parentId: parent.id });
+      const term = yield* wp.get(`/wp/v2/categories/${child.wireId}`);
+      const lifetime = "public, s-maxage=60, max-age=30, stale-while-revalidate=15";
+      expect([item, list, index].map((response) => response.headers["cache-control"])).toEqual([
+        lifetime,
+        lifetime,
+        lifetime,
+      ]);
+      expect(item.headers["cache-tag"]).toBe(`node:posts:${post.id}`);
+      expect(list.headers["cache-tag"]).toBe(`discovery:posts, node:posts:${post.id}`);
+      expect(term.headers["cache-tag"]).toBe(
+        `node:category:${child.id}, node:category:${parent.id}`,
+      );
+      expect(index.headers["cache-tag"]).toBeUndefined();
+      expect(privateItem.headers["cache-control"]).toBe("private, no-store");
+      expect(privateItem.headers["cache-tag"]).toBeUndefined();
+    }),
+  );
 });
 const conditional = (
   wp: ReturnType<typeof site>,
@@ -1046,6 +1085,37 @@ describe("the wp/v2 read API — conditional reads", () => {
       );
       expect(statuses).toEqual([304, 304, 304]);
       expect((yield* conditional(wp, path, '"other"')).status).toBe(200);
+    }),
+  );
+
+  it.effect("tags a collection with its body and paging headers, and revalidates it", () =>
+    Effect.gen(function* () {
+      const wp = site({ caching: { collectionEtags: true, cacheTags: true } });
+      const first = yield* wp.create("posts", {});
+      const path = "/wp/v2/posts";
+      const query: ReadonlyArray<readonly [string, string]> = [["per_page", "1"]];
+      const fresh = yield* wp.get(path, query);
+      const etag = fresh.headers["etag"] ?? "";
+      expect(/^W\/"[0-9a-f]{64}"$/.test(etag)).toBe(true);
+      expect(fresh.headers["x-wp-total"]).toBe("1");
+      const matched = yield* conditional(wp, path, etag, query);
+      expect(matched).toEqual({
+        status: 304,
+        headers: {
+          etag,
+          "cache-control": "public",
+          "cache-tag": `discovery:posts, node:posts:${first.id}`,
+        },
+        body: Option.none(),
+      });
+      const head = yield* wp.get(path, query, Option.none(), "HEAD");
+      expect(head.headers["etag"]).toBe(etag);
+      expect(head.body).toEqual(Option.none());
+      yield* wp.create("posts", {});
+      const changed = yield* conditional(wp, path, etag, query);
+      expect(changed.status).toBe(200);
+      expect(changed.headers["x-wp-total"]).toBe("2");
+      expect(changed.headers["etag"]).not.toBe(etag);
     }),
   );
 

@@ -35,6 +35,7 @@
 
 import * as Effect from "effect/Effect";
 import * as Equivalence from "effect/Equivalence";
+import type * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -96,6 +97,15 @@ export interface PathStore<E, R> {
   readonly lookup: (path: string) => Effect.Effect<Option.Option<PathEntry>, E, R>;
   /** The node's canonical path, or none. */
   readonly canonicalOf: (nodeId: string) => Effect.Effect<Option.Option<string>, E, R>;
+  /**
+   * The canonical paths of `nodeIds`, by node id, in one read. Stores that
+   * cannot batch may omit this; readers fall back to `canonicalOf`.
+   *
+   * @since 0.4.0
+   */
+  readonly canonicalOfMany?: (
+    nodeIds: ReadonlyArray<string>,
+  ) => Effect.Effect<HashMap.HashMap<string, string>, E, R>;
   /**
    * Make `path` the node's canonical path, in one step: fails
    * {@link PathTaken} when another node holds it canonically; otherwise

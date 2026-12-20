@@ -69,6 +69,7 @@
 
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -243,7 +244,7 @@ export interface DiscoveryDefinition<Row extends LeafRow, Resource, Following, E
    */
   readonly leaf: SubtypeDefinition<Row, Resource, Following, E, R>;
   /** The family's path table, for each item's canonical path. */
-  readonly paths: Pick<PathStore<E, R>, "canonicalOf">;
+  readonly paths: Pick<PathStore<E, R>, "canonicalOf" | "canonicalOfMany">;
   /**
    * The feed's order: newest first by this view column (a timestamp, such
    * as a live pointer's `publishedAt`), `NULL`s last, then `id` ascending.
@@ -370,15 +371,35 @@ export const defineDiscovery = <Row extends LeafRow, Resource, Following, E, R>(
     toResource: (row) => ({ row, resource: leaf.toResource(row) }),
   });
 
-  /** One node's listed reads as items: its path read once, every locale's alternates the others'. */
-  const itemsOf = Effect.fnUntraced(function* (
+  /** The canonical paths of one page's nodes, in one batch when the store provides it. */
+  const canonicalPaths = (ids: ReadonlyArray<string>) => {
+    const unique = Arr.dedupe(ids);
+    if (!Arr.isReadonlyArrayNonEmpty(unique)) {
+      return Effect.succeed(HashMap.empty<string, string>());
+    }
+    if (paths.canonicalOfMany !== undefined) return paths.canonicalOfMany(unique);
+    return Effect.map(
+      Effect.forEach(
+        unique,
+        (id) =>
+          Effect.map(paths.canonicalOf(id), (path) =>
+            Option.map(path, (canonical) => [id, canonical] as const),
+          ),
+        { concurrency: 1 },
+      ),
+      (found) => HashMap.fromIterable(Arr.getSomes(found)),
+    );
+  };
+
+  /** One node's listed reads as items: every locale's alternates the others'. */
+  const itemsOf = (
     reads: Arr.NonEmptyReadonlyArray<Read<Row, Resource>>,
     alternates: boolean,
-  ) {
+    path: Option.Option<string>,
+  ) => {
     const listed = Arr.filter(reads, (read) => serveable(read.resource));
     if (!Arr.isReadonlyArrayNonEmpty(listed)) return [];
     const id = listed[0].row.id;
-    const path = yield* paths.canonicalOf(id);
     const locales = Arr.sort(
       Arr.getSomes(Arr.map(listed, (read) => localeOf(read.row))),
       byCodePoint,
@@ -401,7 +422,7 @@ export const defineDiscovery = <Row extends LeafRow, Resource, Following, E, R>(
           };
         }),
     });
-  });
+  };
 
   /** The reads grouped into runs of one node each, in page order. */
   const byNode = (
@@ -441,12 +462,9 @@ export const defineDiscovery = <Row extends LeafRow, Resource, Following, E, R>(
         : [{ column: feedColumn, direction: "desc" }],
       pageWindow({ limit: request.limit, offset: 0 }).limit,
     );
+    const canonical = yield* canonicalPaths(Arr.map(read.rows, (entry) => entry.row.id));
     const items = Arr.flatten(
-      yield* Effect.forEach(
-        Arr.map(read.rows, (row) => [row] as const),
-        (one) => itemsOf(one, false),
-        { concurrency: 1 },
-      ),
+      Arr.map(read.rows, (entry) => itemsOf([entry], false, HashMap.get(canonical, entry.row.id))),
     );
     const next =
       read.more === true
@@ -492,8 +510,11 @@ export const defineDiscovery = <Row extends LeafRow, Resource, Following, E, R>(
               ),
               (whole) => byNode(whole.rows),
             );
+    const canonical = yield* canonicalPaths(
+      Arr.map(Arr.flatten(complete), (entry) => entry.row.id),
+    );
     const items = Arr.flatten(
-      yield* Effect.forEach(complete, (run) => itemsOf(run, localised), { concurrency: 1 }),
+      Arr.map(complete, (run) => itemsOf(run, localised, HashMap.get(canonical, run[0].row.id))),
     );
     const last = Arr.last(Arr.flatten(complete));
     const ended = Option.map(last, ({ row }): DiscoveryCursor => ({

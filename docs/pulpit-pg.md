@@ -247,7 +247,7 @@ The database suite puts the same documents through this store and the kernel's `
 
 The kernel's `PathStore` ([Seams → `PathStore`](seams.md#pathstoree-r-the-path-table)) for `routable`: one path table per routable namespace, `makePathTable({ schema, name, identity })`, `(path PRIMARY KEY, node_id → node.id ON DELETE CASCADE, canonical)` with a partial unique index (`node_id WHERE canonical`) holding at most one canonical row per node. `makePathStore({ table, client })` binds it:
 
-- `lookup(path)` is the row by key, `canonicalOf(id)` the node's canonical row, `release(id)` deletes it and keeps the aliases.
+- `lookup(path)` is the row by key, `canonicalOf(id)` the node's canonical row, `canonicalOfMany(ids)` their canonical rows in one `node_id IN (…)` read, and `release(id)` deletes the node's canonical row and keeps the aliases.
 - `claim(id, path)` is the uniqueness pre-check, then the claim. It reads the row at `path` `FOR UPDATE` and fails `PathTaken` when another node holds it canonically, **before writing anything**; it then turns the node's previous canonical row into an alias and upserts `path` as its canonical row, over an alias at `path` (the node's own, which a revert promotes, or another node's, which the claim takes over). The upsert is guarded by the key: `ON CONFLICT (path) DO UPDATE … WHERE NOT canonical OR node_id = $id`, so a concurrent claim that took the path after the check makes this one `PathTaken` instead of overwriting it (the database suite races two). The caller's transaction then rolls back the alias it made, as `routable` rolls back the append.
 - `PathTaken` names the path, never the holder. An id that is no canonical UUID holds no path. Every call runs in the caller's transaction.
 

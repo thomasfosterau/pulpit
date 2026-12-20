@@ -56,7 +56,15 @@ interface Entry {
 }
 
 /** Pages (routable, localised, publish-gated), a menu leaf, entry leaf and their collection. */
-const site = (declared: { readonly maxDepth?: number } = {}) => {
+const site = (
+  declared: {
+    readonly maxDepth?: number;
+    readonly entryReads?: {
+      readonly batch: (ids: ReadonlyArray<string>) => void;
+      readonly single: () => void;
+    };
+  } = {},
+) => {
   let viewer: Viewer = as(member);
   const viewerOf = Effect.sync(() => viewer);
 
@@ -120,12 +128,27 @@ const site = (declared: { readonly maxDepth?: number } = {}) => {
     members: items,
     store: makeInMemoryCollectionStore(),
   });
-  const links = defineLinkList({
-    type: "menu-links",
+  const entryLeaf =
+    declared.entryReads === undefined
+      ? items
+      : {
+          ...items,
+          getManyLocalised: (ids: ReadonlyArray<string>, locales: ReadonlyArray<string>) =>
+            Effect.suspend(() => {
+              declared.entryReads?.batch(ids);
+              return items.getManyLocalised(ids, locales);
+            }),
+          getLocalised: (id: string, locales: ReadonlyArray<string>) =>
+            Effect.suspend(() => {
+              declared.entryReads?.single();
+              return items.getLocalised(id, locales);
+            }),
+        };
+  const definition = {
+    type: "menu-links" as const,
     defaultLocale: "en",
-    ...declared,
     entries: collection,
-    entryLeaf: items,
+    entryLeaf,
     target: (entry: Entry): Option.Option<LinkTarget> =>
       P.isString(entry.path)
         ? Option.some({ kind: "path", path: entry.path })
@@ -136,7 +159,9 @@ const site = (declared: { readonly maxDepth?: number } = {}) => {
             : Option.none(),
     resolve: resolveLocalised(pages, { defaultLocale: "en" }),
     nodes: pages,
-  });
+  };
+  if (declared.maxDepth !== undefined) Object.assign(definition, { maxDepth: declared.maxDepth });
+  const links = defineLinkList(definition);
 
   const actAs = <A, E>(who: Viewer, effect: Effect.Effect<A, E>) =>
     Effect.ensuring(
@@ -405,6 +430,39 @@ describe("defineLinkList", () => {
       expect(Arr.map(anon, (link) => link.target.kind)).toEqual(["node"]);
       expect(Arr.map(anon, (link) => link.entry.label)).toEqual(["Open"]);
       expect(owner).toEqual(["Open", "Closed"]);
+    }),
+  );
+
+  it.effect("reads a level's entries in one localised batch, with no per-entry reads", () =>
+    Effect.gen(function* () {
+      const batches: Array<ReadonlyArray<string>> = [];
+      let singles = 0;
+      const ops = site({
+        entryReads: {
+          batch: (ids) => {
+            batches.push(ids);
+          },
+          single: () => {
+            singles += 1;
+          },
+        },
+      });
+      yield* runAtNow(
+        Effect.gen(function* () {
+          const target = yield* ops.page("home", "public");
+          yield* ops.publish(target.id);
+          const menuId = yield* ops.menu();
+          const ids = yield* Effect.forEach(
+            ["One", "Two", "Three"],
+            (label) => ops.entry(menuId, { en: label }, { nodeId: target.id }),
+            { concurrency: 1 },
+          );
+          const found = yield* ops.read(anonymous, menuId);
+          expect(Arr.map(found, (link) => link.entry.label)).toEqual(["One", "Two", "Three"]);
+          expect(batches).toEqual([ids]);
+          expect(singles).toBe(0);
+        }),
+      );
     }),
   );
 

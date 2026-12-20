@@ -240,7 +240,12 @@ import {
   type RenditionOps,
 } from "@thomasfosterau/pulpit/Media";
 
-import type { PublicationFact, PublicationOps, SubtypeOps } from "@thomasfosterau/pulpit/Subtype";
+import type {
+  LocalisedResource,
+  PublicationFact,
+  PublicationOps,
+  SubtypeOps,
+} from "@thomasfosterau/pulpit/Subtype";
 import { defineWorkingCopy } from "@thomasfosterau/pulpit/WorkingCopy";
 import {
   CommentDepthExceeded,
@@ -905,6 +910,19 @@ export type _SubtypeOpsListFollowing = Assert<
     ListRequest<Subquery>
   >
 >;
+export type _SubtypeOpsGetManyLocalised = Assert<
+  Equals<
+    SubtypeOps<string, StoreFailure, Transaction>["getManyLocalised"],
+    (
+      ids: ReadonlyArray<string>,
+      locales: ReadonlyArray<string>,
+    ) => Effect.Effect<
+      HashMap.HashMap<string, LocalisedResource<string>>,
+      StoreFailure,
+      Transaction
+    >
+  >
+>;
 // The gated compare: the chain's comparison behind `getVersion`'s gate.
 export type _SubtypeCompare = Assert<
   Equals<
@@ -1498,6 +1516,16 @@ export type _PathLookup = Assert<
   Equals<
     PathStore<StoreFailure, Transaction>["lookup"],
     (path: string) => Effect.Effect<Option.Option<PathEntry>, StoreFailure, Transaction>
+  >
+>;
+export type _PathCanonicalOfMany = Assert<
+  Equals<
+    Pick<PathStore<StoreFailure, Transaction>, "canonicalOfMany">,
+    {
+      readonly canonicalOfMany?: (
+        nodeIds: ReadonlyArray<string>,
+      ) => Effect.Effect<HashMap.HashMap<string, string>, StoreFailure, Transaction>;
+    }
   >
 >;
 export type _PathTakenTag = Assert<Equals<PathTaken["_tag"], "PathTaken">>;

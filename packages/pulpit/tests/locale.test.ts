@@ -6,6 +6,7 @@
  */
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
@@ -23,6 +24,7 @@ import {
   WriteRejected,
   type LeafRow,
   type LeafStore,
+  type FollowerSeam,
   type LocalisedResource,
   type LifecycleHooks,
   type Viewer,
@@ -243,6 +245,8 @@ const pages = (
     readonly leaves?: (
       store: InMemoryLeafStore,
     ) => LeafStore<LeafRow, InMemoryFollowing, never, never>;
+    readonly followers?: FollowerSeam<InMemoryFollowing, never, never>;
+    readonly preview?: Effect.Effect<Option.Option<string>>;
   } = {},
 ) => {
   const chain = makeInMemoryVersionChain("pages");
@@ -260,16 +264,19 @@ const pages = (
     leaves: options.gated === true ? publication.leaves : heads,
     viewer: Effect.sync(() => viewer),
     policy: gardeneriaPolicy,
-    followers: follows,
+    followers: options.followers ?? follows,
     toResource: toPage,
     locales: level,
   };
   const hooked =
     options.hooks === undefined ? base : { ...base, hooks: Effect.succeed(options.hooks) };
+  const publicationConfig = {
+    live: publication.live,
+    facts: publication.facts,
+  };
+  if (options.preview !== undefined) Object.assign(publicationConfig, { preview: options.preview });
   const ops = defineSubtype(
-    options.gated === true
-      ? { ...hooked, publication: { live: publication.live, facts: publication.facts } }
-      : hooked,
+    options.gated === true ? { ...hooked, publication: publicationConfig } : hooked,
   );
   const actAs = <A, E>(who: Viewer, effect: Effect.Effect<A, E>) =>
     Effect.suspend(() => {
@@ -362,6 +369,105 @@ describe("getLocalised", () => {
       expect(reader.resource.title).toBe("Bonjour");
       expect(owner.resource.title).toBe("Salut");
       expect(rung.resource.title).toBe("Salut");
+    }),
+  );
+});
+
+describe("localised batch reads", () => {
+  it.effect("memoises getLocalised follower checks across the head and locale rows", () =>
+    Effect.gen(function* () {
+      const lookups: Array<readonly [string, string]> = [];
+      const audience: FollowerSeam<InMemoryFollowing, never, never> = {
+        ...follows,
+        isFollower: (followerId, ownerId) =>
+          Effect.suspend(() => {
+            lookups.push([followerId, ownerId]);
+            return Effect.succeed(true);
+          }),
+      };
+      const { ops, actAs } = pages({ followers: audience });
+      const { id } = yield* seed(ops, "followers");
+      const found = yield* actAs(as(otherMember), ops.getLocalised(id, ["en", "fr"]));
+      expect(found.locale).toBe("en");
+      expect(lookups).toEqual([[otherMember.id, member.id]]);
+    }),
+  );
+
+  it.effect("getManyLocalised reads one page, with per-node fallback and hidden ids omitted", () =>
+    Effect.gen(function* () {
+      const queries: Array<ReadonlyArray<string>> = [];
+      const { ops, actAs } = pages({
+        leaves: (store) => ({
+          ...store,
+          listLocalised: (query) =>
+            Effect.suspend(() => {
+              queries.push(query.locales);
+              return store.listLocalised(query);
+            }),
+        }),
+      });
+      const first = yield* seed(ops);
+      const second = yield* seed(ops);
+      yield* ops.update({ id: second.id, patch: {}, locales: { fr: null } });
+      const hidden = yield* seed(ops, "private");
+      const found = yield* actAs(
+        anonymous,
+        ops.getManyLocalised([first.id, second.id, hidden.id, "missing"], ["fr", "en"]),
+      );
+      expect(HashMap.size(found)).toBe(2);
+      expect(HashMap.get(found, first.id)).toEqual(
+        Option.some({
+          locale: "fr",
+          resource: expect.objectContaining({ title: "Bonjour" }),
+        }),
+      );
+      expect(HashMap.get(found, second.id)).toEqual(
+        Option.some({
+          locale: "en",
+          resource: expect.objectContaining({ title: "Hello" }),
+        }),
+      );
+      expect(HashMap.has(found, hidden.id)).toBe(false);
+      expect(queries).toEqual([["fr", "en"]]);
+    }),
+  );
+
+  it.effect("getManyLocalised keeps the per-viewer head-or-live choice", () =>
+    Effect.gen(function* () {
+      const { ops, actAs } = pages({ gated: true });
+      const { id } = yield* seed(ops);
+      yield* TestClock.setTime(NOW.getTime());
+      const publication = yield* Effect.fromOption(ops.publication);
+      yield* publication.publish(id);
+      yield* ops.update({ id, patch: {}, locales: { fr: { title: "Salut" } } });
+      const reader = yield* actAs(anonymous, ops.getManyLocalised([id], ["fr"]));
+      const owner = yield* actAs(as(member), ops.getManyLocalised([id], ["fr"]));
+      const rung = yield* actAs(as(moderator), ops.getManyLocalised([id], ["fr"]));
+      const title = (found: HashMap.HashMap<string, LocalisedResource<Page>>) =>
+        Option.map(HashMap.get(found, id), (row) => row.resource.title);
+      expect([title(reader), title(owner), title(rung)]).toEqual([
+        Option.some("Bonjour"),
+        Option.some("Salut"),
+        Option.some("Salut"),
+      ]);
+    }),
+  );
+
+  it.effect("getManyLocalised applies a preview grant per id and never to a tombstone", () =>
+    Effect.gen(function* () {
+      let grant = Option.none<string>();
+      const { ops, actAs } = pages({
+        gated: true,
+        preview: Effect.sync(() => grant),
+      });
+      const granted = yield* seed(ops, "private");
+      const other = yield* seed(ops, "private");
+      grant = Option.some(granted.id);
+      const found = yield* actAs(anonymous, ops.getManyLocalised([granted.id, other.id], ["en"]));
+      expect([...HashMap.keys(found)]).toEqual([granted.id]);
+      yield* actAs(as(member), ops.delete(granted.id));
+      const deleted = yield* actAs(anonymous, ops.getManyLocalised([granted.id, other.id], ["en"]));
+      expect(HashMap.size(deleted)).toBe(0);
     }),
   );
 });
