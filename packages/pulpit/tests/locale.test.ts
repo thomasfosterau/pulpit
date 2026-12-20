@@ -246,7 +246,7 @@ const pages = (
       store: InMemoryLeafStore,
     ) => LeafStore<LeafRow, InMemoryFollowing, never, never>;
     readonly followers?: FollowerSeam<InMemoryFollowing, never, never>;
-    readonly preview?: Effect.Effect<Option.Option<string>, never>;
+    readonly preview?: Effect.Effect<Option.Option<string>>;
   } = {},
 ) => {
   const chain = makeInMemoryVersionChain("pages");
