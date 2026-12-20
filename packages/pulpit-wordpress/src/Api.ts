@@ -2170,7 +2170,11 @@ export const defineWordPress = <R, Following = never>(
     );
   };
 
-  const authorBody = (wireId: WireId, profile: Author): Schema.JsonObject => ({
+  const authorBody = (
+    wireId: WireId,
+    profile: Author,
+    context: "embed" | "view" = "embed",
+  ): Schema.JsonObject => ({
     id: wireId,
     name: profile.name,
     url: profile.url,
@@ -2178,6 +2182,7 @@ export const defineWordPress = <R, Following = never>(
     link: `${site.url}/?author=${wireId}`,
     slug: profile.slug,
     avatar_urls: profile.avatarUrls,
+    ...(context === "view" ? { meta: [] } : {}),
     _links: {
       self: [{ href: restUrl(`/wp/v2/users/${wireId}`), targetHints: { allow: ["GET"] } }],
       collection: [{ href: restUrl("/wp/v2/users") }],
@@ -2240,10 +2245,8 @@ export const defineWordPress = <R, Following = never>(
   };
 
   /** A user in `view` context: the embed form plus `meta`. */
-  const userBody = (wireId: WireId, profile: Author): Schema.JsonObject => ({
-    ...authorBody(wireId, profile),
-    meta: [],
-  });
+  const userBody = (wireId: WireId, profile: Author): Schema.JsonObject =>
+    authorBody(wireId, profile, "view");
 
   /** An item's `_embedded`, only the rels asked for and only targets the viewer may read. */
   const embeddedOf = (
