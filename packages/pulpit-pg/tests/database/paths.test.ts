@@ -12,7 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
-import { beforeAll, it } from "@effect/vitest";
+import { beforeEach, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makePathStore } from "../../src/Paths.ts";
 import { makeVersionChains } from "../../src/VersionChain.ts";
@@ -46,8 +46,11 @@ const outcome = <A, E>(exit: Exit.Exit<A, E>) =>
 /** One step over either store. */
 type Step = <E, R>(paths: PathStore<E, R>) => Effect.Effect<unknown, E | PathTaken, R>;
 
-beforeAll(() =>
-  exec(
+let memory = makeInMemoryPathStore();
+
+beforeEach(() => {
+  memory = makeInMemoryPathStore();
+  return exec(
     Effect.andThen(
       truncate,
       Effect.forEach(
@@ -56,11 +59,10 @@ beforeAll(() =>
         { concurrency: 1 },
       ),
     ),
-  ),
-);
+  );
+});
 
 describe("PathStore over PostgreSQL agrees with the in-memory store", () => {
-  const memory = makeInMemoryPathStore();
   const steps: ReadonlyArray<readonly [string, Step]> = [
     ["A claims about", (s) => s.claim(A, "about")],
     ["B claims about: taken", (s) => s.claim(B, "about")],
@@ -84,9 +86,18 @@ describe("PathStore over PostgreSQL agrees with the in-memory store", () => {
     ["lookup a path nobody holds", (s) => s.lookup("nowhere")],
     ["canonicalOf an id that is no UUID", (s) => s.canonicalOf("x")],
   ];
-  it.live.each(steps)("%s", ([_name, step]) =>
+  it.live("claims, lookups and releases agree at every step", () =>
     Effect.gen(function* () {
-      expect(outcome(yield* run(step(store)))).toEqual(outcome(yield* Effect.exit(step(memory))));
+      yield* Effect.forEach(
+        steps,
+        ([_name, step]) =>
+          Effect.gen(function* () {
+            expect(outcome(yield* run(step(store)))).toEqual(
+              outcome(yield* Effect.exit(step(memory))),
+            );
+          }),
+        { concurrency: 1 },
+      );
     }),
   );
 });

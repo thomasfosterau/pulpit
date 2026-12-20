@@ -13,7 +13,7 @@ import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { beforeAll, it } from "@effect/vitest";
+import { beforeEach, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeDocumentStore } from "../../src/Documents.ts";
 import { testDatabase, truncate, withDb } from "../fixtures/database.ts";
@@ -22,7 +22,7 @@ import { Db, documents } from "../fixtures/tree.ts";
 const { transact: run } = testDatabase();
 
 const store = makeDocumentStore({ table: documents, document: Schema.Json, client: Db });
-const memory = makeInMemoryDocumentStore<Schema.Json>();
+let memory = makeInMemoryDocumentStore<Schema.Json>();
 
 const samples: ReadonlyArray<readonly [string, Schema.Json]> = [
   ["an empty object", {}],
@@ -34,7 +34,12 @@ const samples: ReadonlyArray<readonly [string, Schema.Json]> = [
   ["an escaped key", { 'k"\n': "v" }],
 ];
 
-beforeAll(() => run(truncate));
+beforeEach(() =>
+  Effect.gen(function* () {
+    memory = makeInMemoryDocumentStore<Schema.Json>();
+    yield* run(truncate);
+  }),
+);
 
 describe("DocumentStore over PostgreSQL", () => {
   it.live.each(samples)("%s hashes as the kernel's canonical text does", ([_name, document]) =>
@@ -52,7 +57,7 @@ describe("DocumentStore over PostgreSQL", () => {
       const again = yield* run(store.put({ b: [1, 2], a: 1 }));
       expect(again).toEqual({ hash: first.hash, inserted: false });
       const rows = yield* run(withDb((db) => db.select({ n: count() }).from(documents)));
-      expect(Arr.map(rows, (row) => row.n)).toEqual([samples.length + 1]);
+      expect(Arr.map(rows, (row) => row.n)).toEqual([1]);
     }),
   );
 

@@ -13,7 +13,7 @@ import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Str from "effect/String";
-import { beforeAll, it } from "@effect/vitest";
+import { beforeEach, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeExternalIdStore } from "../../src/ExternalIds.ts";
 import { makeVersionChains } from "../../src/VersionChain.ts";
@@ -24,13 +24,14 @@ const { transact: run } = testDatabase();
 
 const chains = makeVersionChains({ tree, tables, client: Db });
 const store = makeExternalIdStore({ table: externalIds, client: Db });
-const memory = makeInMemoryExternalIdStore();
+let memory = makeInMemoryExternalIdStore();
 
 const node = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
-beforeAll(() =>
+beforeEach(() =>
   run(
     Effect.gen(function* () {
+      memory = makeInMemoryExternalIdStore();
       yield* truncate;
       yield* Effect.forEach(
         [1, 2, 3, 4],
@@ -55,31 +56,35 @@ const lookupBoth = (authority: string, ids: ReadonlyArray<string>) =>
     };
   });
 
+const calls = [
+  ["wikidata", "Q1", node(1)],
+  ["wikidata", "Q1", node(1)],
+  ["wikidata", "Q1", node(2)],
+  ["wikidata", "Q2", node(1)],
+  ["wikidata", "Q2", node(2)],
+  ["doi", "10.1/x", node(1)],
+  ["doi", "10.1/x", node(3)],
+  ["isbn", "978-0", node(3)],
+] as const;
+const linkBoth = () =>
+  Effect.gen(function* () {
+    const fromSql = yield* run(
+      Effect.forEach(calls, ([authority, id, target]) => store.link(authority, id, target), {
+        concurrency: 1,
+      }),
+    );
+    const fromMemory = yield* Effect.forEach(
+      calls,
+      ([authority, id, target]) => memory.link(authority, id, target),
+      { concurrency: 1 },
+    );
+    return { fromSql, fromMemory };
+  });
+
 describe("ExternalIdStore over PostgreSQL agrees with the in-memory store", () => {
   it.live("link answers linked, present and taken on either unique key", () =>
     Effect.gen(function* () {
-      const calls = [
-        ["wikidata", "Q1", node(1)],
-        ["wikidata", "Q1", node(1)],
-        ["wikidata", "Q1", node(2)],
-        ["wikidata", "Q2", node(1)],
-        ["wikidata", "Q2", node(2)],
-        ["doi", "10.1/x", node(1)],
-        ["doi", "10.1/x", node(3)],
-        ["isbn", "978-0", node(3)],
-      ] as const;
-      const fromSql = yield* run(
-        Effect.forEach(calls, ([authority, id, target]) => store.link(authority, id, target), {
-          concurrency: 1,
-        }),
-      );
-      const fromMemory = yield* Effect.forEach(
-        calls,
-        ([authority, id, target]) => memory.link(authority, id, target),
-        {
-          concurrency: 1,
-        },
-      );
+      const { fromSql, fromMemory } = yield* linkBoth();
       expect(fromSql).toEqual(fromMemory);
       expect(fromSql).toEqual([
         "linked",
@@ -96,6 +101,7 @@ describe("ExternalIdStore over PostgreSQL agrees with the in-memory store", () =
 
   it.live("lookup reads every named id of one authority, none for an unknown one", () =>
     Effect.gen(function* () {
+      yield* linkBoth();
       const cases = [
         ["wikidata", ["Q1", "Q2", "Q9"]],
         ["doi", ["10.1/x", "Q1"]],
@@ -113,6 +119,7 @@ describe("ExternalIdStore over PostgreSQL agrees with the in-memory store", () =
 
   it.live("recordBaseline replaces a link's baseline; an unknown link stays absent", () =>
     Effect.gen(function* () {
+      yield* linkBoth();
       const baseline = { title: "Q1's title", year: 1999, tags: ["a"], note: null };
       const writes = [
         ["wikidata", "Q1", baseline],
@@ -148,6 +155,7 @@ describe("ExternalIdStore over PostgreSQL agrees with the in-memory store", () =
 
   it.live("a node's purge takes its links (the foreign key cascades)", () =>
     Effect.gen(function* () {
+      yield* linkBoth();
       yield* run(chains.links.purge(node(3)));
       expect(HashMap.size(yield* run(store.lookup("isbn", ["978-0"])))).toBe(0);
       expect(HashMap.size(yield* run(store.lookup("doi", ["10.1/x"])))).toBe(1);

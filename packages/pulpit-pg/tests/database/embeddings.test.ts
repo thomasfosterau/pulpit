@@ -21,7 +21,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Schema from "effect/Schema";
-import { beforeAll, it } from "@effect/vitest";
+import { beforeEach, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeDocumentStore } from "../../src/Documents.ts";
 import { makeEmbeddingStore } from "../../src/Embeddings.ts";
@@ -36,15 +36,16 @@ const docs = makeDocumentStore({
   client: Db,
 });
 const store = makeEmbeddingStore({ tables: embeddings, documents, client: Db });
-const memory = makeInMemoryEmbeddingStore();
+let memory = makeInMemoryEmbeddingStore();
 
 const model: EmbeddingModel = { model: "embed-test", provider: "test", dimensions: 3 };
 const next: EmbeddingModel = { ...model, model: "embed-test-2", inputType: "document" };
 
 let hashes: ReadonlyArray<DocumentHash> = [];
 
-beforeAll(() =>
+beforeEach(() =>
   Effect.gen(function* () {
+    memory = makeInMemoryEmbeddingStore();
     yield* run(truncate);
     hashes = yield* run(
       Effect.forEach(
@@ -84,7 +85,8 @@ describe("EmbeddingStore over PostgreSQL agrees with the in-memory store", () =>
     "write stores the vectors and dequeues them; a written document is never queued again",
     () =>
       Effect.gen(function* () {
-        const [a = "", b = ""] = hashes;
+        const [a = "", b = "", c = ""] = hashes;
+        yield* Effect.forEach([a, b, c], enqueueBoth, { concurrency: 1, discard: true });
         const written = [{ hash: a, vector: [0.5, -1, 2e-3] }];
         yield* both(store.write(written, model), memory.write(written, model));
         yield* enqueueBoth(a);
@@ -108,16 +110,25 @@ describe("EmbeddingStore over PostgreSQL agrees with the in-memory store", () =>
 
   it.live("discard dequeues; the queue then agrees again", () =>
     Effect.gen(function* () {
-      const [, b = ""] = hashes;
+      const [a = "", b = "", c = ""] = hashes;
+      yield* Effect.forEach([a, b, c], enqueueBoth, { concurrency: 1, discard: true });
       yield* both(store.discard([b]), memory.discard([b]));
       const pending = yield* pendingBoth(10);
       expect(pending.sql).toEqual(pending.memory);
+      expect(pending.sql).toEqual([a, c]);
     }),
   );
 
   it.live("a new model makes an older model's vector pending, until it is re-embedded", () =>
     Effect.gen(function* () {
-      const [a = "", , c = ""] = hashes;
+      const [a = "", b = "", c = ""] = hashes;
+      yield* both(
+        store.write([{ hash: a, vector: [0.5, -1, 2e-3] }], model),
+        memory.write([{ hash: a, vector: [0.5, -1, 2e-3] }], model),
+      );
+      yield* enqueueBoth(b);
+      yield* both(store.discard([b]), memory.discard([b]));
+      yield* enqueueBoth(c);
       const pending = yield* pendingBoth(10, next);
       expect(pending.sql).toEqual(pending.memory);
       expect(pending.sql).toEqual([c, a]);
@@ -153,7 +164,11 @@ describe("the sweep (beyond the in-memory fake)", () => {
     "pending hands out a stored document with no vector and no queue row, after the queue",
     () =>
       Effect.gen(function* () {
-        const [, b = "", c = ""] = hashes;
+        const [a = "", b = "", c = ""] = hashes;
+        yield* run(store.write([{ hash: a, vector: [0.5, -1, 2e-3] }], model));
+        yield* run(store.enqueue(c));
+        yield* run(store.enqueue(b));
+        yield* run(store.discard([b]));
         // c is queued, b was discarded, and d is stored but never enqueued.
         const { hash: d } = yield* run(docs.put({ text: "delta" }));
         expect(yield* run(store.pending(10, model))).toEqual([c, d]);
@@ -169,6 +184,8 @@ describe("the sweep (beyond the in-memory fake)", () => {
   it.live("purging the document takes its queue row and vector (the foreign keys cascade)", () =>
     Effect.gen(function* () {
       const [a = "", , c = ""] = hashes;
+      yield* run(store.write([{ hash: a, vector: [0.5, -1, 2e-3] }], model));
+      yield* run(store.enqueue(c));
       yield* run(
         Effect.gen(function* () {
           const db = yield* Db;

@@ -28,7 +28,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { beforeAll, it } from "@effect/vitest";
+import { beforeEach, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeDocumentStore } from "../../src/Documents.ts";
 import { makeAccountErasureStore, makePurgeStore } from "../../src/Erasure.ts";
@@ -69,22 +69,40 @@ const purgeStore = makePurgeStore({
 });
 const erasure = makeAccountErasureStore({ root: tables.root, owners, client: Db });
 
-const memoryNotes = makeInMemoryVersionChain("notes");
-const memoryLinks = makeInMemoryVersionChain("links");
-const memoryPosts = makeInMemoryVersionChain("posts");
-const memoryDocuments = makeInMemoryDocumentStore<{ readonly text: string }>();
-const memoryPurge = makeInMemoryPurgeStore({
+let memoryNotes = makeInMemoryVersionChain("notes");
+let memoryLinks = makeInMemoryVersionChain("links");
+let memoryPosts = makeInMemoryVersionChain("posts");
+let memoryDocuments = makeInMemoryDocumentStore<{ readonly text: string }>();
+let memoryPurge = makeInMemoryPurgeStore({
   chains: [memoryNotes, memoryLinks],
   documents: memoryDocuments,
   documentColumns: ["body"],
   blobColumns: ["href"],
 });
-const memoryPostLeaves = makeInMemoryLeafStore(memoryPosts, {
+let memoryPostLeaves = makeInMemoryLeafStore(memoryPosts, {
   columns: ["title", "visibility", "draft", "groupId", "rank", "score", "publishedAt"],
 });
-const memoryErasure = makeInMemoryAccountErasureStore([
+let memoryErasure = makeInMemoryAccountErasureStore([
   { type: "posts", chain: memoryPosts, leaves: memoryPostLeaves },
 ]);
+const resetMemory = () => {
+  memoryNotes = makeInMemoryVersionChain("notes");
+  memoryLinks = makeInMemoryVersionChain("links");
+  memoryPosts = makeInMemoryVersionChain("posts");
+  memoryDocuments = makeInMemoryDocumentStore<{ readonly text: string }>();
+  memoryPurge = makeInMemoryPurgeStore({
+    chains: [memoryNotes, memoryLinks],
+    documents: memoryDocuments,
+    documentColumns: ["body"],
+    blobColumns: ["href"],
+  });
+  memoryPostLeaves = makeInMemoryLeafStore(memoryPosts, {
+    columns: ["title", "visibility", "draft", "groupId", "rank", "score", "publishedAt"],
+  });
+  memoryErasure = makeInMemoryAccountErasureStore([
+    { type: "posts", chain: memoryPosts, leaves: memoryPostLeaves },
+  ]);
+};
 
 const node = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const blob = (c: string) => c.repeat(64);
@@ -128,8 +146,9 @@ const storedDocuments = () =>
     }),
   );
 
-beforeAll(() =>
+beforeEach(() =>
   Effect.gen(function* () {
+    resetMemory();
     yield* run(truncate);
     [d1, d2] = yield* Effect.map(
       run(
@@ -245,12 +264,12 @@ describe("PurgeStore over PostgreSQL agrees with the in-memory store", () => {
     Effect.gen(function* () {
       // node 2 still carries d1: asked outright, the store keeps it.
       expect(yield* run(purgeStore.deleteUnreferencedDocuments([d1]))).toEqual([]);
-      expect(yield* storedDocuments()).toEqual([d1]);
+      expect(yield* storedDocuments()).toContain(d1);
       // A store with no `documents` deletes nothing at all.
       const blind = makePurgeStore({ client: Db });
       expect(yield* run(blind.deleteUnreferencedDocuments([d1]))).toEqual([]);
       expect(yield* run(blind.unreferencedBlobs([blob("z")]))).toEqual([]);
-      expect(yield* storedDocuments()).toEqual([d1]);
+      expect(yield* storedDocuments()).toContain(d1);
     }),
   );
 
@@ -269,6 +288,7 @@ describe("the purge is the whole chain or nothing (beyond the fake)", () => {
     () =>
       Effect.gen(function* () {
         const before = yield* versionsOf(node(2));
+        const documentsBefore = yield* storedDocuments();
         expect(before).toBeGreaterThan(0);
         const exit = yield* Effect.exit(
           run(
@@ -282,7 +302,7 @@ describe("the purge is the whole chain or nothing (beyond the fake)", () => {
         );
         expect(Exit.isFailure(exit)).toBe(true);
         expect(yield* versionsOf(node(2))).toBe(before);
-        expect(yield* storedDocuments()).toEqual([d1]);
+        expect(yield* storedDocuments()).toEqual(documentsBefore);
         expect(Option.isSome(yield* run(stores.notes.ownerOf(node(2))))).toBe(true);
       }),
   );
@@ -295,7 +315,7 @@ const both = <A, E>(fromSql: Effect.Effect<A, E, Db>, fromMemory: Effect.Effect<
   });
 
 describe("AccountErasureStore over PostgreSQL agrees with the in-memory store", () => {
-  beforeAll(() =>
+  beforeEach(() =>
     Effect.gen(function* () {
       const posts: ReadonlyArray<
         readonly [
