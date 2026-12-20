@@ -33,6 +33,7 @@ import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import {
   defineDiscovery,
+  defineRecentChanges,
   type DiscoveryItem,
   lastModified,
   purgeHintHook,
@@ -40,6 +41,9 @@ import {
   type DiscoveryPage,
   type DiscoveryRequest,
   type PurgeHint,
+  type RecentChangesCursor,
+  type RecentChangesPage,
+  type RecentChangesRequest,
 } from "../src/Discovery.ts";
 import {
   defineLocaleLevel,
@@ -74,7 +78,7 @@ interface Resource {
 }
 
 const toResource = (row: LeafRow): Resource => {
-  const { id, version: _version, action: _action, ownerId: _ownerId, ...attributes } = row;
+  const { id, version: _version, action: _action, ...attributes } = row;
   return { id, attributes };
 };
 
@@ -98,8 +102,10 @@ const at = (minutes: number) =>
 const fixture = (options: {
   readonly gated: boolean;
   readonly sortable: Option.Option<ReadonlyArray<string>>;
+  readonly type?: string;
 }) => {
-  const chain = makeInMemoryVersionChain("posts");
+  const type = options.type ?? "posts";
+  const chain = makeInMemoryVersionChain(type);
   const heads = makeInMemoryLeafStore(chain, {
     columns: ["title", "visibility", "draft", "moderationState", "createdAt", "publishedAt"],
   });
@@ -107,7 +113,7 @@ const fixture = (options: {
   const paths = makeInMemoryPathStore();
   let viewer: Viewer = as(member);
   const base: SubtypeDefinition<LeafRow, Resource, InMemoryFollowing, never, never> = {
-    type: "posts",
+    type,
     access: ownedAccess({ draft: true, moderation: true }),
     chain,
     leaves: options.gated ? publication.leaves : heads,
@@ -161,6 +167,30 @@ const walk = (
       ? Effect.succeed(ids)
       : Effect.map(walk(read, limit, page.next), (rest) => [...ids, ...rest]);
   });
+
+const walkRecent = (
+  read: (request: RecentChangesRequest) => Effect.Effect<RecentChangesPage<Resource>>,
+  limit: number,
+  excludeMinor = false,
+  after: Option.Option<RecentChangesCursor> = Option.none(),
+): Effect.Effect<RecentChangesPage<Resource>["items"]> =>
+  Effect.flatMap(
+    read({
+      limit,
+      excludeMinor,
+      ...Option.match(after, {
+        onNone: () => ({}),
+        onSome: (cursor) => ({ after: cursor }),
+      }),
+    }),
+    (page) =>
+      Option.isNone(page.next)
+        ? Effect.succeed(page.items)
+        : Effect.map(walkRecent(read, limit, excludeMinor, page.next), (rest) => [
+            ...page.items,
+            ...rest,
+          ]),
+  );
 
 describe("what is discoverable (an owned leaf)", () => {
   const cells = Arr.flatMap(["public", "followers", "private"] as const, (visibility) =>
@@ -749,4 +779,153 @@ describe("a localised leaf", () => {
       expect(Arr.sort(Arr.map(one.items, pair), Order.String)).toEqual(["a:en", "a:fr"]);
     }),
   );
+
+  it.effect.each([1, 2, 3, 1000])(
+    "recent changes keeps each live version's locales together, %i at a time",
+    (limit) =>
+      Effect.gen(function* () {
+        const items = yield* run(
+          Effect.flatMap(site(), (discovery) =>
+            walkRecent(defineRecentChanges([discovery]).changes, limit),
+          ),
+        );
+        expect(Arr.map(items, pair)).toEqual([
+          "a:en",
+          "a:fr",
+          "b:en",
+          "c:de",
+          "c:en",
+          "c:fr",
+          "d:-",
+          "e:en",
+        ]);
+      }),
+  );
+});
+
+describe("site-wide recent changes", () => {
+  type Item = RecentChangesPage<Resource>["items"][number];
+  const key = (item: Item) => `${item.type}:${item.id}@${item.version}`;
+
+  const seed = Effect.gen(function* () {
+    const posts = fixture({ gated: false, sortable: Option.none(), type: "posts" });
+    const pages = fixture({ gated: false, sortable: Option.none(), type: "pages" });
+    yield* posts.create("a", { ...publicState("A v0"), createdAt: at(5) });
+    yield* posts.ops.update({
+      id: "a",
+      patch: { title: "A v1" },
+      changeNote: "A edit",
+    });
+    yield* posts.ops.update({
+      id: "a",
+      patch: { title: "A typo" },
+      changeNote: "Typo",
+      minor: true,
+    });
+    yield* pages.create("b", { ...publicState("B v0"), createdAt: at(4) });
+    yield* pages.ops.update({
+      id: "b",
+      patch: { title: "B v1" },
+      changeNote: "B edit",
+    });
+    const postDiscovery = defineDiscovery({
+      leaf: posts.leaf,
+      paths: posts.paths,
+      feedColumn: "createdAt",
+      project,
+    });
+    const pageDiscovery = defineDiscovery({
+      leaf: pages.leaf,
+      paths: pages.paths,
+      feedColumn: "createdAt",
+      project,
+    });
+    return defineRecentChanges([postDiscovery, pageDiscovery]);
+  });
+
+  it.effect.each([1, 2, 3])("merges every family newest first, %i at a time", (limit) =>
+    Effect.gen(function* () {
+      const items = yield* run(Effect.flatMap(seed, (recent) => walkRecent(recent.changes, limit)));
+      expect(Arr.map(items, key)).toEqual([
+        "pages:b@1",
+        "pages:b@0",
+        "posts:a@2",
+        "posts:a@1",
+        "posts:a@0",
+      ]);
+    }),
+  );
+
+  it.effect("carries notes, minor flags and the historical feed projection", () =>
+    Effect.gen(function* () {
+      const items = yield* run(Effect.flatMap(seed, (recent) => walkRecent(recent.changes, 1000)));
+      expect(
+        Arr.map(items, (item) => [key(item), item.changeNote, item.minor, item.metadata.title]),
+      ).toEqual([
+        ["pages:b@1", Option.some("B edit"), false, "B v1"],
+        ["pages:b@0", Option.none(), false, "B v0"],
+        ["posts:a@2", Option.some("Typo"), true, "A typo"],
+        ["posts:a@1", Option.some("A edit"), false, "A v1"],
+        ["posts:a@0", Option.none(), false, "A v0"],
+      ]);
+      expect(Arr.every(items, (item) => item.resource.attributes["ownerId"] === member.id)).toBe(
+        true,
+      );
+    }),
+  );
+
+  it.effect("excludes minor edits on request", () =>
+    Effect.gen(function* () {
+      const items = yield* run(
+        Effect.flatMap(seed, (recent) => walkRecent(recent.changes, 2, true)),
+      );
+      expect(Arr.map(items, key)).toEqual(["pages:b@1", "pages:b@0", "posts:a@1", "posts:a@0"]);
+      expect(Arr.every(items, (item) => !item.minor)).toBe(true);
+    }),
+  );
+
+  it.effect("guards the current node and every historical version, path and serveability", () =>
+    Effect.gen(function* () {
+      const { leaf, ops, paths, create } = fixture({ gated: false, sortable: Option.none() });
+      yield* create("old-public", publicState("public then private"));
+      yield* ops.update({ id: "old-public", patch: { visibility: "private" } });
+      yield* create("old-private", {
+        ...publicState("private then public"),
+        visibility: "private",
+      });
+      yield* ops.update({ id: "old-private", patch: { visibility: "public" } });
+      yield* create("unpath", publicState("no canonical path"), Option.none());
+      const discovery = defineDiscovery({ leaf, paths, feedColumn: "createdAt", project });
+      const items = yield* run(walkRecent(defineRecentChanges([discovery]).changes, 1000));
+      expect(Arr.map(items, key)).toEqual(["posts:old-private@1"]);
+      const blocked = defineDiscovery({
+        leaf,
+        paths,
+        feedColumn: "createdAt",
+        project,
+        serveable: () => false,
+      });
+      expect(yield* run(walkRecent(defineRecentChanges([blocked]).changes, 1000))).toEqual([]);
+    }),
+  );
+
+  it.effect("a publish-gated leaf lists its live version, never an unpublished head", () =>
+    Effect.gen(function* () {
+      const { leaf, ops, paths, create } = fixture({ gated: true, sortable: Option.none() });
+      const lifecycle = yield* Effect.fromOption(ops.publication);
+      yield* create("live", publicState("live v0"));
+      yield* lifecycle.publish("live", { at: at(10) });
+      yield* ops.update({ id: "live", patch: { title: "unpublished head" } });
+      const discovery = defineDiscovery({ leaf, paths, feedColumn: "createdAt", project });
+      const items = yield* run(walkRecent(defineRecentChanges([discovery]).changes, 1000));
+      expect(Arr.map(items, key)).toEqual(["posts:live@0"]);
+      expect(items[0]?.metadata.title).toBe("live v0");
+    }),
+  );
+
+  it("refuses duplicate family types", () => {
+    const { leaf, paths } = fixture({ gated: false, sortable: Option.none() });
+    const discovery = defineDiscovery({ leaf, paths, feedColumn: "createdAt", project });
+    expect(() => defineRecentChanges([discovery, discovery])).toThrow(/duplicate family type/u);
+  });
 });

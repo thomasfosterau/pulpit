@@ -690,6 +690,8 @@ const priorStates = (event: BeforeWriteEvent): ReadonlyArray<ChainState> =>
  *       version: 0n,
  *       action: "create",
  *       timestamp: new Date(0),
+ *       changeNote: Option.none(),
+ *       minor: false,
  *       state: { body: first.hash },
  *     }),
  *     patch: { body: second.hash },

@@ -5,8 +5,8 @@
  * must never touch, and an owned leaf (`posts`: the owned access axes and
  * one column of every orderable type, for the leaf store's filter and
  * order). Its tables live in the `pulpit_test` schema, the identity table
- * carries a `slug` extra, the root version table records `proposedBy`, and
- * the `entry` branch view projects a `search` vector. `fixtureDatabase`
+ * carries a `slug` extra, the root version table records `proposedBy` and
+ * change metadata, and the `entry` branch view projects a `search` vector. `fixtureDatabase`
  * declares all of it, with every store's table, for the migrator.
  */
 
@@ -56,7 +56,11 @@ export const tables = VersionTree.tables(tree, {
   schema,
   root: {
     identityColumns: { slug: Column.text().nullable() },
-    versionColumns: { proposedBy: Column.text().nullable().named("proposed_by") },
+    versionColumns: {
+      proposedBy: Column.text().nullable().named("proposed_by"),
+      changeNote: Column.text().nullable().named("change_note"),
+      minor: Column.boolean().nullable(),
+    },
     pointers: ["live"],
   },
 });

@@ -112,6 +112,7 @@ import { Guard, type Ladder } from "@thomasfosterau/effect-auth";
 import { ResourceHandlers, type Assemble, type Handlers } from "@thomasfosterau/effect-jsonapi";
 import type { CacheEvictionFailed } from "./Cache.ts";
 import type { Visibility } from "./Content.ts";
+import { EDITORIAL_COLUMNS, editorialViolation, type EditorialFacet } from "./Editorial.ts";
 import {
   always,
   and,
@@ -151,6 +152,8 @@ import {
   type VersionConflict,
   type VersionNotFound,
   type VersionSnapshot,
+  type VersionChange,
+  type VersionWriteMetadata,
   type NodeAlreadyExists,
   type WriteAction,
   type ChainAppendEvent,
@@ -916,6 +919,26 @@ export interface VersionMeta {
 export interface VersionedResource {
   // oxlint-disable-next-line effect/prefer-option-over-null -- a wire contract: a JSON:API resource object's optional `meta`, read structurally off effect-jsonapi's resource objects, which spell it `?: T | undefined`, so a bare `?: object` would refuse them
   readonly meta?: object | undefined;
+}
+
+/**
+ * One publicly readable historical resource, in its locale when it has one.
+ *
+ * @since 0.4.0
+ */
+export interface VersionResource<Resource> {
+  readonly resource: Resource;
+  readonly locale: Option.Option<string>;
+}
+
+/**
+ * A node's current public resource and its publicly readable resources at one historical version.
+ *
+ * @since 0.4.0
+ */
+export interface PublicVersion<Resource> {
+  readonly current: Resource;
+  readonly changes: ReadonlyArray<VersionResource<Resource>>;
 }
 
 // A version is a non-negative integer with no leading zero: anything else in
@@ -1755,6 +1778,13 @@ export interface SubtypeDefinition<Row extends LeafRow, Resource, Following, E, 
    */
   readonly locales?: LocaleLevel;
   /**
+   * The optional editorial facet ({@link EditorialFacet}). Its three columns
+   * must be shared columns of the view, not translated columns, or
+   * {@link defineSubtype} throws {@link SubtypeDeclarationError}. Every write
+   * is checked against these vocabularies after the leaf's before hooks.
+   */
+  readonly editorial?: EditorialFacet;
+  /**
    * The live pointer, opt-in. With it, the view-private rung,
    * the corpus-write rung on a reference leaf and a row's own owner read
    * the head; everyone else reads the live version (a node with none is
@@ -1846,7 +1876,7 @@ export interface RestoreRequest extends Precondition {
  *
  * @since 0.1.0
  */
-export interface CreateRequest {
+export interface CreateRequest extends VersionWriteMetadata {
   readonly id: Option.Option<string>;
   readonly state: ChainState;
   /** A localised leaf's locale level at version 0; absent, none. */
@@ -1878,6 +1908,17 @@ export interface SubtypeOps<Resource, E, R, Following = never> {
    * cache may hold.
    */
   readonly publicResource: (id: string) => Effect.Effect<Option.Option<Resource>, E, R>;
+  /**
+   * The current anonymous resource and the resources at `change` that the
+   * same anonymous reader may see. The node must be publicly readable now;
+   * each historical row must pass its own read gate too. On a publish-gated
+   * leaf only the currently live version is admitted. A different leaf type,
+   * a hidden current node, or a hidden historical version answers none / an
+   * empty `changes` list rather than disclosing it (`SEC-AUTH-ENUM-001`).
+   */
+  readonly publicVersion: (
+    change: VersionChange,
+  ) => Effect.Effect<Option.Option<PublicVersion<Resource>>, E, R>;
   /**
    * The leaf's write gate on `id`, as `update` runs it: the acting account,
    * or the gate's failure. For a surface outside the chain (a working copy)
@@ -2094,31 +2135,48 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
 ): SubtypeOps<Resource, E, R, Following> => {
   const { type, access, leaves, policy, followers, toResource } = definition;
   const hooks = definition.hooks ?? Effect.succeed(noHooks<Resource, E, R>());
+  const editorial = Option.fromUndefinedOr(definition.editorial);
   // The history reads run no hook, so they read through a chain bound without one.
   const history = defineVersionChain(type, definition.chain);
-  // Bound only for a leaf that declares hooks, so a leaf without them reads nothing extra.
+  const checkedEditorial = (event: ChainAppendEvent, patch: ChainPatch) =>
+    Option.match(
+      Option.flatMap(editorial, (facet) => editorialViolation(facet, patch)),
+      {
+        onNone: () => Effect.succeed(patch),
+        onSome: (reason) =>
+          Effect.fail(new WriteRejected({ type, id: event.id, action: event.action, reason })),
+      },
+    );
+  // Bound only for a leaf that declares hooks or editorial metadata.
   const chain = defineVersionChain<E | WriteRejected, R>(
     type,
     definition.chain,
-    definition.hooks === undefined
+    definition.hooks === undefined && Option.isNone(editorial)
       ? {}
       : {
           beforeAppend: (event) =>
-            Effect.flatMap(hooks, ({ before }) =>
-              Arr.isReadonlyArrayNonEmpty(before)
-                ? Effect.flatMap(knownViewerOf(definition.viewer), (viewer) =>
-                    runBefore(before, { ...event, type, viewer }),
-                  )
-                : Effect.succeed(event.patch),
+            Effect.flatMap(
+              Effect.flatMap(hooks, ({ before }) =>
+                Arr.isReadonlyArrayNonEmpty(before)
+                  ? Effect.flatMap(knownViewerOf(definition.viewer), (viewer) =>
+                      runBefore(before, { ...event, type, viewer }),
+                    )
+                  : Effect.succeed(event.patch),
+              ),
+              (patch) => checkedEditorial(event, patch),
             ),
-          beforeAppendLocales: (event) =>
-            Effect.flatMap(hooks, ({ before }) =>
-              Arr.isReadonlyArrayNonEmpty(before)
-                ? Effect.flatMap(knownViewerOf(definition.viewer), (viewer) =>
-                    runBeforeLocales(before, { ...event, type, viewer }),
-                  )
-                : Effect.succeed(event.locales ?? {}),
-            ),
+          ...(definition.hooks === undefined
+            ? {}
+            : {
+                beforeAppendLocales: (event: ChainAppendEvent) =>
+                  Effect.flatMap(hooks, ({ before }) =>
+                    Arr.isReadonlyArrayNonEmpty(before)
+                      ? Effect.flatMap(knownViewerOf(definition.viewer), (viewer) =>
+                          runBeforeLocales(before, { ...event, type, viewer }),
+                        )
+                      : Effect.succeed(event.locales ?? {}),
+                  ),
+              }),
         },
   );
 
@@ -2136,6 +2194,25 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
       ...accessColumns(access),
       ...(definition.publication === undefined ? [] : PUBLICATION_COLUMNS),
     ]);
+  }
+  if (Option.isSome(editorial)) {
+    const missing = Arr.findFirst(
+      EDITORIAL_COLUMNS,
+      (column) => !HashSet.has(leaves.columns, column),
+    );
+    if (Option.isSome(missing)) {
+      throw new SubtypeDeclarationError({
+        message: `${type}: editorial column '${missing.value}' is not a column of the view`,
+      });
+    }
+    const translated = Option.flatMap(localeLevel, (level) =>
+      Arr.findFirst(EDITORIAL_COLUMNS, (column) => Arr.contains(level.columns, column)),
+    );
+    if (Option.isSome(translated)) {
+      throw new SubtypeDeclarationError({
+        message: `${type}: editorial column '${translated.value}' must be shared, not translated`,
+      });
+    }
   }
 
   /**
@@ -2541,6 +2618,50 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
     );
   });
 
+  const publicVersion = Effect.fn(`${type}.publicVersion`)(function* (change: VersionChange) {
+    if (change.type !== type) return Option.none<PublicVersion<Resource>>();
+    const current = yield* visibleRow(Option.none(), change.id).pipe(
+      Effect.asSome,
+      Effect.catchTag("NodeNotFound", () => Effect.succeedNone),
+    );
+    if (Option.isNone(current)) return Option.none<PublicVersion<Resource>>();
+    if (Option.isSome(publication) && current.value.version !== change.version) {
+      return Option.none<PublicVersion<Resource>>();
+    }
+    const shared = {
+      ...current.value,
+      ...change.state,
+      ...(Option.isSome(publication) ? current.value : {}),
+      id: change.id,
+      version: change.version,
+      action: change.action,
+      timestamp: change.timestamp,
+      createdAt: change.createdAt,
+      updatedAt: change.timestamp,
+      modifiedAt: change.modifiedAt,
+    } as unknown as Row;
+    const locales = change.locales ?? {};
+    const rows: ReadonlyArray<Row> = R.isEmptyRecord(locales)
+      ? [shared]
+      : Arr.map(
+          R.toEntries(locales),
+          ([locale, state]) =>
+            ({
+              ...shared,
+              ...state,
+              [LOCALE_COLUMN]: locale,
+            }) as Row,
+        );
+    const shown = yield* Effect.filter(rows, (row) => visible(Option.none(), row));
+    return Option.some({
+      current: toResource(current.value),
+      changes: Arr.map(shown, (row) => ({
+        resource: toResource(row),
+        locale: Option.liftPredicate(row[LOCALE_COLUMN], P.isString),
+      })),
+    });
+  });
+
   const authorize = Effect.fn(`${type}.authorize`)(function* (id: string) {
     return yield* writer(yield* knownViewerOf(definition.viewer), id);
   });
@@ -2651,6 +2772,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
     hooks,
     publication: publicationOps,
     publicResource,
+    publicVersion,
     authorize,
     create,
     update,
@@ -3597,17 +3719,12 @@ export interface SubtypeResourceHandlersConfig<
   /** The decoded list query as a {@link ListRequest}: its page, `includeDeleted`, `where` and order. */
   readonly listRequest: (query: TQuery) => ListRequest;
   /** The decoded create payload as the operation's input: the client id, if any, and the state. */
-  readonly createInput: (payload: TCreate) => {
-    readonly id: Option.Option<string>;
-    readonly state: ChainState;
-  };
+  readonly createInput: (payload: TCreate) => CreateRequest;
   /**
    * The decoded update payload as the operation's input: the id, the
-   * tri-state patch and the optional expected version.
+   * tri-state patch and the optional expected version and change metadata.
    */
-  readonly updateInput: (
-    payload: TUpdate,
-  ) => { readonly id: string; readonly patch: ChainPatch } & Precondition;
+  readonly updateInput: (payload: TUpdate) => UpdateRequest;
 }
 
 /**

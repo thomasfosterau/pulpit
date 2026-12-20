@@ -422,6 +422,8 @@ describe("human edits (humanLineageHook)", () => {
     action: "update" as const,
     timestamp: DateTime.toDate(DateTime.makeUnsafe(0)),
     state: {},
+    changeNote: Option.none(),
+    minor: false,
     locales: {
       fr: { title: "Bonjour", derivedFrom: "en", derivedFromVersion: "0", derivation: "machine" },
       en: { title: "Hello" },

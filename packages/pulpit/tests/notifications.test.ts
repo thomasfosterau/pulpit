@@ -208,7 +208,14 @@ const event = (
 });
 
 const head = (state: ChainState): Option.Option<VersionSnapshot> =>
-  Option.some({ version: 0n, action: "create", timestamp: NOW, state });
+  Option.some({
+    version: 0n,
+    action: "create",
+    timestamp: NOW,
+    state,
+    changeNote: Option.none(),
+    minor: false,
+  });
 
 const runHook = (hook: BeforeWriteHook<never, never>, at: BeforeWriteEvent) =>
   Effect.asVoid(hook.run(at));
@@ -925,6 +932,8 @@ describe("mention.created: only the mentions a write adds", () => {
         action: "create",
         timestamp: NOW,
         state: { visibility: "public" },
+        changeNote: Option.none(),
+        minor: false,
         locales: { en: { body: yield* put(otherMember.id) } },
       };
       const write: BeforeWriteEvent = {

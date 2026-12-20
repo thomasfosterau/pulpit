@@ -30,6 +30,16 @@ export const PostResource = Resource.make("posts", {
 
 **Entry points:** `contentVisibilityResourceFields` and `ownedContentLeafResourceFields`, over the `Visibility` axis. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
 
+## `./Editorial`
+
+Editorial metadata is declared per leaf with `editorialResourceFields({ status: [...], confidence: [...], importance: [...] })`. Spread the returned fields into the leaf's resource attributes and pass the same declaration as `defineSubtype`'s `editorial` option. Each vocabulary is a nonempty list of strings; all three are required. The resource fields are nullable, so an omitted or `null` value clears the corresponding metadata.
+
+Values are checked against the leaf's vocabularies after its lifecycle hooks have run, so a hook may set or replace them. `create`, `update`, `get` and `list` expose the metadata on the versioned resource; the ordinary `ListFilter` column arms filter it. `Discovery` includes the current values as `metadata.editorial` when a family declares them.
+
+The version chain derives `createdAt` from the first version and `modifiedAt` from the latest version whose state, locales or editorial metadata changed. A write marked `minor: true` still gets its own timestamp and optional `changeNote`, but does not advance `modifiedAt`. These dates and the change metadata are available through `VersionChain.versions`, the raw newest-first enumeration used by recent-changes feeds.
+
+**Entry points:** `editorialResourceFields`, `EditorialDeclaration`, `EditorialMetadata` and `VersionWriteMetadata`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
+
 ## `./Registry`
 
 The flag vocabulary an application's resource registry is declared in, and the construction-time checks that keep it honest. The tree is the application's; the vocabulary and the checks are the kernel's.

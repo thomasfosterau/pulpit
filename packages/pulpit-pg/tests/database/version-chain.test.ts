@@ -60,16 +60,26 @@ describe("makeVersionChains over the database — beyond the conformance suite",
   const ID = "00000000-0000-4000-8000-0000000000a1";
   const actorId = Option.some("u-editor");
 
-  it.live("records actorId and proposedBy on the root version row", () =>
+  it.live("records actorId, proposedBy and change metadata on the root version row", () =>
     Effect.gen(function* () {
       yield* exec(truncate);
-      yield* transact(chains.notes.create({ id: Option.some(ID), state: { title: "A" }, actorId }));
+      yield* transact(
+        chains.notes.create({
+          id: Option.some(ID),
+          state: { title: "A" },
+          actorId,
+          changeNote: "Created",
+          minor: false,
+        }),
+      );
       yield* transact(
         chains.notes.update({
           id: ID,
           patch: { title: "B" },
           actorId,
           proposedBy: Option.some("u-contributor"),
+          changeNote: "Edited",
+          minor: true,
         }),
       );
       const version = tables.root.version;
@@ -80,6 +90,8 @@ describe("makeVersionChains over the database — beyond the conformance suite",
               version: version.version,
               actor: version.actor,
               proposedBy: version.proposedBy,
+              changeNote: version.changeNote,
+              minor: version.minor,
             })
             .from(version)
             .where(Expr.eq(version.id, ID))
@@ -87,8 +99,20 @@ describe("makeVersionChains over the database — beyond the conformance suite",
         ),
       );
       expect(rows).toEqual([
-        { version: 0n, actor: "u-editor", proposedBy: null },
-        { version: 1n, actor: "u-editor", proposedBy: "u-contributor" },
+        {
+          version: 0n,
+          actor: "u-editor",
+          proposedBy: null,
+          changeNote: "Created",
+          minor: false,
+        },
+        {
+          version: 1n,
+          actor: "u-editor",
+          proposedBy: "u-contributor",
+          changeNote: "Edited",
+          minor: true,
+        },
       ]);
     }),
   );

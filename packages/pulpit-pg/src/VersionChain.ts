@@ -31,6 +31,7 @@ import * as Effect from "effect/Effect";
 import * as R from "effect/Record";
 import type { ClientKey } from "./internal/client.ts";
 import { fromLeafChain, type ErasedLeafChain } from "./internal/leaf-chain.ts";
+import { makeVersionMetadataReader } from "./internal/version-metadata.ts";
 
 /**
  * What a chain operation fails with besides the kernel's errors: effect-orm's
@@ -121,7 +122,10 @@ export const makeVersionChains = <S, I>(config: {
   const identity = tables.root.identity;
   const identityId = columnOf(identity, "id");
   const identityType = columnOf(identity, "type");
-  const recordsProposedBy = R.has(Table.getColumns(tables.root.version), "proposedBy");
+  const versionColumns = Table.getColumns(tables.root.version);
+  const recordsProposedBy = R.has(versionColumns, "proposedBy");
+  const recordsChangeNote = R.has(versionColumns, "changeNote");
+  const recordsMinor = R.has(versionColumns, "minor");
 
   const purge = (leaf: string) =>
     Effect.fn(`${leaf}.purge`)(function* (id: string) {
@@ -135,7 +139,16 @@ export const makeVersionChains = <S, I>(config: {
   // (`ErasedLeafChain`); only the per-leaf precision is dropped.
   const erased = chains as unknown as Readonly<Record<string, ErasedLeafChain<I>>>;
   const ports = R.map(erased, (chain, leaf) =>
-    fromLeafChain(chain, { type: leaf, purge: purge(leaf), recordsProposedBy }),
+    fromLeafChain(
+      { ...chain, metadata: makeVersionMetadataReader({ type: leaf, tables, client }) },
+      {
+        type: leaf,
+        purge: purge(leaf),
+        recordsProposedBy,
+        recordsChangeNote,
+        recordsMinor,
+      },
+    ),
   );
   // SAFETY: `ports` has exactly `chains`' keys, the tree's leaves.
   return ports as VersionChains<keyof Chains & string, I>;

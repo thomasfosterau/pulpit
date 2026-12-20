@@ -36,6 +36,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./Content": "./src/Content.ts",
+    "./Editorial": "./src/Editorial.ts",
     "./Registry": "./src/Registry.ts",
     "./VersionChain": "./src/VersionChain.ts",
     "./Filter": "./src/Filter.ts",
@@ -78,6 +79,10 @@
       "./Content": {
         "types": "./dist/Content.d.ts",
         "default": "./dist/Content.js"
+      },
+      "./Editorial": {
+        "types": "./dist/Editorial.d.ts",
+        "default": "./dist/Editorial.js"
       },
       "./Registry": {
         "types": "./dist/Registry.d.ts",

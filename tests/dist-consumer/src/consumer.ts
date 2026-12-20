@@ -516,7 +516,12 @@ export type _Update = Assert<
     >
   >
 >;
-export type _Precondition = Assert<Equals<Precondition, { readonly expectedVersion?: bigint }>>;
+export type _Precondition = Assert<
+  Equals<
+    Precondition,
+    { readonly expectedVersion?: bigint; readonly changeNote?: string; readonly minor?: boolean }
+  >
+>;
 // The whole parameter list, read off a reference signature so the
 // precondition is pinned as an optional trailing parameter.
 export type _DeletePrecondition = Assert<

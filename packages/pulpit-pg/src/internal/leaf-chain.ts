@@ -11,6 +11,7 @@
  */
 
 import {
+  BrokenChain,
   NodeAlreadyExists,
   NodeNotFound,
   StaleVersion,
@@ -21,28 +22,72 @@ import {
   type LocalePatch,
   type LocaleStates,
   type Precondition,
-  type UpdateInput,
+  type VersionChange,
+  type VersionChangeMetadata,
+  type VersionChangesPage,
+  type VersionChangesRequest,
   type VersionChain,
   type VersionChainEntry,
   type VersionSnapshot,
+  type VersionWriteMetadata,
 } from "@thomasfosterau/pulpit/VersionChain";
 import * as Pg from "@thomasfosterau/effect-orm-pg/VersionChain";
+import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import { isNodeId } from "./node-id.ts";
 
 /**
- * The root version table's injected extras the port writes: the contributor
- * whose accepted proposal a version applies (`versionColumns: { proposedBy }`
- * in the tree's `VersionTree.tables` config, docs/pulpit-pg.md → `./VersionChain`).
+ * The root version extras the kernel can record on a write: the contributor
+ * whose accepted proposal a version applies, its change note and minor flag.
  *
  * @since 0.0.0
  */
-export interface ProposedByExtra {
-  readonly proposedBy: string;
+export interface RootVersionExtra {
+  readonly proposedBy?: string;
+  readonly changeNote?: string;
+  readonly minor?: boolean;
+}
+
+/**
+ * A raw version read before its leaf state is reconstructed.
+ *
+ * @since 0.0.0
+ */
+export interface MetadataVersion extends VersionChainEntry {
+  readonly id: string;
+  readonly type: string;
+  readonly createdAt: Date;
+  readonly modifiedAt: Date;
+}
+
+/**
+ * A raw metadata page, before state reconstruction.
+ *
+ * @since 0.0.0
+ */
+export interface MetadataPage {
+  readonly rows: ReadonlyArray<MetadataVersion>;
+  readonly more: boolean;
+}
+
+/**
+ * The root-version reads effect-orm's leaf chain does not expose.
+ *
+ * @since 0.0.0
+ */
+export interface ChainMetadataReader<I> {
+  readonly entries: (
+    id: string,
+    versions: ReadonlyArray<bigint>,
+  ) => Effect.Effect<HashMap.HashMap<string, VersionChainEntry>, Pg.ChainError, I>;
+  readonly versions: (
+    request: VersionChangesRequest,
+  ) => Effect.Effect<MetadataPage, Pg.ChainError, I>;
 }
 
 /**
@@ -61,7 +106,7 @@ export type ErasedLeafChain<I> = Pick<
     ChainState,
     ChainPatch,
     never,
-    ProposedByExtra,
+    RootVersionExtra,
     LocaleStates,
     LocalePatch,
     never,
@@ -69,7 +114,9 @@ export type ErasedLeafChain<I> = Pick<
     I
   >,
   "create" | "update" | "restore" | "delete" | "restoreVersion" | "getVersion" | "history" | "head"
->;
+> & {
+  readonly metadata: ChainMetadataReader<I>;
+};
 
 /**
  * A `proposedBy` the tree's root version table has no column for: recording
@@ -88,6 +135,24 @@ export class ProposedByUnrecorded extends Schema.TaggedError<
 }
 
 /**
+ * Change metadata a tree's root version table has no column to record.
+ *
+ * @since 0.0.0
+ */
+export class ChangeMetadataUnrecorded extends Schema.TaggedError<
+  ChangeMetadataUnrecorded,
+  { readonly brand: unique symbol }
+>()("ChangeMetadataUnrecorded", {
+  type: Schema.String,
+  id: Schema.String,
+  column: Schema.Literals(["changeNote", "minor"]),
+}) {
+  override get message(): string {
+    return `${this.type} ${this.id}: a write carries ${this.column}, but the tree's root version table has no ${this.column} column (VersionTree.tables' root.versionColumns)`;
+  }
+}
+
+/**
  * What {@link fromLeafChain} needs beside the chain itself.
  *
  * @since 0.0.0
@@ -99,6 +164,10 @@ export interface LeafChainOptions<I> {
   readonly purge: (id: string) => Effect.Effect<void, Pg.ChainError, I>;
   /** Whether the root version table carries a `proposedBy` column. */
   readonly recordsProposedBy: boolean;
+  /** Whether the root version table carries a `changeNote` column. */
+  readonly recordsChangeNote: boolean;
+  /** Whether the root version table carries a `minor` column. */
+  readonly recordsMinor: boolean;
 }
 
 /**
@@ -111,19 +180,21 @@ const writeOptions = (actorId: Option.Option<string>, precondition: Precondition
   expectedVersion: precondition.expectedVersion,
 });
 
-/** An entry in the kernel's shape: the chain's `DateTime.Utc` timestamp as a `Date`. */
-const toEntry = (entry: Pg.Entry): VersionChainEntry => ({
+/** An entry in the kernel's shape, with its root version metadata. */
+const toEntry = (entry: Pg.Entry, metadata: VersionChangeMetadata): VersionChainEntry => ({
   version: entry.version,
   action: entry.action,
   timestamp: DateTime.toDateUtc(entry.timestamp),
+  ...metadata,
 });
 
 /** A snapshot in the kernel's shape: the keyed level as `locales`, omitted when it carries none. */
-const toSnapshot = (snapshot: Pg.Snapshot<ChainState, LocaleStates>): VersionSnapshot => {
+const toSnapshot = (
+  snapshot: Pg.Snapshot<ChainState, LocaleStates>,
+  metadata: VersionChangeMetadata,
+): VersionSnapshot => {
   const entry = {
-    version: snapshot.version,
-    action: snapshot.action,
-    timestamp: DateTime.toDateUtc(snapshot.timestamp),
+    ...toEntry(snapshot, metadata),
     state: snapshot.state,
   };
   return R.isEmptyRecord(snapshot.keyed) ? entry : { ...entry, locales: snapshot.keyed };
@@ -177,20 +248,50 @@ export const fromLeafChain = <I>(
   chain: ErasedLeafChain<I>,
   options: LeafChainOptions<I>,
 ): VersionChain<Pg.ChainError, I> => {
-  /** The root extras an update records: the proposal's contributor, when there is one. */
-  const rootOf = (input: UpdateInput): Effect.Effect<Pick<Pg.Actor<ProposedByExtra>, "root">> =>
-    Option.match(input.proposedBy ?? Option.none(), {
-      onNone: () => Effect.succeed({ root: undefined }),
-      onSome: (proposedBy) =>
-        options.recordsProposedBy
-          ? Effect.succeed({ root: { proposedBy } })
-          : Effect.die(new ProposedByUnrecorded({ type: options.type, id: input.id })),
+  const rootOf = (
+    id: string,
+    input: VersionWriteMetadata & { readonly proposedBy?: Option.Option<string> },
+  ): Effect.Effect<Pick<Pg.Actor<RootVersionExtra>, "root">> =>
+    Effect.gen(function* () {
+      const proposedBy = input.proposedBy ?? Option.none();
+      if (Option.isSome(proposedBy) && !options.recordsProposedBy) {
+        return yield* Effect.die(new ProposedByUnrecorded({ type: options.type, id }));
+      }
+      if (input.changeNote !== undefined && !options.recordsChangeNote) {
+        return yield* Effect.die(
+          new ChangeMetadataUnrecorded({ type: options.type, id, column: "changeNote" }),
+        );
+      }
+      if (input.minor !== undefined && !options.recordsMinor) {
+        return yield* Effect.die(
+          new ChangeMetadataUnrecorded({ type: options.type, id, column: "minor" }),
+        );
+      }
+      const root: RootVersionExtra = {
+        ...(Option.isSome(proposedBy) ? { proposedBy: proposedBy.value } : {}),
+        ...(input.changeNote === undefined ? {} : { changeNote: input.changeNote }),
+        ...(input.minor === undefined ? {} : { minor: input.minor }),
+      };
+      return { root: Object.keys(root).length === 0 ? undefined : root };
     });
+
+  const metadataOnly = (entry: VersionChainEntry): VersionChangeMetadata => ({
+    changeNote: entry.changeNote,
+    minor: entry.minor,
+  });
+
+  const metadataAt = (id: string, version: bigint) =>
+    Effect.flatMap(chain.metadata.entries(id, [version]), (entries) =>
+      Option.match(HashMap.get(entries, String(version)), {
+        onNone: () => Effect.die(new BrokenChain({ type: options.type, id, version })),
+        onSome: (entry) => Effect.succeed(metadataOnly(entry)),
+      }),
+    );
 
   const merge =
     (write: ErasedLeafChain<I>["update"]): VersionChain<Pg.ChainError, I>["update"] =>
     (input) =>
-      Effect.flatMap(rootOf(input), ({ root }) =>
+      Effect.flatMap(rootOf(input.id, input), ({ root }) =>
         write({
           id: input.id,
           patch: input.patch,
@@ -202,55 +303,120 @@ export const fromLeafChain = <I>(
 
   const port: VersionChain<Pg.ChainError, I> = {
     create: (input) =>
-      chain
-        .create({
-          id: Option.getOrUndefined(input.id),
-          state: input.state,
-          keyed: input.locales,
-          actor: Option.getOrUndefined(input.actorId),
-        })
-        .pipe(
-          Effect.mapError((error) =>
-            Schema.is(Pg.NodeAlreadyExists)(error)
-              ? nodeAlreadyExists(error)
-              : Schema.is(Pg.VersionConflict)(error)
-                ? versionConflict(error)
-                : error,
-          ),
+      Effect.flatMap(
+        rootOf(
+          Option.getOrElse(input.id, () => ""),
+          input,
         ),
+        ({ root }) =>
+          chain.create({
+            id: Option.getOrUndefined(input.id),
+            state: input.state,
+            keyed: input.locales,
+            root,
+            actor: Option.getOrUndefined(input.actorId),
+          }),
+      ).pipe(
+        Effect.mapError((error) =>
+          Schema.is(Pg.NodeAlreadyExists)(error)
+            ? nodeAlreadyExists(error)
+            : Schema.is(Pg.VersionConflict)(error)
+              ? versionConflict(error)
+              : error,
+        ),
+      ),
     update: merge(chain.update),
     restore: merge(chain.restore),
     delete: (id, actorId, precondition = {}) =>
-      chain.delete(id, writeOptions(actorId, precondition)).pipe(Effect.mapError(writeError)),
+      Effect.flatMap(rootOf(id, precondition), ({ root }) =>
+        chain.delete(id, { ...writeOptions(actorId, precondition), root }),
+      ).pipe(Effect.mapError(writeError)),
     restoreVersion: (id, version, actorId, precondition = {}) =>
-      chain
-        .restoreVersion(id, version, writeOptions(actorId, precondition))
-        .pipe(
-          Effect.mapError((error) =>
-            Schema.is(Pg.VersionNotFound)(error)
-              ? versionNotFound(error)
-              : Schema.is(Pg.StaleVersion)(error)
-                ? staleVersion(error)
-                : Schema.is(Pg.VersionConflict)(error)
-                  ? versionConflict(error)
-                  : error,
-          ),
+      Effect.flatMap(rootOf(id, precondition), ({ root }) =>
+        chain.restoreVersion(id, version, { ...writeOptions(actorId, precondition), root }),
+      ).pipe(
+        Effect.mapError((error) =>
+          Schema.is(Pg.VersionNotFound)(error)
+            ? versionNotFound(error)
+            : Schema.is(Pg.StaleVersion)(error)
+              ? staleVersion(error)
+              : Schema.is(Pg.VersionConflict)(error)
+                ? versionConflict(error)
+                : error,
         ),
+      ),
     getVersion: (id, version) =>
-      chain.getVersion(id, version).pipe(
-        Effect.map(toSnapshot),
+      Effect.zipWith(chain.getVersion(id, version), metadataAt(id, version), (snapshot, metadata) =>
+        toSnapshot(snapshot, metadata),
+      ).pipe(
         Effect.mapError((error) =>
           Schema.is(Pg.VersionNotFound)(error) ? versionNotFound(error) : error,
         ),
       ),
     history: (id, limit) =>
-      chain.history(id, limit).pipe(
-        Effect.map((entries) => entries.map(toEntry)),
+      Effect.flatMap(chain.history(id, limit), (entries) =>
+        Effect.flatMap(
+          chain.metadata.entries(
+            id,
+            Arr.map(entries, (entry) => entry.version),
+          ),
+          (metadata) =>
+            Effect.forEach(
+              entries,
+              (entry) =>
+                Option.match(HashMap.get(metadata, String(entry.version)), {
+                  onNone: () =>
+                    Effect.die(new BrokenChain({ type: options.type, id, version: entry.version })),
+                  onSome: (found) => Effect.succeed(toEntry(entry, metadataOnly(found))),
+                }),
+              { concurrency: 1 },
+            ),
+        ),
+      ).pipe(
         Effect.mapError((error) =>
           Schema.is(Pg.NodeNotFound)(error) ? nodeNotFound(error) : error,
         ),
       ),
-    head: (id) => Effect.map(chain.head(id), Option.map(toEntry)),
+    head: (id) =>
+      Effect.flatMap(chain.head(id), (head) =>
+        Option.match(head, {
+          onNone: () => Effect.succeedNone,
+          onSome: (entry) =>
+            Effect.map(metadataAt(id, entry.version), (metadata) =>
+              Option.some(toEntry(entry, metadata)),
+            ),
+        }),
+      ),
+    versions: (request) =>
+      Effect.flatMap(chain.metadata.versions(request), (page) =>
+        Effect.map(
+          Effect.forEach(
+            page.rows,
+            (ref) =>
+              Effect.map(chain.getVersion(ref.id, ref.version), (snapshot) => ({
+                ref,
+                snapshot: toSnapshot(snapshot, metadataOnly(ref)),
+              })).pipe(
+                Effect.catchTag("VersionNotFound", () =>
+                  Effect.die(
+                    new BrokenChain({ type: options.type, id: ref.id, version: ref.version }),
+                  ),
+                ),
+              ),
+            { concurrency: 1 },
+          ),
+          (rows): VersionChangesPage => ({
+            rows: Arr.map(rows, ({ ref, snapshot }): VersionChange => ({
+              ...snapshot,
+              id: ref.id,
+              type: ref.type,
+              createdAt: ref.createdAt,
+              modifiedAt: ref.modifiedAt,
+            })),
+            more: page.more,
+          }),
+        ),
+      ),
     purge: options.purge,
   };
 
