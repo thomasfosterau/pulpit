@@ -45,6 +45,9 @@ export const EDITORIAL_COLUMNS = ["status", "confidence", "importance"] as const
  */
 export type EditorialColumn = (typeof EDITORIAL_COLUMNS)[number];
 
+const vocabulary = (facet: EditorialFacet, column: EditorialColumn): ReadonlyArray<string> =>
+  facet[column];
+
 /**
  * The resource fields for an editorial facet: required, nullable attributes
  * that are optional at create / update and clearable with `null`.
@@ -84,12 +87,11 @@ export const editorialViolation = (
     return (
       value !== undefined &&
       value !== null &&
-      (!P.isString(value) || !Arr.contains(facet[column] as ReadonlyArray<string>, value))
+      (!P.isString(value) || !Arr.contains(vocabulary(facet, column), value))
     );
   }).pipe(
     Option.map(
-      (column) =>
-        `${column} must be null or one of: ${(facet[column] as ReadonlyArray<string>).join(", ")}`,
+      (column) => `${column} must be null or one of: ${vocabulary(facet, column).join(", ")}`,
     ),
   );
 
@@ -118,7 +120,7 @@ export const editorialMetadata = (
 ): EditorialMetadata => {
   const value = (column: EditorialColumn) =>
     Option.filter(Option.liftPredicate(change.state[column], P.isString), (candidate) =>
-      Arr.contains(facet[column] as ReadonlyArray<string>, candidate),
+      Arr.contains(vocabulary(facet, column), candidate),
     );
   return {
     status: value("status"),

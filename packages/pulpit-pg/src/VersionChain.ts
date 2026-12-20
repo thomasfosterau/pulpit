@@ -31,7 +31,7 @@ import * as Effect from "effect/Effect";
 import * as R from "effect/Record";
 import type { ClientKey } from "./internal/client.ts";
 import { fromLeafChain, type ErasedLeafChain } from "./internal/leaf-chain.ts";
-import { makeVersionMetadataReader } from "./internal/version-metadata.ts";
+import { versionMetadataReader } from "./internal/version-metadata.ts";
 
 /**
  * What a chain operation fails with besides the kernel's errors: effect-orm's
@@ -140,7 +140,7 @@ export const makeVersionChains = <S, I>(config: {
   const erased = chains as unknown as Readonly<Record<string, ErasedLeafChain<I>>>;
   const ports = R.map(erased, (chain, leaf) =>
     fromLeafChain(
-      { ...chain, metadata: makeVersionMetadataReader({ type: leaf, tables, client }) },
+      { ...chain, metadata: versionMetadataReader({ type: leaf, tables, client }) },
       {
         type: leaf,
         purge: purge(leaf),

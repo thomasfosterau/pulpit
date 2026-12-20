@@ -2165,18 +2165,16 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
               ),
               (patch) => checkedEditorial(event, patch),
             ),
-          ...(definition.hooks === undefined
-            ? {}
-            : {
-                beforeAppendLocales: (event: ChainAppendEvent) =>
-                  Effect.flatMap(hooks, ({ before }) =>
-                    Arr.isReadonlyArrayNonEmpty(before)
-                      ? Effect.flatMap(knownViewerOf(definition.viewer), (viewer) =>
-                          runBeforeLocales(before, { ...event, type, viewer }),
-                        )
-                      : Effect.succeed(event.locales ?? {}),
-                  ),
-              }),
+          beforeAppendLocales: (event: ChainAppendEvent) =>
+            definition.hooks === undefined
+              ? Effect.succeed(event.locales ?? {})
+              : Effect.flatMap(hooks, ({ before }) =>
+                  Arr.isReadonlyArrayNonEmpty(before)
+                    ? Effect.flatMap(knownViewerOf(definition.viewer), (viewer) =>
+                        runBeforeLocales(before, { ...event, type, viewer }),
+                      )
+                    : Effect.succeed(event.locales ?? {}),
+                ),
         },
   );
 
@@ -2628,10 +2626,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
     if (Option.isSome(publication) && current.value.version !== change.version) {
       return Option.none<PublicVersion<Resource>>();
     }
-    const shared = {
-      ...current.value,
-      ...change.state,
-      ...(Option.isSome(publication) ? current.value : {}),
+    const stamped = {
       id: change.id,
       version: change.version,
       action: change.action,
@@ -2639,19 +2634,18 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
       createdAt: change.createdAt,
       updatedAt: change.timestamp,
       modifiedAt: change.modifiedAt,
-    } as unknown as Row;
+    };
+    const shared: Row = Option.isSome(publication)
+      ? { ...change.state, ...current.value, ...stamped }
+      : { ...current.value, ...change.state, ...stamped };
     const locales = change.locales ?? {};
     const rows: ReadonlyArray<Row> = R.isEmptyRecord(locales)
       ? [shared]
-      : Arr.map(
-          R.toEntries(locales),
-          ([locale, state]) =>
-            ({
-              ...shared,
-              ...state,
-              [LOCALE_COLUMN]: locale,
-            }) as Row,
-        );
+      : Arr.map(R.toEntries(locales), ([locale, state]): Row => ({
+          ...shared,
+          ...state,
+          [LOCALE_COLUMN]: locale,
+        }));
     const shown = yield* Effect.filter(rows, (row) => visible(Option.none(), row));
     return Option.some({
       current: toResource(current.value),

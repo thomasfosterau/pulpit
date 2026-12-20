@@ -807,7 +807,7 @@ describe("site-wide recent changes", () => {
   type Item = RecentChangesPage<Resource>["items"][number];
   const key = (item: Item) => `${item.type}:${item.id}@${item.version}`;
 
-  const seed = Effect.gen(function* () {
+  const seed = Effect.fn("recentChanges.seed")(function* () {
     const posts = fixture({ gated: false, sortable: Option.none(), type: "posts" });
     const pages = fixture({ gated: false, sortable: Option.none(), type: "pages" });
     yield* posts.create("a", { ...publicState("A v0"), createdAt: at(5) });
@@ -845,7 +845,9 @@ describe("site-wide recent changes", () => {
 
   it.effect.each([1, 2, 3])("merges every family newest first, %i at a time", (limit) =>
     Effect.gen(function* () {
-      const items = yield* run(Effect.flatMap(seed, (recent) => walkRecent(recent.changes, limit)));
+      const items = yield* run(
+        Effect.flatMap(seed(), (recent) => walkRecent(recent.changes, limit)),
+      );
       expect(Arr.map(items, key)).toEqual([
         "pages:b@1",
         "pages:b@0",
@@ -858,7 +860,9 @@ describe("site-wide recent changes", () => {
 
   it.effect("carries notes, minor flags and the historical feed projection", () =>
     Effect.gen(function* () {
-      const items = yield* run(Effect.flatMap(seed, (recent) => walkRecent(recent.changes, 1000)));
+      const items = yield* run(
+        Effect.flatMap(seed(), (recent) => walkRecent(recent.changes, 1000)),
+      );
       expect(
         Arr.map(items, (item) => [key(item), item.changeNote, item.minor, item.metadata.title]),
       ).toEqual([
@@ -877,7 +881,7 @@ describe("site-wide recent changes", () => {
   it.effect("excludes minor edits on request", () =>
     Effect.gen(function* () {
       const items = yield* run(
-        Effect.flatMap(seed, (recent) => walkRecent(recent.changes, 2, true)),
+        Effect.flatMap(seed(), (recent) => walkRecent(recent.changes, 2, true)),
       );
       expect(Arr.map(items, key)).toEqual(["pages:b@1", "pages:b@0", "posts:a@1", "posts:a@0"]);
       expect(Arr.every(items, (item) => !item.minor)).toBe(true);

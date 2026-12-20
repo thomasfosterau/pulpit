@@ -188,6 +188,11 @@ const toEntry = (entry: Pg.Entry, metadata: VersionChangeMetadata): VersionChain
   ...metadata,
 });
 
+const metadataOnly = (entry: VersionChainEntry): VersionChangeMetadata => ({
+  changeNote: entry.changeNote,
+  minor: entry.minor,
+});
+
 /** A snapshot in the kernel's shape: the keyed level as `locales`, omitted when it carries none. */
 const toSnapshot = (
   snapshot: Pg.Snapshot<ChainState, LocaleStates>,
@@ -267,18 +272,22 @@ export const fromLeafChain = <I>(
           new ChangeMetadataUnrecorded({ type: options.type, id, column: "minor" }),
         );
       }
-      const root: RootVersionExtra = {
-        ...(Option.isSome(proposedBy) ? { proposedBy: proposedBy.value } : {}),
-        ...(input.changeNote === undefined ? {} : { changeNote: input.changeNote }),
-        ...(input.minor === undefined ? {} : { minor: input.minor }),
-      };
-      return { root: Object.keys(root).length === 0 ? undefined : root };
+      const root: { -readonly [K in keyof RootVersionExtra]: RootVersionExtra[K] } = {};
+      let recorded = false;
+      if (Option.isSome(proposedBy)) {
+        root.proposedBy = proposedBy.value;
+        recorded = true;
+      }
+      if (input.changeNote !== undefined) {
+        root.changeNote = input.changeNote;
+        recorded = true;
+      }
+      if (input.minor !== undefined) {
+        root.minor = input.minor;
+        recorded = true;
+      }
+      return { root: recorded ? root : undefined };
     });
-
-  const metadataOnly = (entry: VersionChainEntry): VersionChangeMetadata => ({
-    changeNote: entry.changeNote,
-    minor: entry.minor,
-  });
 
   const metadataAt = (id: string, version: bigint) =>
     Effect.flatMap(chain.metadata.entries(id, [version]), (entries) =>

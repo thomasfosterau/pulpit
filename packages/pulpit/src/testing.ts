@@ -388,23 +388,21 @@ const changeOf = (row: VersionRow, siblings: ReadonlyArray<VersionRow>): Version
     () => row.timestamp,
   );
   const substantive = Arr.last(
-    Arr.filter(
-      siblings,
-      (candidate) => candidate.version <= row.version && candidate.minor === false,
-    ),
+    Arr.filter(siblings, (candidate) => candidate.version <= row.version && !candidate.minor),
   );
-  return {
+  const change: { -readonly [K in keyof VersionChange]: VersionChange[K] } = {
     ...entryOf(row),
     id: row.id,
     type: row.type,
     state: row.state,
-    ...(row.locales === undefined ? {} : { locales: row.locales }),
     createdAt,
     modifiedAt: Option.getOrElse(
       Option.map(substantive, (candidate) => candidate.timestamp),
       () => row.timestamp,
     ),
   };
+  if (row.locales !== undefined) change.locales = row.locales;
+  return change;
 };
 
 /** The raw cross-node order and its strict `after` arm. */
@@ -636,7 +634,7 @@ export const makeInMemoryVersionChain = (type: string): InMemoryVersionChain => 
             (row) =>
               (request.id === undefined || row.id === request.id) &&
               (request.version === undefined || row.version === request.version) &&
-              (request.excludeMinor !== true || row.minor === false) &&
+              (request.excludeMinor !== true || !row.minor) &&
               (request.after === undefined || afterVersion(row, request.after)),
           ),
           compareVersions,
@@ -644,7 +642,7 @@ export const makeInMemoryVersionChain = (type: string): InMemoryVersionChain => 
         const page = matching.slice(0, limit + 1);
         return {
           rows: page.slice(0, limit).map((row) => changeOf(row, rowsOf(row.id))),
-          more: page.length > limit,
+          more: Arr.length(page) > limit,
         };
       }),
     purge: (id) =>
@@ -1128,16 +1126,16 @@ export const versionChainConformance = <E, R>(
         );
         await value(chain.update({ id: ID, patch: { title: "Third" }, actorId: ACTOR }));
 
-        let page = await value(chain.versions({ limit: 2 }));
-        expect(page.rows.length).toBe(2);
-        expect(page.more).toBe(true);
-        const all = [...page.rows];
-        while (page.more) {
+        const first = await value(chain.versions({ limit: 2 }));
+        expect(first.rows.length).toBe(2);
+        expect(first.more).toBe(true);
+        const walk = async (page: typeof first): Promise<ReadonlyArray<VersionChange>> => {
+          if (!page.more) return page.rows;
           const last = Arr.last(page.rows);
           if (Option.isNone(last)) {
             throw new ConformanceFailure({ message: `${type}: a more page had no last row` });
           }
-          page = await value(
+          const next = await value(
             chain.versions({
               limit: 2,
               after: {
@@ -1147,10 +1145,15 @@ export const versionChainConformance = <E, R>(
               },
             }),
           );
-          all.push(...page.rows);
-        }
+          return [...page.rows, ...(await walk(next))];
+        };
+        const all = await walk(first);
         expect(all.length).toBe(5);
-        expect(new Set(Arr.map(all, (row) => `${row.id}@${row.version}`)).size).toBe(5);
+        expect(
+          HashSet.size(
+            HashSet.fromIterable(Arr.map(all, (row) => versionKey(row.id, row.version))),
+          ),
+        ).toBe(5);
         expect(
           all.every((row, index) => {
             const previous = all[index - 1];
@@ -1166,13 +1169,16 @@ export const versionChainConformance = <E, R>(
         const minor = Arr.head(exact.rows);
         const createdPage = await value(chain.versions({ id: ID, version: 0n, limit: 1 }));
         const creation = Arr.head(createdPage.rows);
-        expect(Option.isSome(minor) && Option.isSome(creation)).toBe(true);
-        if (Option.isSome(minor) && Option.isSome(creation)) {
-          expect(minor.value.changeNote).toEqual(Option.some("Typo"));
-          expect(minor.value.minor).toBe(true);
-          expect(minor.value.createdAt).toEqual(creation.value.timestamp);
-          expect(minor.value.modifiedAt).toEqual(creation.value.timestamp);
-        }
+        expect(Option.map(minor, (row) => row.changeNote)).toEqual(
+          Option.some(Option.some("Typo")),
+        );
+        expect(Option.map(minor, (row) => row.minor)).toEqual(Option.some(true));
+        expect(Option.map(minor, (row) => row.createdAt)).toEqual(
+          Option.map(creation, (row) => row.timestamp),
+        );
+        expect(Option.map(minor, (row) => row.modifiedAt)).toEqual(
+          Option.map(creation, (row) => row.timestamp),
+        );
         const latestPage = await value(chain.versions({ id: ID, version: 2n, limit: 1 }));
         const latest = Arr.head(latestPage.rows);
         expect(Option.map(latest, (row) => row.modifiedAt)).toEqual(

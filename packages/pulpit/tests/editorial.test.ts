@@ -106,7 +106,7 @@ const fixture = (before?: ReadonlyArray<BeforeWriteHook<never, never>>) => {
     followers: makeInMemoryFollowers([]),
     toResource,
     editorial: facet,
-    ...(before === undefined ? {} : { hooks: Effect.succeed({ before, after: [] }) }),
+    hooks: Effect.succeed({ before: before ?? [], after: [] }),
   };
   const ops = defineSubtype(leaf);
   const create = (id: string, state: ChainState) =>
@@ -195,9 +195,8 @@ describe("editorial metadata", () => {
         }),
       );
       const item = Arr.head(page.items);
-      expect(Option.isSome(item)).toBe(true);
-      if (Option.isSome(item)) {
-        expect(item.value.metadata.editorial).toEqual(
+      expect(Option.map(item, (listed) => listed.metadata.editorial)).toEqual(
+        Option.some(
           Option.some({
             status: Option.some("finished"),
             confidence: Option.some("low"),
@@ -205,8 +204,8 @@ describe("editorial metadata", () => {
             createdAt: NOW,
             modifiedAt: later(1),
           }),
-        );
-      }
+        ),
+      );
     }),
   );
 

@@ -520,14 +520,14 @@ export const defineDiscovery = <Row extends LeafRow, Resource, Following, E, R>(
         Effect.forEach(
           listed,
           (read) =>
-            Effect.map(editorialFor(read.row), (editorial): DiscoveryItem<Resource> => {
+            Effect.map(editorialFor(read.row), (projectedEditorial): DiscoveryItem<Resource> => {
               const locale = localeOf(read.row);
               return {
                 type,
                 id,
                 path: canonical,
                 resource: read.resource,
-                metadata: { ...project(read.resource), editorial },
+                metadata: { ...project(read.resource), editorial: projectedEditorial },
                 locale,
                 alternates: alternates
                   ? Arr.filter(locales, (tag) => !Option.contains(locale, tag))
@@ -730,12 +730,13 @@ export const defineRecentChanges = <Resource, E, R>(
     request: RecentChangesRequest,
     limit: number,
   ) {
-    const page = yield* state.family.versions({
+    const raw: { -readonly [K in keyof VersionChangesRequest]: VersionChangesRequest[K] } = {
       limit: Math.min(limit + 1, MAX_PAGE_LIMIT),
-      ...(Option.isSome(state.after) ? { after: state.after.value } : {}),
-      ...(request.excludeMinor === undefined ? {} : { excludeMinor: request.excludeMinor }),
-    });
-    if (page.rows.length === 0 && page.more) {
+    };
+    if (Option.isSome(state.after)) raw.after = state.after.value;
+    if (request.excludeMinor !== undefined) raw.excludeMinor = request.excludeMinor;
+    const page = yield* state.family.versions(raw);
+    if (Arr.isReadonlyArrayEmpty(page.rows) && page.more) {
       return yield* Effect.die(
         new DiscoveryDeclarationError({
           message: `${state.family.type}: a raw version page reported more rows but returned none`,
@@ -744,10 +745,11 @@ export const defineRecentChanges = <Resource, E, R>(
     }
     state.buffer.push(...page.rows);
     state.exhausted = !page.more;
+    return yield* Effect.void;
   });
 
   const nextCursor = (states: ReadonlyArray<FamilyState>): Option.Option<RecentChangesCursor> =>
-    Arr.some(states, (state) => state.buffer.length > 0 || !state.exhausted)
+    Arr.some(states, (state) => Arr.isReadonlyArrayNonEmpty(state.buffer) || !state.exhausted)
       ? Option.some({
           families: Arr.map(states, (state) => ({
             type: state.family.type,
@@ -769,17 +771,23 @@ export const defineRecentChanges = <Resource, E, R>(
     }));
     const items: Array<RecentChange<Resource>> = [];
 
-    while (items.length < limit) {
-      const pending = Arr.filter(states, (state) => state.buffer.length === 0 && !state.exhausted);
+    const loop: () => Effect.Effect<void, E, R> = Effect.fnUntraced(function* () {
+      if (Arr.length(items) >= limit) return;
+      const pending = Arr.filter(
+        states,
+        (state) => Arr.isReadonlyArrayEmpty(state.buffer) && !state.exhausted,
+      );
       yield* Effect.forEach(pending, (state) => fill(state, request, limit), { concurrency: 1 });
 
-      const available = Arr.filter(states, (state) => state.buffer.length > 0);
-      if (!Arr.isReadonlyArrayNonEmpty(available)) break;
+      const available = Arr.filter(states, (state) => Arr.isReadonlyArrayNonEmpty(state.buffer));
+      if (!Arr.isReadonlyArrayNonEmpty(available)) return;
       const chosen = Arr.min(compareHeads)(available);
       const row = chosen.buffer[0];
-      if (row === undefined) break;
+      if (row === undefined) return;
       const projected = yield* chosen.family.read(row);
-      if (items.length > 0 && items.length + projected.length > limit) break;
+      if (Arr.isReadonlyArrayNonEmpty(items) && Arr.length(items) + Arr.length(projected) > limit) {
+        return;
+      }
       chosen.buffer.shift();
       chosen.after = Option.some({
         timestamp: row.timestamp,
@@ -787,7 +795,9 @@ export const defineRecentChanges = <Resource, E, R>(
         version: row.version,
       });
       items.push(...projected);
-    }
+      yield* loop();
+    });
+    yield* loop();
 
     return { items, next: nextCursor(states) };
   });

@@ -28,7 +28,7 @@ import {
 } from "@thomasfosterau/effect-orm-pg/VersionTree";
 import {
   MAX_HISTORY_LIMIT,
-  type VersionAction,
+  VersionAction,
   type VersionChainEntry,
   type VersionChangesRequest,
 } from "@thomasfosterau/pulpit/VersionChain";
@@ -44,30 +44,47 @@ import { loose } from "./client.ts";
 import type { ChainMetadataReader, MetadataVersion } from "./leaf-chain.ts";
 import { isNodeId } from "./node-id.ts";
 
-interface MetadataRow {
-  readonly id: string;
-  readonly version: bigint;
-  readonly action: VersionAction;
-  readonly timestamp: DateTime.Utc;
-  readonly changeNote: string | null;
-  readonly minor: boolean | null;
-  readonly createdAt: DateTime.Utc | null;
-  readonly modifiedAt: DateTime.Utc | null;
-}
+const MetadataRow = Schema.Struct({
+  id: Schema.String,
+  version: Schema.BigInt,
+  action: VersionAction,
+  timestamp: Schema.DateTimeUtc,
+  changeNote: Schema.OptionFromNullOr(Schema.String),
+  minor: Schema.OptionFromNullOr(Schema.Boolean),
+  createdAt: Schema.OptionFromNullOr(Schema.DateTimeUtc),
+  modifiedAt: Schema.OptionFromNullOr(Schema.DateTimeUtc),
+});
+type MetadataRow = typeof MetadataRow.Type;
 
-const requiredInstant = (value: DateTime.Utc | null, leaf: string, field: string): DateTime.Utc => {
-  if (value !== null) return value;
-  throw new VersionTreeError({
-    message: `pulpit-pg: leaf "${leaf}" has no ${field} for a version`,
+const decodeMetadataRows = Schema.decodeUnknownEffect(Schema.Array(MetadataRow));
+const decodeRows = (rows: unknown) => decodeMetadataRows(rows).pipe(Effect.orDie);
+
+const validRequest = (request: VersionChangesRequest): boolean =>
+  (request.id === undefined || isNodeId(request.id)) &&
+  (request.after === undefined || isNodeId(request.after.id));
+
+const pageLimit = (limit: number): number =>
+  Number.isFinite(limit)
+    ? Math.max(1, Math.min(Math.trunc(limit), MAX_HISTORY_LIMIT))
+    : MAX_HISTORY_LIMIT;
+
+const requiredInstant = (
+  value: Option.Option<DateTime.Utc>,
+  leaf: string,
+  field: string,
+): DateTime.Utc =>
+  Option.getOrElse(value, () => {
+    throw new VersionTreeError({
+      message: `pulpit-pg: leaf "${leaf}" has no ${field} for a version`,
+    });
   });
-};
 
 const entryOf = (row: MetadataRow): VersionChainEntry => ({
   version: row.version,
   action: row.action,
   timestamp: DateTime.toDateUtc(row.timestamp),
-  changeNote: Option.fromNullishOr(row.changeNote),
-  minor: row.minor ?? false,
+  changeNote: row.changeNote,
+  minor: Option.getOrElse(row.minor, () => false),
 });
 
 const versionOf = (leaf: string, row: MetadataRow): MetadataVersion => ({
@@ -83,7 +100,7 @@ const versionOf = (leaf: string, row: MetadataRow): MetadataVersion => ({
  *
  * @since 0.0.0
  */
-export const makeVersionMetadataReader = <I>(config: {
+export const versionMetadataReader = <I>(config: {
   readonly type: string;
   readonly tables: AnyTables;
   readonly client: ClientKey<I>;
@@ -168,61 +185,60 @@ export const makeVersionMetadataReader = <I>(config: {
       : query.limit(limit);
   };
 
+  const predicatesFor = (request: VersionChangesRequest): ReadonlyArray<AnyExpr> => {
+    const predicates: Array<AnyExpr> = [];
+    if (request.id !== undefined) predicates.push(eq(id, request.id));
+    if (request.version !== undefined) predicates.push(eq(number, request.version));
+    if (request.excludeMinor === true && Option.isSome(minor)) {
+      predicates.push(sql`${minor.value} IS NOT TRUE`.as(Schema.Boolean));
+    }
+    if (request.after !== undefined) {
+      const after = request.after;
+      const at = after.timestamp;
+      predicates.push(
+        or(
+          lt(orderTimestamp, at),
+          and(eq(orderTimestamp, at), gt(id, after.id)),
+          and(eq(orderTimestamp, at), eq(id, after.id), lt(number, after.version)),
+        ),
+      );
+    }
+    return predicates;
+  };
+
   return {
     entries: (nodeId, versions) =>
       Effect.gen(function* () {
-        if (!isNodeId(nodeId) || versions.length === 0)
+        if (!isNodeId(nodeId) || Arr.isReadonlyArrayEmpty(versions)) {
           return HashMap.empty<string, VersionChainEntry>();
+        }
         const db = yield* client;
-        const found = (yield* rows(
-          db,
-          [eq(id, nodeId), sql`${number} IN (${sql.join(versions, ", ")})`],
-          versions.length,
-          false,
-        )) as unknown as ReadonlyArray<MetadataRow>;
+        const found = yield* Effect.flatMap(
+          rows(
+            db,
+            [eq(id, nodeId), sql`${number} IN (${sql.join(versions, ", ")})`],
+            versions.length,
+            false,
+          ),
+          decodeRows,
+        );
         return HashMap.fromIterable(
           Arr.map(found, (row) => [String(row.version), entryOf(row)] as const),
         );
       }),
     versions: (request: VersionChangesRequest) =>
       Effect.gen(function* () {
-        if (
-          (request.id !== undefined && !isNodeId(request.id)) ||
-          (request.after !== undefined && !isNodeId(request.after.id))
-        ) {
-          return { rows: [], more: false };
-        }
-        const limit = Number.isFinite(request.limit)
-          ? Math.max(1, Math.min(Math.trunc(request.limit), MAX_HISTORY_LIMIT))
-          : MAX_HISTORY_LIMIT;
-        const predicates: Array<AnyExpr> = [];
-        if (request.id !== undefined) predicates.push(eq(id, request.id));
-        if (request.version !== undefined) predicates.push(eq(number, request.version));
-        if (request.excludeMinor === true && Option.isSome(minor)) {
-          predicates.push(sql`${minor.value} IS NOT TRUE`.as(Schema.Boolean));
-        }
-        if (request.after !== undefined) {
-          const after = request.after;
-          const at = after.timestamp;
-          predicates.push(
-            or(
-              lt(orderTimestamp, at),
-              and(eq(orderTimestamp, at), gt(id, after.id)),
-              and(eq(orderTimestamp, at), eq(id, after.id), lt(number, after.version)),
-            ),
-          );
-        }
+        if (!validRequest(request)) return { rows: [], more: false };
+        const limit = pageLimit(request.limit);
         const db = yield* client;
-        const found = (yield* rows(
-          db,
-          predicates,
-          limit + 1,
-          true,
-        )) as unknown as ReadonlyArray<MetadataRow>;
+        const found = yield* Effect.flatMap(
+          rows(db, predicatesFor(request), limit + 1, true),
+          decodeRows,
+        );
         const page = found.slice(0, limit);
         return {
           rows: Arr.map(page, (row) => versionOf(type, row)),
-          more: found.length > limit,
+          more: Arr.length(found) > limit,
         };
       }),
   };
