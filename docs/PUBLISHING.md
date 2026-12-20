@@ -1,6 +1,6 @@
 # Publishing
 
-Releases use [Changesets](https://github.com/changesets/changesets) and npm [trusted publishing](https://docs.npmjs.com/trusted-publishers) (OIDC); there is no `NPM_TOKEN`. Packages version independently. `@thomasfosterau/pulpit-wordpress` and `@thomasfosterau/pulpit-pg` stay `"private": true` (never versioned or published) until their bootstrap below; `tests/dist-consumer` is ignored.
+Releases use [Changesets](https://github.com/changesets/changesets) and npm [trusted publishing](https://docs.npmjs.com/trusted-publishers) (OIDC); there is no `NPM_TOKEN`. Packages version independently. `@thomasfosterau/pulpit-wordpress` and `@thomasfosterau/pulpit-pg` stay `"private": true` (never versioned or published) until their first-publish setup below; `tests/dist-consumer` is ignored.
 
 ## Flow
 
@@ -10,7 +10,7 @@ Releases use [Changesets](https://github.com/changesets/changesets) and npm [tru
 
 `vp run release:dry-run` builds and lists what would be published, without publishing or tagging.
 
-Publish only through `vp pm publish` (pnpm), never `npm publish`: only pnpm rewrites `catalog:` / `workspace:` specifiers and applies `publishConfig.exports`. Never pass `--provenance`: pnpm attaches provenance itself for a public repository, and the registry rejects it from a private one. Nothing in the release path calls the npm CLI.
+The release workflow publishes only through `vp pm publish` (pnpm): only pnpm rewrites `catalog:` / `workspace:` specifiers and applies `publishConfig.exports`. The exceptional first-publish procedure below packs with pnpm before using `npm publish` on the resulting tarball. Never pass `--provenance`: pnpm attaches provenance itself for a public repository, and the registry rejects it from a private one. Nothing in the automated release path calls the npm CLI.
 
 An adapter peers on the kernel as `workspace:^`, published as `^<kernel version>`. Before 1.0 a kernel minor leaves that range, and Changesets gives the adapter a patch with the new range.
 
@@ -25,5 +25,26 @@ Repository settings, once:
 Per package (npm binds trusted publishers per package, and only to an existing one):
 
 1. Release the kernel first. For an adapter, remove `"private": true` in a PR with a changeset for its first release (`minor` gives `0.1.0`), and update its README status.
-2. Publish the first version by hand: before merging the version PR that releases it, check out that PR's head commit, `vp install --frozen-lockfile`, `vp run release:dry-run`, then `vp run release`, then `git push origin --tags`. Then merge it: the release job skips that version and its tag.
-3. Before the package's **next** version PR merges, add the trusted publisher on npmjs.com (package → Settings → Trusted Publisher): GitHub Actions, `thomasfosterau` / `pulpit`, workflow `release.yml`, environment `release`, allowed action **`npm publish`**. A new binding expires unless used within 2 days, so merge that version PR promptly, then revoke any one-time token.
+2. Publish only the unpublished package's first version by hand as described in **First publish / new package** below. Then merge the Version Packages PR: the release job skips versions already on npm and tags them.
+3. After the first publish, add the trusted publisher on npmjs.com as described below, including **Allowed actions** and the 2-day deadline, then revoke any one-time token.
+
+## First publish / new package
+
+npm can attach a Trusted Publisher only to a package that already exists. Check out the Version Packages PR head and confirm which package versions are absent from npm. Use the repository-pinned pnpm through `vp` for installation, building and packing; use the npm CLI only for login, tarball publication and logout. Publish **only the unpublished package(s)**. Do not use the release task for this manual step: it can publish other unpublished packages and create local tags.
+
+```sh
+vp install --frozen-lockfile
+vp run -r build
+PACK_DIR="$PWD/.first-publish"
+mkdir -p "$PACK_DIR"
+(cd <package-directory> && vp pm pack --pack-destination "$PACK_DIR")
+npm login
+npm publish "$PACK_DIR/<tarball>" --access public
+npm logout
+```
+
+Run from the repository root. Replace `<package-directory>` with only the unpublished package's directory (`.` for a root package) and `<tarball>` with the filename printed by `vp pm pack`. Repeat only the pack, login, publish and logout steps for each additional unpublished package; never republish a version already on npm.
+
+Do not push local tags, including with `git push origin --tags`. After the Version Packages PR merges, the release workflow skips versions already on npm and creates the tags and GitHub releases.
+
+After the first publish creates the npm package, configure its Trusted Publisher on npmjs.com for GitHub Actions: repository `thomasfosterau/pulpit`, workflow `release.yml`, environment `release`. Under **Allowed actions**, enable **Allow `npm publish` / Direct publishing**. npm defaults new Trusted Publishers to staged publishing only; without this setting, the release workflow fails with `403 OIDC permission denied for this action`. Configure the Trusted Publisher within 2 days of running the release workflow so it does not expire; a new unused binding expires after 2 days.
