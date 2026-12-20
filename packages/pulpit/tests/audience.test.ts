@@ -227,6 +227,17 @@ describe("defineAudience — the member list", () => {
         [groupAdmin.id, "admin"],
         [member.id, "member"],
       ]);
+      yield* Effect.forEach(
+        [Number.NaN, Number.POSITIVE_INFINITY],
+        (value) =>
+          Effect.map(
+            as(Option.some(who)).members(GROUP, { limit: value, offset: value }),
+            (nonFinite) => {
+              expect(nonFinite.rows).toEqual(all.rows);
+            },
+          ),
+        { concurrency: 1, discard: true },
+      );
     }),
   );
 

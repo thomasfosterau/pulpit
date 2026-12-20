@@ -952,6 +952,30 @@ const emptyPage = <A>(request: { readonly total?: boolean }): Page<A> =>
  */
 export const MAX_PAGE_LIMIT = 1000;
 
+interface PageWindow {
+  readonly limit: number;
+  readonly offset: number;
+  readonly total?: boolean;
+}
+
+/**
+ * SEC-INPUT-003: a page window clamped to [1, MAX_PAGE_LIMIT] and offset >= 0; a non-finite limit reads as MAX_PAGE_LIMIT, a non-finite offset as 0. Forwards `total: false` so the store reports `more` instead of `total`.
+ *
+ * @since 0.4.0
+ */
+export const pageWindow = (request: PageWindow): PageWindow => {
+  const query = {
+    limit: Number.isFinite(request.limit)
+      ? Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT))
+      : MAX_PAGE_LIMIT,
+    offset: Number.isFinite(request.offset) ? Math.max(0, Math.trunc(request.offset)) : 0,
+  } satisfies PageWindow;
+  if (request.total === false) {
+    Object.assign(query, { total: false });
+  }
+  return query;
+};
+
 /**
  * One key of a list's order: a column of the leaf's current-version view and
  * its direction. A list sorts by its keys in turn with a `NULL` (or absent)
@@ -2237,12 +2261,8 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
         includeDeleted: request.includeDeleted,
         where: among,
       }),
-      limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
-      offset: Math.max(0, Math.trunc(request.offset)),
+      ...pageWindow(request),
     };
-    if (request.total === false) {
-      Object.assign(query, { total: false });
-    }
     // The same choice `list` makes: the head by rung, else live rows and the viewer's own heads.
     return yield* Option.match(publication, {
       onNone: () => leaves.distinct(query),
@@ -2336,12 +2356,8 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
     const query: Parameters<typeof leaves.list>[0] = {
       where,
       orderBy,
-      limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
-      offset: Math.max(0, Math.trunc(request.offset)),
+      ...pageWindow(request),
     };
-    if (request.total === false) {
-      Object.assign(query, { total: false });
-    }
     // On a publish-gated leaf, a viewer below the head-reading rungs lists
     // live rows, and their own rows at the head, as `get` reads them.
     const page = yield* Option.match(publication, {
@@ -2368,13 +2384,9 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
         localeIn(locales),
       ),
       orderBy,
-      limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
-      offset: Math.max(0, Math.trunc(request.offset)),
+      ...pageWindow(request),
       locales,
     };
-    if (request.total === false) {
-      Object.assign(query, { total: false });
-    }
     // The same head-or-live choice `list` makes.
     const page = yield* Option.match(publication, {
       onNone: () => leaves.listLocalised(query),
@@ -3862,8 +3874,7 @@ export const readableOwners = <E, R>(
       { concurrency: 1 },
     );
     const union = Arr.sort(Arr.dedupe(Arr.flatten(pages)), byCodePoint);
-    const limit = Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT));
-    const offset = Math.max(0, Math.trunc(request.offset));
+    const { limit, offset } = pageWindow(request);
     const rows = union.slice(offset, offset + limit);
     return request.total === false
       ? { rows, more: union.length > offset + rows.length }

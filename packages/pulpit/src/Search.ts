@@ -52,7 +52,7 @@ import * as Schema from "effect/Schema";
 import { DocumentHash, onDocumentInsert, type DocumentStore } from "./Documents.ts";
 import type { ListFilter } from "./Filter.ts";
 import { byCodePoint } from "./internal/list-order.ts";
-import { MAX_PAGE_LIMIT } from "./Subtype.ts";
+import { MAX_PAGE_LIMIT, pageWindow } from "./Subtype.ts";
 
 // ── Fusion ────────────────────────────────────────────────────────────
 
@@ -117,15 +117,9 @@ export interface FusionOptions {
   readonly perBranch?: number;
 }
 
-/** A count clamped to `[1, MAX_PAGE_LIMIT]` (`SEC-INPUT-003`), `MAX_PAGE_LIMIT` when absent or not a number. */
+/** A count clamped to `[1, MAX_PAGE_LIMIT]` (`SEC-INPUT-003`), `MAX_PAGE_LIMIT` when absent or non-finite. */
 const bounded = (value: Option.Option<number>): number =>
-  Option.match(
-    Option.filter(value, (count) => !Number.isNaN(count)),
-    {
-      onNone: () => MAX_PAGE_LIMIT,
-      onSome: (count) => Math.max(1, Math.min(Math.trunc(count), MAX_PAGE_LIMIT)),
-    },
-  );
+  pageWindow({ limit: Option.getOrElse(value, () => MAX_PAGE_LIMIT), offset: 0 }).limit;
 
 /** A branch's usable weight: a finite, non-negative number, else 0. */
 const weightOf = (branch: BranchRanking): number => {
@@ -634,8 +628,8 @@ export const embedPending = <Document, E, R>(
   }).pipe(Effect.withSpan("search.embedPending"));
 
 /**
- * Embed batches until the queue is drained or `maxBatches` (clamped to at
- * least 1) have run: the daily sweep of the unembedded. A batch that
+ * Embed batches until the queue is drained or `maxBatches` (clamped as a
+ * page limit) have run: the daily sweep of the unembedded. A batch that
  * embeds and discards nothing ends the sweep. Returns the totals.
  *
  * @since 0.1.0
@@ -658,7 +652,7 @@ export const sweepEmbeddings = <Document, E, R>(
         })),
       ),
       Effect.repeat({
-        times: Math.max(1, Math.trunc(maxBatches) || 1) - 1,
+        times: pageWindow({ limit: maxBatches, offset: 0 }).limit - 1,
         until: (batch) => batch.embedded + batch.discarded === 0,
       }),
     );

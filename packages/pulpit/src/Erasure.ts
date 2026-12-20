@@ -131,7 +131,7 @@ import type { ReactionStore } from "./Reactions.ts";
 import type { SocialStore } from "./Social.ts";
 import {
   Forbidden,
-  MAX_PAGE_LIMIT,
+  pageWindow,
   Unauthorized,
   type ResourceCacheSeam,
   type Viewer,
@@ -477,10 +477,10 @@ export const defineAccountErasure = <E, EB, R>(
   definition: AccountErasureDefinition<E, EB, R>,
 ): AccountErasureOps<E, R> => {
   const { store, transact, tombstoneAccountId } = definition;
-  const batch = Math.max(
-    1,
-    Math.min(Math.trunc(definition.batchSize ?? DEFAULT_ERASURE_BATCH), MAX_PAGE_LIMIT),
-  );
+  const batch = pageWindow({
+    limit: definition.batchSize ?? DEFAULT_ERASURE_BATCH,
+    offset: 0,
+  }).limit;
   const tombstone = Option.some(tombstoneAccountId);
   /** The actor a family's redacting version records. */
   const redactedAs = (family: ErasureFamily<E, R>) =>

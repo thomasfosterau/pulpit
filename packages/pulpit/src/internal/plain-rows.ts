@@ -12,7 +12,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { always, and, eq, type ListFilter } from "../Filter.ts";
-import { MAX_PAGE_LIMIT, Unauthorized, type Viewer, type ViewerAccount } from "../Subtype.ts";
+import { pageWindow, Unauthorized, type Viewer, type ViewerAccount } from "../Subtype.ts";
 
 /** The write clock: the current instant, as the `Date` a row stores. */
 export const nowDate: Effect.Effect<Date> = Effect.map(Clock.currentTimeMillis, (millis) =>
@@ -52,22 +52,15 @@ export const plainRowQuery = <Status extends string>(
     readonly offset: number;
     readonly total?: boolean;
   },
-): PlainRowQuery => {
-  const query = {
-    where: and<never>(
-      eq("targetType", type),
-      scope,
-      Option.match(request.targetId, { onNone: () => always, onSome: (id) => eq("targetId", id) }),
-      Option.match(request.status, {
-        onNone: () => always,
-        onSome: (status) => eq("status", status),
-      }),
-    ),
-    limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
-    offset: Math.max(0, Math.trunc(request.offset)),
-  } satisfies PlainRowQuery;
-  if (request.total === false) {
-    Object.assign(query, { total: false });
-  }
-  return query;
-};
+): PlainRowQuery => ({
+  where: and<never>(
+    eq("targetType", type),
+    scope,
+    Option.match(request.targetId, { onNone: () => always, onSome: (id) => eq("targetId", id) }),
+    Option.match(request.status, {
+      onNone: () => always,
+      onSome: (status) => eq("status", status),
+    }),
+  ),
+  ...pageWindow(request),
+});

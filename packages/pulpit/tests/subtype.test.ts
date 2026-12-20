@@ -66,6 +66,8 @@ import {
   defineSubtype,
   followersOrNobody,
   InvalidListOrder,
+  MAX_PAGE_LIMIT,
+  pageWindow,
   nobodyFollows,
   ownedAccess,
   ownedListFilter,
@@ -753,6 +755,21 @@ describe("defineSubtype — an owned leaf", () => {
     }),
   );
 
+  it("pageWindow clamps finite inputs and defaults every non-finite input (SEC-INPUT-003)", () => {
+    expect(pageWindow({ limit: 1.9, offset: -2.9 })).toEqual({ limit: 1, offset: 0 });
+    expect(pageWindow({ limit: MAX_PAGE_LIMIT + 1, offset: 2.9 })).toEqual({
+      limit: MAX_PAGE_LIMIT,
+      offset: 2,
+    });
+    Arr.forEach([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY], (value) => {
+      expect(pageWindow({ limit: value, offset: 0 })).toEqual({
+        limit: MAX_PAGE_LIMIT,
+        offset: 0,
+      });
+      expect(pageWindow({ limit: 1, offset: value })).toEqual({ limit: 1, offset: 0 });
+    });
+  });
+
   it.effect("list clamps the page to the cap and reports the unpaged total", () =>
     Effect.gen(function* () {
       const { ops, actAs, post } = ownedPosts();
@@ -769,6 +786,21 @@ describe("defineSubtype — an owned leaf", () => {
         ops.list({ limit: 1e9, offset: -5, includeDeleted: false, where: always }),
       );
       expect(huge.rows).toHaveLength(2);
+      yield* Effect.forEach(
+        [Number.NaN, Number.POSITIVE_INFINITY],
+        (value) =>
+          Effect.map(
+            actAs(
+              anonymous,
+              ops.list({ limit: value, offset: value, includeDeleted: false, where: always }),
+            ),
+            (nonFinite) => {
+              expect(nonFinite.rows).toHaveLength(2);
+              expect(nonFinite.total).toBe(2);
+            },
+          ),
+        { concurrency: 1, discard: true },
+      );
     }),
   );
 

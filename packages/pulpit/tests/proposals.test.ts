@@ -607,6 +607,25 @@ describe("defineProposals — the operations", () => {
           Option.some("clean"),
           Option.none(),
         ]);
+        yield* Effect.forEach(
+          [Number.NaN, Number.POSITIVE_INFINITY],
+          (value) =>
+            Effect.map(
+              actAs(
+                moderator,
+                ops.list({
+                  targetId: Option.none(),
+                  status: Option.none(),
+                  limit: value,
+                  offset: value,
+                }),
+              ),
+              (nonFinite) => {
+                expect(nonFinite.rows.map((view) => view.proposal.id)).toEqual([b, a]);
+              },
+            ),
+          { concurrency: 1, discard: true },
+        );
         expect(
           (yield* list(Option.some(first), Option.none())).rows.map((view) => view.proposal.id),
         ).toEqual([a]);

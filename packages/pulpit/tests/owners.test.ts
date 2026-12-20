@@ -205,6 +205,21 @@ describe("SubtypeOps.owners", () => {
       // The admin's only row is a tombstone, which `includeDeleted: false` leaves out.
       expect(paged.total).toBe(3);
       expect(over).toEqual({ rows: [], total: 0 });
+      yield* Effect.forEach(
+        [Number.NaN, Number.POSITIVE_INFINITY],
+        (value) =>
+          Effect.map(
+            run(
+              actAs(as(admin), ops.owners({ limit: value, offset: value, includeDeleted: false })),
+            ),
+            (nonFinite) => {
+              expect(Arr.sort(nonFinite.rows, byCodePoint)).toEqual(
+                Arr.sort([member.id, otherMember.id, follower.id], byCodePoint),
+              );
+            },
+          ),
+        { concurrency: 1, discard: true },
+      );
     }),
   );
 
@@ -272,6 +287,17 @@ describe("readableOwners", () => {
           }),
         ),
       ).toEqual({ rows: ["bo", "cy"], more: false });
+      yield* Effect.forEach(
+        [Number.NaN, Number.POSITIVE_INFINITY],
+        (value) =>
+          Effect.map(
+            run(readableOwners(leaves, { limit: value, offset: value, includeDeleted: false })),
+            (nonFinite) => {
+              expect(nonFinite).toEqual({ rows: ["ana", "bo", "cy"], total: 3 });
+            },
+          ),
+        { concurrency: 1, discard: true },
+      );
     }),
   );
 

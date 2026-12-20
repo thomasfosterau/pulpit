@@ -93,6 +93,7 @@ import { serveablePolicy } from "./Publication.ts";
 import {
   defineSubtype,
   MAX_PAGE_LIMIT,
+  pageWindow,
   type AfterWriteHook,
   type LeafRow,
   type SubtypeDefinition,
@@ -339,8 +340,6 @@ const afterInFeed = <Following>(
       ),
   });
 
-const clampLimit = (limit: number) => Math.max(1, Math.min(Math.trunc(limit), MAX_PAGE_LIMIT));
-
 /** A row's locale: none for a row with none, or on a view without a locale level. */
 const localeOf = (row: LeafRow): Option.Option<string> =>
   Option.liftPredicate(row[LOCALE_COLUMN], P.isString);
@@ -440,7 +439,7 @@ export const defineDiscovery = <Row extends LeafRow, Resource, Following, E, R>(
             { column: LOCALE_COLUMN, direction: "asc" },
           ]
         : [{ column: feedColumn, direction: "desc" }],
-      clampLimit(request.limit),
+      pageWindow({ limit: request.limit, offset: 0 }).limit,
     );
     const items = Arr.flatten(
       yield* Effect.forEach(
@@ -469,7 +468,12 @@ export const defineDiscovery = <Row extends LeafRow, Resource, Following, E, R>(
 
   const sitemap = Effect.fn(`${type}.discovery.sitemap`)(function* (request: DiscoveryRequest) {
     const where = request.after === undefined ? always : gt("id", request.after.id);
-    const read = yield* page(request, where, [], clampLimit(request.limit));
+    const read = yield* page(
+      request,
+      where,
+      [],
+      pageWindow({ limit: request.limit, offset: 0 }).limit,
+    );
     const more = read.more === true;
     const runs = byNode(read.rows);
     // A localised page that may end part-way through its last node ends

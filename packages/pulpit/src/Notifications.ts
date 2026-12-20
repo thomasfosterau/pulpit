@@ -68,7 +68,7 @@ import type { ProposalStore } from "./Proposals.ts";
 import type { ReportStore } from "./Moderation.ts";
 import type { SocialStore } from "./Social.ts";
 import {
-  MAX_PAGE_LIMIT,
+  pageWindow,
   type BeforeWriteEvent,
   type BeforeWriteHook,
   type Page,
@@ -809,9 +809,6 @@ export interface NotificationOps<Kind extends string, E, R> {
   ) => Effect.Effect<void, Unauthorized | E, R>;
 }
 
-const clampLimit = (limit: number): number =>
-  Math.max(1, Math.min(Math.trunc(limit), MAX_PAGE_LIMIT));
-
 /**
  * Bind a notifications family. See the module doc for the fan-out rules.
  *
@@ -870,7 +867,7 @@ export const defineNotifications = <Kind extends string, E, R>(
     );
 
   const sweep = Effect.fn("notifications.sweep")(function* (limit: number) {
-    const events = yield* outbox.pending(clampLimit(limit));
+    const events = yield* outbox.pending(pageWindow({ limit, offset: 0 }).limit);
     const outcomes = yield* Effect.forEach(events, fanOut, { concurrency: 1 });
     yield* outbox.markProcessed(Arr.map(events, (event) => event.id));
     const reached = Arr.getSomes(outcomes);
@@ -890,8 +887,7 @@ export const defineNotifications = <Kind extends string, E, R>(
         inbox.list({
           recipientId: account.id,
           unreadOnly: request.unreadOnly,
-          limit: clampLimit(request.limit),
-          offset: Math.max(0, Math.trunc(request.offset)),
+          ...pageWindow(request),
         }),
       ),
     markRead: (ids) =>

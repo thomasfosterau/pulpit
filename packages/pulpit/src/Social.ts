@@ -44,7 +44,7 @@ import * as Schema from "effect/Schema";
 import { always, isNotIn, type ListFilter } from "./Filter.ts";
 import { nowDate, signedIn as signedInAs } from "./internal/plain-rows.ts";
 import {
-  MAX_PAGE_LIMIT,
+  pageWindow,
   type FollowerSeam,
   type Page,
   type Unauthorized,
@@ -323,7 +323,6 @@ export interface SocialOps<Following, E, R> {
   readonly silencedFilter: (column: string) => Effect.Effect<ListFilter<Following>, never, R>;
 }
 
-/** A page request clamped as every list's is (`SEC-INPUT-003`). */
 /**
  * One page of a public follower or following list. `total` counts only
  * accounts the viewer may see: it is the store's total when the
@@ -337,11 +336,6 @@ export interface RelatedPage {
   readonly rows: ReadonlyArray<Related>;
   readonly total: Option.Option<number>;
 }
-
-const window = (request: SocialPageRequest) => ({
-  limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
-  offset: Math.max(0, Math.trunc(request.offset)),
-});
 
 const notSelf = (kind: RelationshipKind, account: ViewerAccount, to: string) =>
   account.id === to ? Effect.fail(new SelfRelationship({ kind })) : Effect.void;
@@ -425,7 +419,7 @@ export const defineSocial = <Following, E, R>(
     Effect.fn(`social.${operation}`)(function* (accountId: string, request: SocialPageRequest) {
       const { accounts } = definition;
       if (accounts === undefined) {
-        const page = yield* store.list({ kind: "follow", side, accountId, ...window(request) });
+        const page = yield* store.list({ kind: "follow", side, accountId, ...pageWindow(request) });
         return { rows: page.rows, total: Option.some(page.total ?? 0) };
       }
       const viewer = yield* knownViewerOf(definition.viewer);
@@ -437,7 +431,7 @@ export const defineSocial = <Following, E, R>(
         kind: "follow",
         side,
         accountId,
-        ...window(request),
+        ...pageWindow(request),
         total: false,
       });
       const shown = Arr.isReadonlyArrayNonEmpty(page.rows)
@@ -455,7 +449,12 @@ export const defineSocial = <Following, E, R>(
   const ownList = (kind: RelationshipKind, operation: string) =>
     Effect.fn(`social.${operation}`)(function* (request: SocialPageRequest) {
       const account = yield* signedIn;
-      return yield* store.list({ kind, side: "from", accountId: account.id, ...window(request) });
+      return yield* store.list({
+        kind,
+        side: "from",
+        accountId: account.id,
+        ...pageWindow(request),
+      });
     });
 
   const silencedFilter = (column: string) =>

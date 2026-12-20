@@ -109,6 +109,16 @@ describe("fuseRankings", () => {
     expect(ids(fuseRankings([{ name: "text", hits: hitsOf("a", "b") }], { limit: 1 }))).toEqual([
       "a",
     ]);
+    Arr.forEach([Number.NaN, Number.POSITIVE_INFINITY], (value) => {
+      expect(
+        ids(
+          fuseRankings([{ name: "text", hits: hitsOf("a", "b", "c") }], {
+            limit: value,
+            perBranch: value,
+          }),
+        ),
+      ).toEqual(["a", "b", "c"]);
+    });
   });
 
   it("takes k, and falls back to RRF_K for a k that is not finite and positive", () => {
@@ -600,8 +610,20 @@ describe("the embedding pipeline", () => {
       });
       expect(yield* sweepEmbeddings(pipeline, 1)).toEqual({ embedded: 1, discarded: 0 });
       expect(yield* sweepEmbeddings(pipeline, 0)).toEqual({ embedded: 1, discarded: 0 });
-      expect(yield* sweepEmbeddings(pipeline, Number.NaN)).toEqual({ embedded: 1, discarded: 0 });
-      expect(calls).toHaveLength(3);
+      expect(calls).toHaveLength(2);
     }),
+  );
+
+  it.effect.each([Number.NaN, Number.POSITIVE_INFINITY])(
+    "treats a non-finite maxBatches (%s) as the page cap",
+    (maxBatches) =>
+      Effect.gen(function* () {
+        const { documents, calls, pipeline } = setup(1);
+        yield* Effect.forEach(["a", "bb", "ccc", "dddd"], (text) => documents.put({ text }), {
+          concurrency: 1,
+        });
+        expect(yield* sweepEmbeddings(pipeline, maxBatches)).toEqual({ embedded: 4, discarded: 0 });
+        expect(calls).toHaveLength(4);
+      }),
   );
 });

@@ -23,7 +23,7 @@ import {
 } from "@thomasfosterau/pulpit/Filter";
 import type { BranchRequest, RankedHit, SearchBranch } from "@thomasfosterau/pulpit/Search";
 import {
-  MAX_PAGE_LIMIT,
+  pageWindow,
   type DistinctQuery,
   type LeafRow,
   type LeafStore,
@@ -495,8 +495,8 @@ export type SearchRank = (
  * request (one source for every request on an ungated leaf; a gated leaf's
  * chosen rows for `request.headFor`): one statement that ranks the rows
  * matching the query and the scope together (never rank, then filter), best
- * score first, ties by id, at most `request.limit` (clamped to `[0,
- * MAX_PAGE_LIMIT]`).
+ * score first, ties by id, at most `request.limit` (clamped to `[1,
+ * MAX_PAGE_LIMIT]`; a non-finite limit reads as `MAX_PAGE_LIMIT`).
  *
  * @since 0.0.0
  */
@@ -513,8 +513,7 @@ export const searchOver = <I>(
     name: options.name,
     search: (request) =>
       Effect.gen(function* () {
-        const limit = Math.max(0, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT));
-        if (limit === 0) return [];
+        const limit = pageWindow({ limit: request.limit, offset: 0 }).limit;
         const db = yield* client;
         const source = sourceFor(request)(db);
         const ranked = options.rank(source.columns, request.query);
