@@ -464,9 +464,10 @@ export const defineSocial = <Following, E, R>(
 
   const assertVisible = Effect.fnUntraced(function* (account: ViewerAccount, to: string) {
     const { accounts } = definition;
-    if (accounts === undefined) return;
+    if (accounts === undefined) return true;
     const shown = yield* accounts.visible(Option.some(account), [to]);
     if (!HashSet.has(shown, to)) return yield* new AccountNotVisible({ accountId: to });
+    return true;
   });
 
   const requiresApproval = Effect.fnUntraced(function* (account: ViewerAccount, to: string) {

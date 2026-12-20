@@ -25,7 +25,7 @@ import { beforeAll, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeSocialStore } from "../../src/Social.ts";
 import type { FilterSet } from "../../src/Filter.ts";
-import { loose } from "../../src/internal/client.ts";
+import { loose, type StoreError } from "../../src/internal/client.ts";
 import { testDatabase, truncate } from "../fixtures/database.ts";
 import { Db, accounts, relationships } from "../fixtures/tree.ts";
 
@@ -66,7 +66,7 @@ const both = <A, E>(fromSql: Effect.Effect<A, E, Db>, fromMemory: Effect.Effect<
   });
 
 /** Each call in turn against both stores, every answer kept. */
-const sequence = <A, E = unknown>(
+const sequence = <A, E = StoreError>(
   calls: ReadonlyArray<{
     readonly sql: Effect.Effect<A, E, Db>;
     readonly memory: Effect.Effect<A>;

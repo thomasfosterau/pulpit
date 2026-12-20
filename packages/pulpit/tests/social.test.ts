@@ -56,12 +56,8 @@ const setup = (
           accounts: {
             visible: (_: Viewer, accountIds: ReadonlyArray<string>) =>
               Effect.succeed(HashSet.fromIterable(visible?.(accountIds) ?? accountIds)),
-            ...(approvalRequired === undefined
-              ? {}
-              : {
-                  approvalRequired: (_: Viewer, accountIds: ReadonlyArray<string>) =>
-                    Effect.succeed(HashSet.fromIterable(approvalRequired(accountIds))),
-                }),
+            approvalRequired: (_: Viewer, accountIds: ReadonlyArray<string>) =>
+              Effect.succeed(HashSet.fromIterable(approvalRequired?.(accountIds) ?? [])),
           },
         },
   );

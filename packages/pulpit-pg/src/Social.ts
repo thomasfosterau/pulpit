@@ -278,20 +278,20 @@ export const makeSocialStore = <I>(config: {
             RETURNING 1
           )
           SELECT (SELECT blocked FROM blocked) AS "wasBlocked",
-                 (SELECT present FROM request) AS "hadRequest",
+                 (SELECT present FROM request) AS "wasRequested",
                  EXISTS (SELECT 1 FROM inserted) AS "wasInserted"`,
           Schema.Struct({
             wasBlocked: Schema.Boolean,
-            hadRequest: Schema.Boolean,
+            wasRequested: Schema.Boolean,
             wasInserted: Schema.Boolean,
           }),
         );
         return Option.match(Arr.head(outcome), {
           onNone: () => "missing" as const,
-          onSome: ({ wasBlocked, hadRequest, wasInserted }) =>
+          onSome: ({ wasBlocked, wasRequested, wasInserted }) =>
             wasBlocked
               ? ("blocked" as const)
-              : !hadRequest
+              : !wasRequested
                 ? ("missing" as const)
                 : wasInserted
                   ? ("approved" as const)
