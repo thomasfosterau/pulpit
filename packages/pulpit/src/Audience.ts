@@ -482,11 +482,16 @@ export interface AudienceOps<E, R> {
   ) => Effect.Effect<number, Unauthorized | Forbidden | GroupNotFound | E, R>;
 }
 
-const window = (request: MembersPageRequest) => ({
-  limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
-  offset: Math.max(0, Math.trunc(request.offset)),
-  ...(request.total === false ? { total: false } : {}),
-});
+const window = (request: MembersPageRequest) => {
+  const query: { limit: number; offset: number; total?: boolean } = {
+    limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
+    offset: Math.max(0, Math.trunc(request.offset)),
+  };
+  if (request.total === false) {
+    query.total = false;
+  }
+  return query;
+};
 
 const notOwner = (groupId: string, owner: string, accountId: string) =>
   accountId === owner ? Effect.fail(new GroupOwnerMembership({ groupId })) : Effect.void;

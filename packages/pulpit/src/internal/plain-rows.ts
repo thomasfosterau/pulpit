@@ -45,17 +45,27 @@ export const plainRowQuery = <Status extends string>(
     readonly offset: number;
     readonly total?: boolean;
   },
-) => ({
-  where: and<never>(
-    eq("targetType", type),
-    scope,
-    Option.match(request.targetId, { onNone: () => always, onSome: (id) => eq("targetId", id) }),
-    Option.match(request.status, {
-      onNone: () => always,
-      onSome: (status) => eq("status", status),
-    }),
-  ),
-  limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
-  offset: Math.max(0, Math.trunc(request.offset)),
-  ...(request.total === false ? { total: false } : {}),
-});
+) => {
+  const query: {
+    where: ListFilter<never>;
+    limit: number;
+    offset: number;
+    total?: boolean;
+  } = {
+    where: and<never>(
+      eq("targetType", type),
+      scope,
+      Option.match(request.targetId, { onNone: () => always, onSome: (id) => eq("targetId", id) }),
+      Option.match(request.status, {
+        onNone: () => always,
+        onSome: (status) => eq("status", status),
+      }),
+    ),
+    limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
+    offset: Math.max(0, Math.trunc(request.offset)),
+  };
+  if (request.total === false) {
+    query.total = false;
+  }
+  return query;
+};

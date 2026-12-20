@@ -338,14 +338,14 @@ describe("keyset paging", () => {
       const { leaf, paths, create } = fixture({ gated: false, sortable: Option.none() });
       yield* create("a", { ...publicState("a"), createdAt: at(1) });
       yield* create("b", { ...publicState("b"), createdAt: at(0) });
-      const requests: Array<boolean | undefined> = [];
+      const requests: Array<Option.Option<boolean>> = [];
       const leaves = leaf.leaves;
       const spied: typeof leaf = {
         ...leaf,
         leaves: {
           ...leaves,
           list: (query: Parameters<typeof leaves.list>[0]) => {
-            requests.push(query.total);
+            requests.push(Option.fromNullishOr(query.total));
             return leaves.list(query);
           },
         },
@@ -353,7 +353,7 @@ describe("keyset paging", () => {
       const discovery = defineDiscovery({ leaf: spied, paths, feedColumn: "createdAt", project });
       yield* discovery.feed({ limit: 1 });
       yield* discovery.sitemap({ limit: 1 });
-      expect(requests).toEqual([false, false]);
+      expect(requests).toEqual([Option.some(false), Option.some(false)]);
     }),
   );
 });

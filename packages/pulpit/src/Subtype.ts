@@ -2184,7 +2184,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
     if (access.kind !== "owned") return emptyPage<string>(request);
     const viewer = yield* knownViewerOf(definition.viewer);
     const among = request.among === undefined ? always : anyOf(access.ownerColumn, request.among);
-    const query = {
+    const query: DistinctQuery<Following> = {
       column: access.ownerColumn,
       where: searchScopeFilter({ access, columns: leaves.columns, policy, followers }, viewer, {
         includeDeleted: request.includeDeleted,
@@ -2192,8 +2192,10 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
       }),
       limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
       offset: Math.max(0, Math.trunc(request.offset)),
-      ...(request.total === false ? { total: false } : {}),
     };
+    if (request.total === false) {
+      Object.assign(query, { total: false });
+    }
     // The same choice `list` makes: the head by rung, else live rows and the viewer's own heads.
     return yield* Option.match(publication, {
       onNone: () => leaves.distinct(query),
@@ -2284,13 +2286,15 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
       viewer,
       request,
     );
-    const query = {
+    const query: Parameters<typeof leaves.list>[0] = {
       where,
       orderBy,
       limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
       offset: Math.max(0, Math.trunc(request.offset)),
-      ...(request.total === false ? { total: false } : {}),
     };
+    if (request.total === false) {
+      Object.assign(query, { total: false });
+    }
     // On a publish-gated leaf, a viewer below the head-reading rungs lists
     // live rows, and their own rows at the head, as `get` reads them.
     const page = yield* Option.match(publication, {
@@ -2310,7 +2314,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
     if (Option.isNone(localeLevel)) return emptyPage<LocalisedResource<Resource>>(request);
     const viewer = yield* knownViewerOf(definition.viewer);
     const locales = Arr.dedupe(request.locales);
-    const query = {
+    const query: LocalisedListQuery<Following> = {
       // `list`'s own scope, narrowed to the requested locales' rows.
       where: and<Following>(
         searchScopeFilter({ access, columns: leaves.columns, policy, followers }, viewer, request),
@@ -2320,8 +2324,10 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
       limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
       offset: Math.max(0, Math.trunc(request.offset)),
       locales,
-      ...(request.total === false ? { total: false } : {}),
     };
+    if (request.total === false) {
+      Object.assign(query, { total: false });
+    }
     // The same head-or-live choice `list` makes.
     const page = yield* Option.match(publication, {
       onNone: () => leaves.listLocalised(query),

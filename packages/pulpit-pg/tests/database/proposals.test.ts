@@ -137,7 +137,10 @@ beforeAll(() =>
 
 const listBoth = (where: ListFilter<never>, limit = 100, offset = 0, total?: boolean) =>
   Effect.gen(function* () {
-    const query = { where, limit, offset, ...(total === undefined ? {} : { total }) };
+    const query: Parameters<typeof store.list>[0] = { where, limit, offset };
+    if (total !== undefined) {
+      Object.assign(query, { total });
+    }
     return {
       sql: yield* run(store.list(query)),
       memory: yield* memory.list(query),

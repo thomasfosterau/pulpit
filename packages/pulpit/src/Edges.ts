@@ -875,11 +875,16 @@ const validateEnds = <E, R>(type: string, ends: EdgeEnds<E, R>): void => {
 };
 
 /** The request's page window: the limit clamped to `[1, MAX_PAGE_LIMIT]` (`SEC-INPUT-003`), the offset to `≥ 0`. */
-const pageWindow = (request: EdgeListRequest) => ({
-  limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
-  offset: Math.max(0, Math.trunc(request.offset)),
-  ...(request.total === false ? { total: false } : {}),
-});
+const pageWindow = (request: EdgeListRequest) => {
+  const query: { limit: number; offset: number; total?: boolean } = {
+    limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
+    offset: Math.max(0, Math.trunc(request.offset)),
+  };
+  if (request.total === false) {
+    query.total = false;
+  }
+  return query;
+};
 
 /** The ends a create bounds, in the order their nodes are locked: ascending `nodeId`, so no two creates lock a pair in opposite orders. */
 const byNodeId = Order.mapInput(Order.String, (at: { readonly nodeId: string }) => at.nodeId);

@@ -310,19 +310,19 @@ describe("getLocalised", () => {
 
   it.effect("reads the locale rows without requesting their total", () =>
     Effect.gen(function* () {
-      const requests: Array<boolean | undefined> = [];
+      const requests: Array<Option.Option<boolean>> = [];
       const { ops, actAs } = pages({
         leaves: (store) => ({
           ...store,
           list: (query: Parameters<typeof store.list>[0]) => {
-            requests.push(query.total);
+            requests.push(Option.fromNullishOr(query.total));
             return store.list(query);
           },
         }),
       });
       const { id } = yield* seed(ops);
       yield* actAs(anonymous, ops.getLocalised(id, ["en"]));
-      expect(requests).toEqual([false]);
+      expect(requests).toEqual([Option.some(false)]);
     }),
   );
 
