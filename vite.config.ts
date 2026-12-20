@@ -298,6 +298,10 @@ export default defineConfig({
         ],
         cache: false,
       },
+      "changeset:version": {
+        command: "changeset version && vp fmt && vp install --lockfile-only",
+        cache: false,
+      },
       // The change-set audit, run by the pre-commit hook; fallow reads the coverage map.
       "fallow:audit": {
         command: "vp exec fallow audit --base origin/trunk --quiet",

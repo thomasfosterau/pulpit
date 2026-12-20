@@ -164,12 +164,15 @@ export interface ResourceCache<Resource, R> extends ResourceCacheSeam<Resource, 
    * no longer decodes (evicted at its version) or one the policy no longer
    * serves (evicted likewise). On a localised leaf `locale` names the entry
    * (since 0.2.0), served only while it speaks for the id's
-   * newest version. Never fails.
+   * newest version. An id holding U+001F is refused as a miss, and `set` /
+   * `delete` write nothing for it, so its key cannot collide with a locale
+   * key. Never fails.
    */
   readonly get: (id: string, locale?: string) => Effect.Effect<Option.Option<Resource>, never, R>;
 }
 
 const valueRank = (version: bigint) => version * 2n;
+const localeSeparator = "\u001f";
 
 const evictionRetrySchedule = Schedule.max([Schedule.exponential("50 millis"), Schedule.recurs(3)]);
 
@@ -215,10 +218,7 @@ export const makeResourceCache = <Resource, E, R>(
   const encode = Schema.encodeOption(options.schema);
   const decode = Schema.decodeUnknownOption(options.schema);
   const keyOf = (id: string) => `${prefix}${id}`;
-  // A locale entry's key: the id's key, the ASCII unit separator, the locale.
-  // An id holding U+001F could collide with another id's locale key; node ids
-  // (UUIDs, slugs) never do.
-  const localeKeyOf = (id: string, locale: string) => `${keyOf(id)}\u001f${locale}`;
+  const localeKeyOf = (id: string, locale: string) => `${keyOf(id)}${localeSeparator}${locale}`;
 
   const eviction = <A>(key: string, version: bigint, effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
@@ -243,7 +243,8 @@ export const makeResourceCache = <Resource, E, R>(
       ? Effect.asVoid(eviction(keyOf(id), version, attempt))
       : Effect.ignore(attempt);
   };
-  const evict = (id: string, version: bigint) => write(id, version, Option.none());
+  const evict = (id: string, version: bigint) =>
+    id.includes(localeSeparator) ? Effect.void : write(id, version, Option.none());
 
   /**
    * A locale entry's write: raise the id's generation to this version's value
@@ -279,6 +280,7 @@ export const makeResourceCache = <Resource, E, R>(
   });
 
   const set = (id: string, resource: Resource, version: bigint, locale?: string) => {
+    if (id.includes(localeSeparator)) return Effect.void;
     // Refuse (and evict) what the policy doesn't serve, or what doesn't encode.
     const encoded = serveable(resource) ? encode(resource) : Option.none();
     return locale === undefined
@@ -313,6 +315,7 @@ export const makeResourceCache = <Resource, E, R>(
   });
 
   const get = Effect.fnUntraced(function* (id: string, locale?: string) {
+    if (id.includes(localeSeparator)) return Option.none<Resource>();
     const generation = yield* read(keyOf(id));
     if (Option.isNone(generation)) return Option.none<Resource>();
     if (locale === undefined) {

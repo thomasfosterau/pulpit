@@ -4,8 +4,8 @@ Releases use [Changesets](https://github.com/changesets/changesets) and npm [tru
 
 ## Flow
 
-1. Add a changeset with your change (`pnpm changeset`).
-2. On `trunk`, [release.yml](../.github/workflows/release.yml) opens or updates the `chore: version packages` PR (`pnpm run version`: `changeset version`, `vp fmt`, a lockfile refresh).
+1. Add a changeset with your change (`vp exec changeset`).
+2. On `trunk`, [release.yml](../.github/workflows/release.yml) opens or updates the `chore: version packages` PR (`vp run changeset:version`: `changeset version`, `vp fmt`, `vp install --lockfile-only`).
 3. Merging it starts the `publish` job in the protected `release` environment. It runs `vp run release`, a `vite.config.ts` task (there is no publish script): every package's build, then `vp pm publish -r --access public --no-git-checks -- --ignore-scripts` (each public package whose version isn't on npm yet, in dependency order), then `changeset git-tag`, which tags each new version and reports the tags to the Changesets action; the action pushes them and creates one GitHub release per tag. A failed publish stops before tagging, and a re-run publishes only what is missing.
 
 `vp run release:dry-run` builds and lists what would be published, without publishing or tagging.

@@ -50,7 +50,6 @@
 
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Eq from "effect/Equal";
 import * as Exit from "effect/Exit";
@@ -83,6 +82,7 @@ import {
   type ListFilter,
 } from "./Filter.ts";
 import { byCodePoint, rowOrder } from "./internal/list-order.ts";
+import { dateAt, nowDate } from "./internal/plain-rows.ts";
 import type { AccountErasureStore } from "./Erasure.ts";
 import type { ErasedReferences, PurgeStore } from "./Purge.ts";
 import {
@@ -173,8 +173,7 @@ export type InMemoryFollowing = HashSet.HashSet<string>;
 /** The instant a fake's `published` / `notPublished` compare against: the fixed `now`, else the Effect `Clock`'s. */
 const instantOf = (now: Option.Option<Date>): Effect.Effect<Date> =>
   Option.match(now, {
-    onNone: () =>
-      Effect.map(Clock.currentTimeMillis, (millis) => DateTime.toDate(DateTime.makeUnsafe(millis))),
+    onNone: () => nowDate,
     onSome: Effect.succeed,
   });
 
@@ -352,11 +351,6 @@ export interface InMemoryVersionChain extends VersionChain<never, never> {
   readonly raceNextAppend: (id: string) => void;
 }
 
-/** The write clock: the current instant, as the `Date` a version row stores. */
-const writeClock: Effect.Effect<Date> = Effect.map(Clock.currentTimeMillis, (millis) =>
-  DateTime.toDate(DateTime.makeUnsafe(millis)),
-);
-
 /** What a write stores: the shared state and, when it carries any locale, the locale level. */
 type Written = Pick<VersionSnapshot, "state" | "locales">;
 
@@ -466,7 +460,7 @@ export const makeInMemoryVersionChain = (type: string): InMemoryVersionChain => 
       return yield* new StaleVersion({ type, id, expected, current: previous.version });
     }
     const version = previous.version + 1n;
-    const timestamp = yield* writeClock;
+    const timestamp = yield* nowDate;
     yield* append({ id, type, version, action, timestamp, ...content, actorId, proposedBy });
     return { id, version };
   });
@@ -498,7 +492,7 @@ export const makeInMemoryVersionChain = (type: string): InMemoryVersionChain => 
               return `00000000-0000-4000-8000-${String(minted).padStart(12, "0")}`;
             });
         if (Option.isSome(yield* head(id))) return yield* new NodeAlreadyExists({ type, id });
-        const timestamp = yield* writeClock;
+        const timestamp = yield* nowDate;
         yield* append({
           id,
           type,
@@ -1570,9 +1564,7 @@ export const makeInMemoryEdgeStore = (options: InMemoryEdgeStoreOptions): InMemo
   const write = (values: EdgeValues, now: Date): string => {
     minted += 1;
     const id = `edge-${String(minted).padStart(4, "0")}`;
-    const createdAt = DateTime.toDate(
-      DateTime.makeUnsafe(now.getTime() + minted - (minted % 3 === 0 ? 1 : 0)),
-    );
+    const createdAt = dateAt(now.getTime() + minted - (minted % 3 === 0 ? 1 : 0));
     stored = [...stored, { ...values, id, createdAt }];
     return id;
   };
@@ -1701,7 +1693,7 @@ const plainRowTable = <Row extends PlainRow>(options: {
   );
   // No plain-row column is a publication stamp, so `now` is never read.
   const context: EvaluationContext<never> = {
-    now: DateTime.toDate(DateTime.makeUnsafe(0)),
+    now: dateAt(0),
     contains: () => false,
   };
   const find = (id: string) => Arr.findFirst(rows, (row) => row.id === id);

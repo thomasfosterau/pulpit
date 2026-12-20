@@ -14,10 +14,10 @@ import * as Option from "effect/Option";
 import { always, and, eq, type ListFilter } from "../Filter.ts";
 import { pageWindow, Unauthorized, type Viewer, type ViewerAccount } from "../Subtype.ts";
 
+export const dateAt = (millis: number): Date => DateTime.toDate(DateTime.makeUnsafe(millis));
+
 /** The write clock: the current instant, as the `Date` a row stores. */
-export const nowDate: Effect.Effect<Date> = Effect.map(Clock.currentTimeMillis, (millis) =>
-  DateTime.toDate(DateTime.makeUnsafe(millis)),
-);
+export const nowDate: Effect.Effect<Date> = Effect.map(Clock.currentTimeMillis, dateAt);
 
 /** The signed-in account, or `Unauthorized`. */
 export const signedIn = <R>(

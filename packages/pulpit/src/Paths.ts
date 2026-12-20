@@ -5,8 +5,7 @@
  *
  * The behavioural spec is gardeneria's `apps/api/src/operations/pages.ts`
  * and `packages/database/src/tables/pages.ts` (one live page per canonical
- * path, old slugs kept in `page_slugs` and answered with a 301). A `#NNN`
- * here names a gardeneria issue.
+ * path, old slugs kept in `page_slugs` and answered with a 301).
  *
  * ## The model
  *

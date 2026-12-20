@@ -319,6 +319,27 @@ describe("makeResourceCache — locale keys", () => {
       }),
   );
 
+  it.effect("refuses an id holding the locale separator without touching another id's entry", () =>
+    Effect.gen(function* () {
+      const { cache, kv } = setup();
+      const separatedId = "p-1\u001fen";
+      const separatedLocale = "en\u001ffr";
+      const first = post("public", "first");
+      const second = { ...post("public", "second"), id: separatedId };
+      yield* cache.set("p-1", first, 1n, separatedLocale);
+      yield* cache.set(separatedId, second, 1n, "fr");
+      expect(yield* cache.get("p-1", separatedLocale)).toEqual(Option.some(first));
+      expect(yield* cache.get(separatedId)).toEqual(Option.none());
+      expect(yield* cache.get(separatedId, "fr")).toEqual(Option.none());
+      const held = kv.peek(localeKey(separatedLocale));
+      yield* cache.set(separatedId, second, 2n);
+      yield* cache.set(separatedId, second, 2n, "fr");
+      yield* cache.delete(separatedId, 3n);
+      expect(kv.peek(localeKey(separatedLocale))).toEqual(held);
+      expect(yield* cache.get("p-1", separatedLocale)).toEqual(Option.some(first));
+    }),
+  );
+
   it.effect(
     "an eviction wins a tie in every locale: a fill at the evicted version can't re-cache",
     () =>
