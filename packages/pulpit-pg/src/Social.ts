@@ -19,6 +19,7 @@ import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import * as Column from "@thomasfosterau/effect-orm-pg/Column";
 import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
 import type { Relationship, RelationshipKind, SocialStore } from "@thomasfosterau/pulpit/Social";
+import type { Page } from "@thomasfosterau/pulpit/Subtype";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -93,8 +94,10 @@ export const makeRelationshipTable = (options: {
  */
 export type RelationshipTable = ReturnType<typeof makeRelationshipTable>["table"];
 
-const decodeRelated = Schema.decodeUnknownEffect(
-  Schema.Array(Schema.Struct({ accountId: Schema.String, at: Schema.Date, total: Schema.Int })),
+const relatedFields = { accountId: Schema.String, at: Schema.Date };
+const decodeRelated = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct(relatedFields)));
+const decodeRelatedPage = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ ...relatedFields, total: Schema.Int })),
 );
 
 /**
@@ -112,8 +115,9 @@ const decodeRelated = Schema.decodeUnknownEffect(
  *   `DELETE … RETURNING`, `has` and `isFollowing` an `EXISTS` (a failing
  *   `isFollowing` reads as `false`, failing closed).
  * - `list` is one page by `from_id` or `to_id`, `ORDER BY at DESC`, then the
- *   other account's id, with the window total (a page past the end counts
- *   the rows instead).
+ *   other account's id. It reads the window total by default (a page past
+ *   the end counts the rows instead), or one extra row and `more` with
+ *   `total: false`.
  * - `followingOf(follower)` is `SELECT to_id … WHERE kind = 'follow' AND
  *   from_id = $follower`, `silencedBy(viewer)` the same over `kind IN
  *   ('mute', 'block')`.
@@ -253,12 +257,31 @@ export const makeSocialStore = <I>(config: {
         return Arr.isReadonlyArrayNonEmpty(gone);
       }),
     has: exists,
-    list: ({ kind, side, accountId, limit, offset }) =>
+    list: ({ kind, side, accountId, limit, offset, total }) =>
       Effect.gen(function* () {
         const db = yield* client;
+        const take = Math.max(0, Math.trunc(limit));
+        const skip = Math.max(0, Math.trunc(offset));
         const [mine, other] =
           side === "from" ? [table.fromId, table.toId] : [table.toId, table.fromId];
         const where = and(eq(table.kind, kind), eq(mine, accountId));
+        if (total === false) {
+          const rows = yield* db
+            .select({ accountId: other, at: table.at })
+            .from(table)
+            .where(where)
+            .orderBy(desc(table.at), asc(other))
+            .limit(take + 1)
+            .offset(skip);
+          const page = yield* Effect.orDie(decodeRelated(rows));
+          return {
+            rows: Arr.map(page.slice(0, take), ({ accountId: id, at: since }) => ({
+              accountId: id,
+              at: since,
+            })),
+            more: page.length > take,
+          } satisfies Page<{ readonly accountId: string; readonly at: Date }>;
+        }
         const rows = yield* db
           .select({
             accountId: other,
@@ -268,10 +291,10 @@ export const makeSocialStore = <I>(config: {
           .from(table)
           .where(where)
           .orderBy(desc(table.at), asc(other))
-          .limit(Math.max(0, Math.trunc(limit)))
-          .offset(Math.max(0, Math.trunc(offset)));
-        const page = yield* Effect.orDie(decodeRelated(rows));
-        const total = yield* Option.match(Arr.head(page), {
+          .limit(take)
+          .offset(skip);
+        const page = yield* Effect.orDie(decodeRelatedPage(rows));
+        const exact = yield* Option.match(Arr.head(page), {
           onSome: ({ total: counted }) => Effect.succeed(counted),
           onNone: () =>
             Effect.flatMap(
@@ -284,8 +307,8 @@ export const makeSocialStore = <I>(config: {
         });
         return {
           rows: Arr.map(page, ({ accountId: id, at: since }) => ({ accountId: id, at: since })),
-          total,
-        };
+          total: exact,
+        } satisfies Page<{ readonly accountId: string; readonly at: Date }>;
       }),
     isFollowing: (follower, followed) =>
       Effect.orElseSucceed(exists("follow", follower, followed), () => false),

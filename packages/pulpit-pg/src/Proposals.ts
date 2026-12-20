@@ -26,6 +26,7 @@ import {
   type ProposalRow,
   type ProposalStore,
 } from "@thomasfosterau/pulpit/Proposals";
+import type { Page } from "@thomasfosterau/pulpit/Subtype";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -214,7 +215,8 @@ const listingOf = ({ targetVersion, ...stored }: { readonly targetVersion: unkno
  * - `list` renders `where` over `authorId`, `targetId`, `targetType`,
  *   `status` and `targetOwnerId` (the owner table, LEFT JOINed: `NULL` for
  *   none), newest first (`submitted_at DESC, id DESC`), with the unpaged
- *   total off `count(*) OVER ()`.
+ *   total off `count(*) OVER ()` by default, or one extra row and `more`
+ *   with `total: false`.
  * - `eraseAuthor` locks at most `limit` of the rows the account wrote or
  *   decided (`ORDER BY id … FOR UPDATE`), then deletes its non-`accepted`
  *   ones and rewrites `author_id` / `decided_by` to `replacement` on the
@@ -340,14 +342,28 @@ export const makeProposalStore = <I>(config: {
           limit,
         }),
       ),
-    list: ({ where, limit, offset }) =>
+    list: ({ where, limit, offset, total }) =>
       Effect.gen(function* () {
+        const take = Math.max(0, limit);
+        const skip = Math.max(0, offset);
+        if (total === false) {
+          const rows = yield* (yield* selectWithHead({}))
+            .leftJoin(owners, equal(owners.nodeId, table.targetId))
+            .where(renderWhere(where, filterColumns))
+            .orderBy(desc(table.submittedAt), desc(table.id))
+            .limit(take + 1)
+            .offset(skip);
+          const listings = yield* Effect.forEach(rows.slice(0, take), listingOf, {
+            concurrency: 1,
+          });
+          return { rows: listings, more: rows.length > take } satisfies Page<ProposalListing>;
+        }
         const rows = yield* (yield* selectWithHead({ pageTotal }))
           .leftJoin(owners, equal(owners.nodeId, table.targetId))
           .where(renderWhere(where, filterColumns))
           .orderBy(desc(table.submittedAt), desc(table.id))
-          .limit(Math.max(0, limit))
-          .offset(Math.max(0, offset));
+          .limit(take)
+          .offset(skip);
         const listings = yield* Effect.forEach(
           rows,
           ({ pageTotal: _total, ...row }) => listingOf(row),
@@ -359,7 +375,7 @@ export const makeProposalStore = <I>(config: {
             Option.map(Arr.head(rows), (row) => row.pageTotal),
             () => 0,
           ),
-        };
+        } satisfies Page<ProposalListing>;
       }),
   };
 };

@@ -894,14 +894,20 @@ export const versionEtag = (resource: VersionedResource): Option.Option<string> 
   );
 
 /**
- * One list page and the unpaged total of rows matching the filter.
+ * One list page. Unless the request sets `total: false`, `total` is the
+ * unpaged number of rows matching the filter. With `total: false`, `more`
+ * reports whether a row exists past the page instead.
  *
  * @since 0.1.0
  */
 export interface Page<A> {
   readonly rows: ReadonlyArray<A>;
-  readonly total: number;
+  readonly total?: number;
+  readonly more?: boolean;
 }
+
+const emptyPage = <A>(request: { readonly total?: boolean }): Page<A> =>
+  request.total === false ? { rows: [], more: false } : { rows: [], total: 0 };
 
 /**
  * The hard cap on a page (`SEC-INPUT-003`): no request drives an unbounded `LIMIT`.
@@ -953,6 +959,8 @@ export interface DistinctQuery<Following> {
   readonly where: ListFilter<Following>;
   readonly limit: number;
   readonly offset: number;
+  /** Omit the exact distinct total and report `more` instead. */
+  readonly total?: boolean;
 }
 
 /**
@@ -962,7 +970,8 @@ export interface DistinctQuery<Following> {
  * node's rows matching `where` whose locale is one of `locales`, the one
  * whose locale comes first in `locales`. A node carrying none of them is
  * absent. The chosen rows are then ordered and paged as `LeafStore.list`
- * orders them, and `total` counts nodes, not locale rows. In SQL:
+ * orders them, and `total` counts nodes, not locale rows, by default. With
+ * `total: false`, `more` reports whether another node exists instead. In SQL:
  *
  * ```sql
  * SELECT * FROM (
@@ -982,6 +991,8 @@ export interface LocalisedListQuery<Following> {
   readonly offset: number;
   /** The locale tags to choose among, most preferred first; empty chooses none. */
   readonly locales: ReadonlyArray<string>;
+  /** Omit the exact node total and report `more` instead. */
+  readonly total?: boolean;
 }
 
 /**
@@ -999,18 +1010,21 @@ export interface LeafStore<Row extends LeafRow, Following, E, R> {
   /** One `id = ANY($ids)` read, never `ids.length` sequential gets. */
   readonly getMany: (ids: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<Row>, E, R>;
   /**
-   * The page under `where`, with the unpaged total, ordered totally by
-   * `orderBy` and then `id`: `ORDER BY <column> ASC|DESC NULLS LAST, …,
-   * id ASC`, every string key under `COLLATE "C"` (see {@link ListOrder}).
+   * The page under `where`, ordered totally by `orderBy` and then `id`:
+   * `ORDER BY <column> ASC|DESC NULLS LAST, …, id ASC`, every string key
+   * under `COLLATE "C"` (see {@link ListOrder}). By default the page carries
+   * the unpaged total; with `total: false`, it carries `more` instead.
    * `orderBy` arrives checked: each column is in `columns`, each direction
    * `asc` or `desc`, no column twice; empty is `id` ascending alone. The
-   * order never changes which rows match `where`, nor `total`.
+   * order never changes which rows match `where`, nor the default `total`.
    */
   readonly list: (query: {
     readonly where: ListFilter<Following>;
     readonly orderBy: ReadonlyArray<ListOrder>;
     readonly limit: number;
     readonly offset: number;
+    /** Omit the exact total and report `more` instead. */
+    readonly total?: boolean;
   }) => Effect.Effect<Page<Row>, E, R>;
   /**
    * The localised list read: one row per node, in the node's
@@ -1025,9 +1039,9 @@ export interface LeafStore<Row extends LeafRow, Following, E, R> {
    * The distinct values of `column` among the view rows matching `where`
    *: `SELECT DISTINCT <column> … WHERE <where> AND <column> IS
    * NOT NULL ORDER BY <column> COLLATE "C" LIMIT … OFFSET …`, with the
-   * unpaged distinct count as `total`. Only string values are distinct
-   * values; a `NULL` or non-string one is none. Applies no visibility
-   * policy.
+   * unpaged distinct count as `total` by default, or `more` with
+   * `total: false`. Only string values are distinct values; a `NULL` or
+   * non-string one is none. Applies no visibility policy.
    */
   readonly distinct: (query: DistinctQuery<Following>) => Effect.Effect<Page<string>, E, R>;
   /** The owner of an owned node (`core.node_owner`), or none. */
@@ -1659,6 +1673,8 @@ export interface SubtypeDefinition<Row extends LeafRow, Resource, Following, E, 
 export interface ListRequest<Following = never> {
   readonly limit: number;
   readonly offset: number;
+  /** Omit the exact total and report `more` instead; omitted reads the total. */
+  readonly total?: boolean;
   readonly includeDeleted: boolean;
   /**
    * The family's own extra predicate (a `?filter[published]=`), or `always`.
@@ -1695,6 +1711,8 @@ type Gate = Unauthorized | Forbidden;
 export interface OwnersRequest {
   readonly limit: number;
   readonly offset: number;
+  /** Omit the exact distinct-owner total and report `more` instead. */
+  readonly total?: boolean;
   readonly includeDeleted: boolean;
   readonly among?: ReadonlyArray<string>;
 }
@@ -1853,7 +1871,8 @@ export interface SubtypeOps<Resource, E, R, Following = never> {
    *: the distinct owner column values of exactly the rows
    * {@link SubtypeOps.list} would show for `request` (the same scope, and on
    * a publish-gated leaf the same head-or-live choice), in code-point order,
-   * with the distinct total. `among`, when given, narrows to those account
+   * with the distinct total by default, or `more` with `total: false`.
+   * `among`, when given, narrows to those account
    * ids (more than `MAX_SET_VALUES` reads none, `SEC-INPUT-003`). A hidden
    * row never contributes its owner (`SEC-AUTH-ENUM-001`). A reference leaf
    * has no owner, so its page is empty. The limit is clamped to
@@ -1869,9 +1888,10 @@ export interface SubtypeOps<Resource, E, R, Following = never> {
     ids: ReadonlyArray<string>,
   ) => Effect.Effect<HashMap.HashMap<string, Resource>, E, R>;
   /**
-   * One page of the rows the viewer may see, with the unpaged total, in
-   * `request.orderBy` closed by `id` (`NULL`s last; see {@link ListOrder}).
-   * The limit is clamped to {@link MAX_PAGE_LIMIT}. Fails
+   * One page of the rows the viewer may see, in `request.orderBy` closed by
+   * `id` (`NULL`s last; see {@link ListOrder}). The page carries the unpaged
+   * total by default, or `more` with `total: false`. The limit is clamped to
+   * {@link MAX_PAGE_LIMIT}. Fails
    * {@link InvalidListOrder}, before the viewer or the store is read, when
    * an order key names a column that is not sortable (see
    * {@link SubtypeDefinition.sortable}) or is not shaped as an order. The
@@ -1885,8 +1905,9 @@ export interface SubtypeOps<Resource, E, R, Following = never> {
    * {@link SubtypeOps.list} for a localised leaf, falling back per node
    *: one item per node the viewer may list, in the first of
    * `locales` the node carries, each with the locale it was served in. A
-   * node carrying none of them is omitted, and `total` counts nodes. It
-   * reads under exactly `list`'s scope (the same filter, the same
+   * node carrying none of them is omitted, and `total` counts nodes by
+   * default; `total: false` returns `more` instead. It reads under exactly
+   * `list`'s scope (the same filter, the same
    * `includeDeleted` rung and, on a publish-gated leaf, the same
    * head-or-live choice), so a hidden row is never served in any locale
    * (`SEC-AUTH-ENUM-001`). Pass the negotiated preferences
@@ -2160,10 +2181,10 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
   });
 
   const owners = Effect.fn(`${type}.owners`)(function* (request: OwnersRequest) {
-    if (access.kind !== "owned") return { rows: [], total: 0 };
+    if (access.kind !== "owned") return emptyPage<string>(request);
     const viewer = yield* knownViewerOf(definition.viewer);
     const among = request.among === undefined ? always : anyOf(access.ownerColumn, request.among);
-    const query = {
+    const query: DistinctQuery<Following> = {
       column: access.ownerColumn,
       where: searchScopeFilter({ access, columns: leaves.columns, policy, followers }, viewer, {
         includeDeleted: request.includeDeleted,
@@ -2172,6 +2193,9 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
       limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
       offset: Math.max(0, Math.trunc(request.offset)),
     };
+    if (request.total === false) {
+      Object.assign(query, { total: false });
+    }
     // The same choice `list` makes: the head by rung, else live rows and the viewer's own heads.
     return yield* Option.match(publication, {
       onNone: () => leaves.distinct(query),
@@ -2201,6 +2225,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
       orderBy: [],
       limit: Math.max(1, Math.min(wanted.length, MAX_PAGE_LIMIT)),
       offset: 0,
+      total: false,
     };
     const page = yield* Option.match(publication, {
       onNone: () => leaves.list(query),
@@ -2261,12 +2286,15 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
       viewer,
       request,
     );
-    const query = {
+    const query: Parameters<typeof leaves.list>[0] = {
       where,
       orderBy,
       limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
       offset: Math.max(0, Math.trunc(request.offset)),
     };
+    if (request.total === false) {
+      Object.assign(query, { total: false });
+    }
     // On a publish-gated leaf, a viewer below the head-reading rungs lists
     // live rows, and their own rows at the head, as `get` reads them.
     const page = yield* Option.match(publication, {
@@ -2276,17 +2304,17 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
           ? leaves.list(query)
           : live.list({ ...query, headFor: ownHeads(viewer) }),
     });
-    return { rows: page.rows.map(toResource), total: page.total };
+    return { ...page, rows: page.rows.map(toResource) };
   });
 
   const listLocalised = Effect.fn(`${type}.listLocalised`)(function* (
     request: ListRequest<Following> & { readonly locales: ReadonlyArray<string> },
   ) {
     const orderBy = yield* checkedOrder(type, isSortable, request.orderBy ?? []);
-    if (Option.isNone(localeLevel)) return { rows: [], total: 0 };
+    if (Option.isNone(localeLevel)) return emptyPage<LocalisedResource<Resource>>(request);
     const viewer = yield* knownViewerOf(definition.viewer);
     const locales = Arr.dedupe(request.locales);
-    const query = {
+    const query: LocalisedListQuery<Following> = {
       // `list`'s own scope, narrowed to the requested locales' rows.
       where: and<Following>(
         searchScopeFilter({ access, columns: leaves.columns, policy, followers }, viewer, request),
@@ -2297,6 +2325,9 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
       offset: Math.max(0, Math.trunc(request.offset)),
       locales,
     };
+    if (request.total === false) {
+      Object.assign(query, { total: false });
+    }
     // The same head-or-live choice `list` makes.
     const page = yield* Option.match(publication, {
       onNone: () => leaves.listLocalised(query),
@@ -2313,7 +2344,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
         ? Result.succeed<LocalisedResource<Resource>>({ locale: tag, resource: toResource(row) })
         : Result.failVoid;
     });
-    return { rows, total: page.total };
+    return { ...page, rows };
   });
 
   /**
@@ -3340,7 +3371,7 @@ const localisedList = <Resource, E, R>(
     yield* served.length === 1 && Arr.isReadonlyArrayNonEmpty(served)
       ? wire.served(served[0])
       : wire.varied;
-    return { rows: Arr.map(page.rows, (row) => row.resource), total: page.total };
+    return { ...page, rows: Arr.map(page.rows, (row) => row.resource) };
   });
 
 // ── effect-jsonapi's ResourceHandlers ─────────────────────────────────
@@ -3516,9 +3547,9 @@ export const subtypeResourceHandlers = <
     hiddenWrite: { type, when: (error) => P.isTagged(error, "NodeNotFound") },
     ops: {
       list: (query) =>
-        Effect.map(list(listRequest(query)), (page) => ({
+        Effect.map(list({ ...listRequest(query), total: true }), (page) => ({
           items: page.rows,
-          totalCount: page.total,
+          totalCount: page.total ?? 0,
         })),
       get,
       // The committed version rides along: a write hidden from its writer
@@ -3694,7 +3725,7 @@ export const defineLocaleLevel = (declaration: {
 /**
  * {@link readableOwners} refused a union it could not make exact: a leaf
  * has more readable owners than one read returns ({@link MAX_PAGE_LIMIT}),
- * so the union and its total would be short (`SEC-INPUT-003`).
+ * so the union would be short (`SEC-INPUT-003`).
  *
  * @since 0.1.0
  */
@@ -3709,9 +3740,10 @@ export class OwnerSetTooLarge extends Schema.TaggedError<
  * The accounts that own at least one row the viewer may list in any of
  * `leaves`: the union of each leaf's
  * {@link SubtypeOps.owners}, deduplicated in code-point order, paged by
- * `request`, with the exact union size as `total`. One read per leaf, each
- * for every owner it has (up to {@link MAX_PAGE_LIMIT}): a leaf with more
- * fails {@link OwnerSetTooLarge} rather than answer a short union. With
+ * `request`, with the exact union size as `total` by default, or `more`
+ * with `total: false`. One read per leaf, each for every owner it has (up
+ * to {@link MAX_PAGE_LIMIT}) without its total: a leaf with more fails
+ * {@link OwnerSetTooLarge} rather than answer a short union. With
  * `among` (at most `MAX_SET_VALUES` ids) no leaf can exceed it. A hidden row
  * never contributes its owner (`SEC-AUTH-ENUM-001`). Fails otherwise only
  * with the stores' `E`.
@@ -3746,12 +3778,17 @@ export const readableOwners = <E, R>(
   request: OwnersRequest,
 ): Effect.Effect<Page<string>, OwnerSetTooLarge | E, R> =>
   Effect.gen(function* () {
-    const every: OwnersRequest = { ...request, limit: MAX_PAGE_LIMIT, offset: 0 };
+    const every: OwnersRequest = {
+      ...request,
+      limit: MAX_PAGE_LIMIT,
+      offset: 0,
+      total: false,
+    };
     const pages = yield* Effect.forEach(
       leaves,
       (leaf) =>
         Effect.flatMap(leaf.owners(every), (page) =>
-          page.total > page.rows.length
+          page.more === true
             ? Effect.fail(new OwnerSetTooLarge({ type: leaf.type }))
             : Effect.succeed(page.rows),
         ),
@@ -3760,5 +3797,8 @@ export const readableOwners = <E, R>(
     const union = Arr.sort(Arr.dedupe(Arr.flatten(pages)), byCodePoint);
     const limit = Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT));
     const offset = Math.max(0, Math.trunc(request.offset));
-    return { rows: union.slice(offset, offset + limit), total: union.length };
+    const rows = union.slice(offset, offset + limit);
+    return request.total === false
+      ? { rows, more: union.length > offset + rows.length }
+      : { rows, total: union.length };
   });

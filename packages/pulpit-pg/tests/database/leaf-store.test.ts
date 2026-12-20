@@ -404,7 +404,7 @@ describe("LeafStore over PostgreSQL agrees with the in-memory store", () => {
         );
         expect(both.sql).toEqual(both.memory);
         expect(complement.sql).toEqual(complement.memory);
-        expect(both.sql.total + complement.sql.total).toBe(seeds.length);
+        expect((both.sql.total ?? 0) + (complement.sql.total ?? 0)).toBe(seeds.length);
       }),
     );
   });
@@ -445,6 +445,38 @@ describe("LeafStore over PostgreSQL agrees with the in-memory store", () => {
         expect(page.sql.total).toBe(seeds.length);
       }),
     );
+
+    it.live("omits the total and reads one row past the requested page", () =>
+      Effect.gen(function* () {
+        const cases = [
+          { offset: 3, limit: 4, rows: 4, more: true },
+          { offset: seeds.length - 2, limit: 4, rows: 2, more: false },
+          { offset: seeds.length + 1, limit: 4, rows: 0, more: false },
+        ];
+        yield* Effect.forEach(
+          cases,
+          ({ offset, limit, rows, more }) =>
+            Effect.gen(function* () {
+              const query = { where: always, orderBy: [], limit, offset, total: false } as const;
+              const fromSql = yield* run(store.list(query));
+              const fromMemory = yield* memory.list(query);
+              expect({
+                ids: Arr.map(fromSql.rows, (row) => row.id),
+                total: fromSql.total,
+                more: fromSql.more,
+              }).toEqual({
+                ids: Arr.map(fromMemory.rows, (row) => row.id),
+                total: fromMemory.total,
+                more: fromMemory.more,
+              });
+              expect(fromSql.rows).toHaveLength(rows);
+              expect(fromSql.more).toBe(more);
+              expect(fromSql.total).toBeUndefined();
+            }),
+          { concurrency: 1 },
+        );
+      }),
+    );
   });
 
   describe("distinct", () => {
@@ -463,6 +495,26 @@ describe("LeafStore over PostgreSQL agrees with the in-memory store", () => {
       Effect.gen(function* () {
         const query = { column: "title", where: always, limit: 3, offset: 2 } as const;
         expect(yield* run(store.distinct(query))).toEqual(yield* memory.distinct(query));
+      }),
+    );
+
+    it.live("omits the distinct total and reports only whether more values exist", () =>
+      Effect.gen(function* () {
+        const firstQuery = {
+          column: "title",
+          where: always,
+          limit: 2,
+          offset: 1,
+          total: false,
+        } as const;
+        const firstSql = yield* run(store.distinct(firstQuery));
+        expect(firstSql).toEqual(yield* memory.distinct(firstQuery));
+        expect(firstSql.rows).toHaveLength(2);
+        expect(firstSql.more).toBe(true);
+        expect(firstSql.total).toBeUndefined();
+        const pastQuery = { ...firstQuery, offset: 100 };
+        expect(yield* run(store.distinct(pastQuery))).toEqual({ rows: [], more: false });
+        expect(yield* memory.distinct(pastQuery)).toEqual({ rows: [], more: false });
       }),
     );
   });

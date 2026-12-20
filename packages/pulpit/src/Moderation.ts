@@ -623,13 +623,14 @@ export interface ReportStore<E, R> {
   }) => Effect.Effect<number, E, R>;
   /**
    * The page under `where`, newest first (`filed_at DESC, id DESC`), with
-   * the unpaged total. `where` reads `reporterId`, `targetId`, `targetType`
-   * and `status`.
+   * the unpaged total by default, or `more` with `total: false`. `where`
+   * reads `reporterId`, `targetId`, `targetType` and `status`.
    */
   readonly list: (query: {
     readonly where: ListFilter<never>;
     readonly limit: number;
     readonly offset: number;
+    readonly total?: boolean;
   }) => Effect.Effect<Page<ReportRow>, E, R>;
 }
 
@@ -687,6 +688,7 @@ export interface ReportOps<E, R> {
     readonly status: Option.Option<ReportStatus>;
     readonly limit: number;
     readonly offset: number;
+    readonly total?: boolean;
   }) => Effect.Effect<Page<ReportRow>, E, R>;
   /**
    * Close an open report as `resolved` (upheld) or `dismissed`
@@ -803,6 +805,7 @@ export const defineReports = <Resource, E, R>(definition: {
     readonly status: Option.Option<ReportStatus>;
     readonly limit: number;
     readonly offset: number;
+    readonly total?: boolean;
   }) {
     const viewer = yield* knownViewerOf(definition.viewer);
     const scope = Option.match(viewer, {

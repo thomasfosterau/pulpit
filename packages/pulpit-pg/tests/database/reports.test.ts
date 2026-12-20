@@ -105,9 +105,12 @@ beforeAll(() =>
   }),
 );
 
-const listBoth = (where: ListFilter<never>, limit = 100, offset = 0) =>
+const listBoth = (where: ListFilter<never>, limit = 100, offset = 0, total?: boolean) =>
   Effect.gen(function* () {
-    const query = { where, limit, offset };
+    const query: Parameters<typeof store.list>[0] = { where, limit, offset };
+    if (total !== undefined) {
+      Object.assign(query, { total });
+    }
     return {
       sql: yield* run(store.list(query)),
       memory: yield* memory.list(query),
@@ -153,6 +156,13 @@ describe("ReportStore over the database agrees with the in-memory store", () => 
       const past = yield* listBoth(eq("reporterId", "u-2"), 2, 10);
       expect(past.sql).toEqual(past.memory);
       expect(past.sql).toEqual({ rows: [], total: 3 });
+      const withoutTotal = yield* listBoth(always, 2, 1, false);
+      expect(withoutTotal.sql).toEqual(withoutTotal.memory);
+      expect(withoutTotal.sql.more).toBe(true);
+      expect(withoutTotal.sql.total).toBeUndefined();
+      const withoutTotalPast = yield* listBoth(always, 2, 100, false);
+      expect(withoutTotalPast.sql).toEqual({ rows: [], more: false });
+      expect(withoutTotalPast.memory).toEqual({ rows: [], more: false });
       // Newest first, `id DESC` on the 00:07 tie.
       const all = yield* run(store.list({ where: always, limit: 100, offset: 0 }));
       expect(Arr.map(all.rows, (row) => row.id)).toEqual(Arr.map([5, 3, 2, 1, 6, 7, 4], reportId));

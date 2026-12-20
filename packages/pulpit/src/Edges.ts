@@ -460,19 +460,21 @@ export interface EdgeStore<Row extends EdgeRow, Following, E, R> {
   /** One edge by id, or none (`LIMIT 1`). */
   readonly get: (id: string) => Effect.Effect<Option.Option<Row>, E, R>;
   /**
-   * The page under `where`, with the unpaged total. Each end's
+   * The page under `where`, with the unpaged total by default. Each end's
    * current-version view is INNER JOINed on `view.id = edge.<end column>`
    * under the end's alias, so `alias.column` names that view's column and a
    * bare column the edge table's; an edge whose end has no row in its view
    * is never listed. Ordered by `createdAt`, then `id` (a total order, so a
-   * page cursor cannot skip or repeat a row). The total is a window
-   * column (`count(*) OVER ()`): exact whenever the page has a row, and `0`
-   * for an empty page, a page past the end included.
+   * page cursor cannot skip or repeat a row). By default the total is a
+   * window column (`count(*) OVER ()`): exact whenever the page has a row,
+   * and `0` for an empty page, a page past the end included. With
+   * `total: false`, the store reads one extra row and reports `more` instead.
    */
   readonly list: (query: {
     readonly where: ListFilter<Following>;
     readonly limit: number;
     readonly offset: number;
+    readonly total?: boolean;
   }) => Effect.Effect<Page<Row>, E, R>;
   /**
    * How many stored edges hold `nodeId` in `column` and satisfy `where`,
@@ -691,6 +693,8 @@ const boundOf = (
 export interface EdgeListRequest {
   readonly limit: number;
   readonly offset: number;
+  /** Omit the exact total and report `more` instead. */
+  readonly total?: boolean;
   /** The family's predicate over edge columns (and {@link endpointColumn}s), or `always`. */
   readonly where: ListFilter<never>;
 }
@@ -714,8 +718,9 @@ export interface EdgeWrite {
 export interface EdgeOps<Create, Resource, E, R, Following = never> {
   /**
    * One page of the edges the viewer may read, with the unpaged total as the
-   * store reports it (`EDGE-001`: an edge with a hidden or tombstoned end is
-   * omitted). The limit is clamped to `MAX_PAGE_LIMIT` (`SEC-INPUT-003`).
+   * store reports it by default, or `more` with `total: false` (`EDGE-001`:
+   * an edge with a hidden or tombstoned end is omitted). The limit is clamped
+   * to `MAX_PAGE_LIMIT` (`SEC-INPUT-003`).
    * Fails only with the store's `E`.
    */
   readonly list: (request: EdgeListRequest) => Effect.Effect<Page<Resource>, E, R>;
@@ -869,11 +874,23 @@ const validateEnds = <E, R>(type: string, ends: EdgeEnds<E, R>): void => {
   }
 };
 
+interface EdgePageWindow {
+  readonly limit: number;
+  readonly offset: number;
+  readonly total?: boolean;
+}
+
 /** The request's page window: the limit clamped to `[1, MAX_PAGE_LIMIT]` (`SEC-INPUT-003`), the offset to `≥ 0`. */
-const pageWindow = (request: EdgeListRequest) => ({
-  limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
-  offset: Math.max(0, Math.trunc(request.offset)),
-});
+const pageWindow = (request: EdgeListRequest): EdgePageWindow => {
+  const query = {
+    limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
+    offset: Math.max(0, Math.trunc(request.offset)),
+  } satisfies EdgePageWindow;
+  if (request.total === false) {
+    Object.assign(query, { total: false });
+  }
+  return query;
+};
 
 /** The ends a create bounds, in the order their nodes are locked: ascending `nodeId`, so no two creates lock a pair in opposite orders. */
 const byNodeId = Order.mapInput(Order.String, (at: { readonly nodeId: string }) => at.nodeId);
@@ -984,8 +1001,8 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, Following, 
   const list = Effect.fn(`${type}.list`)(function* (request: EdgeListRequest) {
     const viewer = yield* knownViewerOf(definition.viewer);
     const where = and<Following>(endpointFilter(ends, viewer, policy, followers), request.where);
-    const { rows, total } = yield* edges.list({ where, ...pageWindow(request) });
-    return { rows: Arr.map(rows, toResource), total };
+    const page = yield* edges.list({ where, ...pageWindow(request) });
+    return { ...page, rows: Arr.map(page.rows, toResource) };
   });
 
   const get = Effect.fn(`${type}.get`)(function* (id: string) {

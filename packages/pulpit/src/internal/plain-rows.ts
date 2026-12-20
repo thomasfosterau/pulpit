@@ -30,6 +30,13 @@ export const signedIn = <R>(
     ),
   );
 
+interface PlainRowQuery {
+  readonly where: ListFilter<never>;
+  readonly limit: number;
+  readonly offset: number;
+  readonly total?: boolean;
+}
+
 /**
  * A list request's store query: the leaf's rows under the viewer's `scope`,
  * narrowed by target and status when asked, the page clamped to
@@ -43,17 +50,24 @@ export const plainRowQuery = <Status extends string>(
     readonly status: Option.Option<Status>;
     readonly limit: number;
     readonly offset: number;
+    readonly total?: boolean;
   },
-) => ({
-  where: and<never>(
-    eq("targetType", type),
-    scope,
-    Option.match(request.targetId, { onNone: () => always, onSome: (id) => eq("targetId", id) }),
-    Option.match(request.status, {
-      onNone: () => always,
-      onSome: (status) => eq("status", status),
-    }),
-  ),
-  limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
-  offset: Math.max(0, Math.trunc(request.offset)),
-});
+): PlainRowQuery => {
+  const query = {
+    where: and<never>(
+      eq("targetType", type),
+      scope,
+      Option.match(request.targetId, { onNone: () => always, onSome: (id) => eq("targetId", id) }),
+      Option.match(request.status, {
+        onNone: () => always,
+        onSome: (status) => eq("status", status),
+      }),
+    ),
+    limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
+    offset: Math.max(0, Math.trunc(request.offset)),
+  } satisfies PlainRowQuery;
+  if (request.total === false) {
+    Object.assign(query, { total: false });
+  }
+  return query;
+};

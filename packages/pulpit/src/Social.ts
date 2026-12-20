@@ -150,7 +150,8 @@ export interface SocialStore<Following, E, R> {
   /**
    * One page of an account's relationships of `kind`, newest first
    * (`at DESC`, then the other account's id): by `from` (whom it follows,
-   * mutes or blocks) or by `to` (who follows it), with the unpaged total.
+   * mutes or blocks) or by `to` (who follows it), with the unpaged total by
+   * default, or `more` with `total: false`.
    */
   readonly list: (query: {
     readonly kind: RelationshipKind;
@@ -158,6 +159,7 @@ export interface SocialStore<Following, E, R> {
     readonly accountId: string;
     readonly limit: number;
     readonly offset: number;
+    readonly total?: boolean;
   }) => Effect.Effect<Page<{ readonly accountId: string; readonly at: Date }>, E, R>;
   /** Whether `follower` follows `followed`, as the follower seam asks it (never fails). */
   readonly isFollowing: (follower: string, followed: string) => Effect.Effect<boolean, never, R>;
@@ -424,14 +426,20 @@ export const defineSocial = <Following, E, R>(
       const { accounts } = definition;
       if (accounts === undefined) {
         const page = yield* store.list({ kind: "follow", side, accountId, ...window(request) });
-        return { rows: page.rows, total: Option.some(page.total) };
+        return { rows: page.rows, total: Option.some(page.total ?? 0) };
       }
       const viewer = yield* knownViewerOf(definition.viewer);
       // A subject the viewer can't see answers as one with no relationships.
       if (!HashSet.has(yield* accounts.visible(viewer, [accountId]), accountId)) {
         return { rows: [], total: Option.none() };
       }
-      const page = yield* store.list({ kind: "follow", side, accountId, ...window(request) });
+      const page = yield* store.list({
+        kind: "follow",
+        side,
+        accountId,
+        ...window(request),
+        total: false,
+      });
       const shown = Arr.isReadonlyArrayNonEmpty(page.rows)
         ? yield* accounts.visible(
             viewer,

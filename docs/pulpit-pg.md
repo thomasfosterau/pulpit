@@ -164,8 +164,8 @@ What each store does, over the leaf's view:
 
 - **Rows** are the view's (`id`, the head's `version` and `action`, the identity extras, every level's columns from the branch root down, `timestamp`, `createdAt`) with the node's owner LEFT JOINed in as `ownerId`, the column `ownedAccess` reads. `columns` is that key set. A node with no owner row has a `NULL` owner, which the kernel reads as none.
 - **`get` / `getMany`** are `id = $id` / `id IN (…)` reads with a `LIMIT`. An id that is no canonical UUID (the identity table's type) names no node: none, or omitted, never a query error. The `VersionChain` ports answer one the same way (`NodeNotFound` / `VersionNotFound`).
-- **`list`** renders its `ListFilter` with [`renderListFilter`](#filter), orders by [`renderListOrder`](#filter), pages by `LIMIT` / `OFFSET` and reads the unpaged total off `count(*) OVER ()`, so a page past the end reports `total: 0`.
-- **`distinct`** reads one column's distinct non-`NULL` values, by code point, over the same rows, with the distinct count. A column that decodes to no string has none.
+- **`list`** renders its `ListFilter` with [`renderListFilter`](#filter), orders by [`renderListOrder`](#filter) and pages by `LIMIT` / `OFFSET`. By default it reads the unpaged total off `count(*) OVER ()`, so a page past the end reports `total: 0`. With `total: false`, it omits the window, reads `limit + 1` rows and returns the first `limit` with `more` instead.
+- **`distinct`** reads one column's distinct non-`NULL` values, by code point, over the same rows, with the distinct count by default and the same `total: false` / `more` opt-out. A column that decodes to no string has none.
 - **`listLocalised`** reads none over a leaf with no keyed view; a keyed leaf's is [below](#localised-leaves).
 - **`ownerOf` / `stampOwner`** read and insert the owner row.
 - **Every read and write runs in the caller's transaction**: no store opens a connection or a transaction, so a handler's `db.transaction` covers the chain write, the owner stamp and the read back.
@@ -264,7 +264,7 @@ The kernel's `ProposalStore` ([seams.md → `ProposalStore`](seams.md)), over on
   - `author_id`, `target_node_id` and the pending rows are indexed.
 - **`makeProposalStore({ table, root, owners, client })`** binds the store, every call in the caller's transaction.
   - **`get` and `list`** join the identity table for `targetType` and LEFT JOIN the owner table for `targetOwnerId`. The target's head version is a correlated `(SELECT MAX(version) … WHERE id = target_node_id)`.
-  - **`list`** renders its filter through [`./Filter`](#filter), orders `submitted_at DESC, id DESC`, and reads the unpaged total off `count(*) OVER ()`.
+  - **`list`** renders its filter through [`./Filter`](#filter), orders `submitted_at DESC, id DESC`, and reads the unpaged total off `count(*) OVER ()` by default, or one extra row and `more` with `total: false`.
   - **`lock`** is the row `FOR UPDATE OF` the proposal alone, so two decisions on one proposal serialise.
   - **`close`** updates only a `pending` row.
   - **`mintId`** is `gen_random_uuid()`.
@@ -283,7 +283,7 @@ The kernel's `ReportStore` ([seams.md → `ReportStore`](seams.md#reportstoree-r
   - `reporter_id`, `target_node_id` and the open rows (`filed_at DESC, id DESC WHERE status = 'open'`, the queue's order) are indexed.
 - **`makeReportStore({ table, identity, client })`** binds the store, every call in the caller's transaction.
   - **`get`, `lock` and `list`** join the identity table for `targetType`.
-  - **`list`** renders its filter over `id`, `reporterId`, `targetId`, `targetType` and `status` through [`./Filter`](#filter), orders `filed_at DESC, id DESC`, and reads the unpaged total off `count(*) OVER ()`. A page past the end has no row to carry it, so it counts the matching rows again.
+  - **`list`** renders its filter over `id`, `reporterId`, `targetId`, `targetType` and `status` through [`./Filter`](#filter), orders `filed_at DESC, id DESC`, and reads the unpaged total off `count(*) OVER ()` by default, or one extra row and `more` with `total: false`. A default page past the end has no row to carry the total, so it counts the matching rows again.
   - **`lock`** is the row `FOR UPDATE OF` the report alone, so two resolutions of one report serialise.
   - **`close`** updates only an `open` row, and **`closeOpen`** every `open` row against one target, in one `UPDATE … RETURNING`, answering how many it closed.
   - **`mintId`** is `gen_random_uuid()`.
@@ -303,7 +303,7 @@ The kernel's `EdgeStore` ([seams.md → `EdgeStore`](seams.md)), one table per e
   - a unique key over `uniqueKey`, `NULLS NOT DISTINCT`.
 - **`makeEdgeStore({ table, ends, uniqueKey?, identity, owners, client })`** binds the store. `ends` is the family's ends by alias, each the edge column and the endpoint leaf's view.
   - **The join.** `list`, `countAt`, `members` and `countBy` read the edge table INNER JOINed with each end's rows (its view, the owner joined in) under the end's alias. An edge whose end has no view row is never read. The family's filter renders through [`./Filter`](#filter) over the edge's columns (bare) and each end's (`alias.column`: `subject.ownerId`, `object.action`).
-  - **`list`** orders `created_at, id`, with the window total (`0` for an empty page).
+  - **`list`** orders `created_at, id`, with the window total by default (`0` for an empty page), or one extra row and `more` with `total: false`.
   - **`countAt`** first locks the node: `SELECT 1 FROM <identity> WHERE id = $node FOR NO KEY UPDATE`. That is not `FOR UPDATE`, which would block every insert keyed to the node; under the caller's READ COMMITTED transaction, two creates at one node serialise.
   - **`members`** is that join as a subquery (`SELECT e.<column> … WHERE e.<other>::text IN ($ids) AND <where>`), reading nothing. It is the `Following` the kernel's `memberFilter` / `nonMemberFilter` hand a leaf store's `in` / `not in`.
   - **`countBy`** is one `GROUP BY` read.
@@ -383,7 +383,7 @@ The kernel's `SocialStore` ([seams.md → `SocialStore`](seams.md#socialstorefol
     - `addFollow` is then one statement, `INSERT … SELECT … WHERE NOT EXISTS (a block either way) ON CONFLICT DO NOTHING`. It answers `blocked` when a block stands, `added` when it wrote, and `present` otherwise.
     - `addBlock` deletes both follows and inserts the block in one statement, answering whether the block went in.
   - **`add`** (a mute) is `INSERT … ON CONFLICT DO NOTHING RETURNING`. **`remove`** is `DELETE … RETURNING`. **`has`** and **`isFollowing`** are an `EXISTS`, and a failing `isFollowing` reads as `false` (failing closed).
-  - **`list`** is one page by `from_id` or `to_id`, `ORDER BY at DESC` then the other account's id, with the window total. A page past the end counts the rows instead.
+  - **`list`** is one page by `from_id` or `to_id`, `ORDER BY at DESC` then the other account's id, with the window total by default, or one extra row and `more` with `total: false`. A default page past the end counts the rows instead.
   - **`followingOf(follower)`** is the subquery `SELECT to_id … WHERE kind = 'follow' AND from_id = $follower`, and **`silencedBy(viewer)`** the same over `kind IN ('mute', 'block')`. Neither is ever materialised.
   - **`eraseAccount(accountId, limit)`** deletes at most `limit` of the rows from or to the account and counts them (`PERF-DB-001`).
 
@@ -400,7 +400,7 @@ The kernel's `MembershipStore` and `GroupOwnerStore` ([seams.md → `MembershipS
 - **`makeMembershipStore({ table, client })`** binds the store, every call in the caller's transaction. Its `Following` is a SQL subquery.
   - **`add`** is `INSERT … ON CONFLICT (group_id, account_id) DO UPDATE SET status = 'active', role, at, invited_by = NULL WHERE status = 'pending' RETURNING`: a direct add activates a pending invitation, and an active row is untouched.
   - **`setRole`** is `UPDATE … WHERE … AND role <> $role RETURNING`, **`remove`** `DELETE … RETURNING`, **`roleOf`** one row's role, and **`isMember`** an `EXISTS`; a failing `isMember` reads as `false` (failing closed).
-  - **`list`** and **`invitations`** are one page `ORDER BY at`, then the other key, with the window total; a page past the end counts the rows instead.
+  - **`list`** and **`invitations`** are one page `ORDER BY at`, then the other key, with the window total by default, or one extra row and `more` with `total: false`; a default page past the end counts the rows instead.
   - **`groupsOf(account)`** is the subquery `SELECT group_id … WHERE account_id = $account AND status = 'active'`, never materialised.
   - **`removeGroup`** deletes both statuses. **`eraseAccount(accountId, limit)`** deletes at most `limit` rows: the account's own rows of both statuses and the pending rows it invited, counted together (`PERF-DB-001`).
   - **`invite`** is `INSERT … 'pending' … ON CONFLICT DO NOTHING`. **`accept`** is `UPDATE … SET status = 'active', at, invited_by = NULL WHERE … AND status = 'pending'`. **`removeInvitation`** deletes the pending row alone.

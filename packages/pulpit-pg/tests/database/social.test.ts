@@ -199,6 +199,9 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
         { kind: "follow", side: "from", accountId: "cy", limit: 5, offset: 0 },
         { kind: "block", side: "from", accountId: "ben", limit: 5, offset: 0 },
         { kind: "mute", side: "to", accountId: "nobody", limit: 5, offset: 0 },
+        { kind: "follow", side: "to", accountId: "ana", limit: 1, offset: 0, total: false },
+        { kind: "follow", side: "to", accountId: "ana", limit: 1, offset: 1, total: false },
+        { kind: "follow", side: "to", accountId: "ana", limit: 5, offset: 7, total: false },
       ] as const;
       const pages = yield* sequence(
         Arr.map(queries, (query) => ({ sql: store.list(query), memory: memory.list(query) })),
@@ -206,6 +209,11 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
       expect(Arr.map(pages, (p) => p.sql)).toEqual(Arr.map(pages, (p) => p.memory));
       expect(pages[0]?.sql.rows.map((row) => row.accountId)).toEqual(["cy", "dee"]);
       expect(pages[3]?.sql).toEqual({ rows: [], total: 2 });
+      expect(pages[7]?.sql.more).toBe(true);
+      expect(pages[7]?.sql.total).toBeUndefined();
+      expect(pages[8]?.sql.more).toBe(false);
+      expect(pages[8]?.sql.total).toBeUndefined();
+      expect(pages[9]?.sql).toEqual({ rows: [], more: false });
     }),
   );
 

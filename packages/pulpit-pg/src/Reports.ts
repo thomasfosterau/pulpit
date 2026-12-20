@@ -26,6 +26,7 @@ import {
   type ReportRow,
   type ReportStore,
 } from "@thomasfosterau/pulpit/Moderation";
+import type { Page } from "@thomasfosterau/pulpit/Subtype";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -163,8 +164,9 @@ const toRows = (rows: ReadonlyArray<object>): Effect.Effect<ReadonlyArray<Report
  * - `close(id, resolution)` updates the row only while it is `open`.
  * - `list` renders `where` over `id`, `reporterId`, `targetId`,
  *   `targetType` and `status`, newest first (`filed_at DESC, id DESC`),
- *   with the unpaged total off `count(*) OVER ()`; a page past the end
- *   counts the matching rows again instead.
+ *   with the unpaged total off `count(*) OVER ()` by default; a page past
+ *   the end counts the matching rows again instead. With `total: false`, it
+ *   reads one extra row and reports `more`.
  * - `eraseReporter` locks at most `limit` of the rows the account filed or
  *   resolved (`ORDER BY id … FOR UPDATE`), then deletes the ones it filed
  *   and rewrites `resolved_by` to `replacement` on the rest (the two are
@@ -286,24 +288,40 @@ export const makeReportStore = <I>(config: {
           limit,
         }),
       ),
-    list: ({ where, limit, offset }) =>
+    list: ({ where, limit, offset, total }) =>
       Effect.gen(function* () {
         const db = yield* client;
+        const take = Math.max(0, Math.trunc(limit));
+        const skip = Math.max(0, Math.trunc(offset));
         const rendered = renderWhere(where, filterColumns);
+        if (total === false) {
+          const rows = yield* loose(db)
+            .select(fields)
+            .from(table)
+            .innerJoin(identity, equal(identityKey, table.targetId))
+            .where(rendered)
+            .orderBy(desc(table.filedAt), desc(table.id))
+            .limit(take + 1)
+            .offset(skip);
+          return {
+            rows: yield* toRows(rows.slice(0, take)),
+            more: rows.length > take,
+          } satisfies Page<ReportRow>;
+        }
         const rows = yield* loose(db)
           .select({ ...fields, pageTotal })
           .from(table)
           .innerJoin(identity, equal(identityKey, table.targetId))
           .where(rendered)
           .orderBy(desc(table.filedAt), desc(table.id))
-          .limit(Math.max(0, Math.trunc(limit)))
-          .offset(Math.max(0, Math.trunc(offset)));
+          .limit(take)
+          .offset(skip);
         const reports = yield* toRows(Arr.map(rows, ({ pageTotal: _total, ...row }) => row));
-        const total = yield* Option.match(Arr.head(rows), {
+        const exact = yield* Option.match(Arr.head(rows), {
           onSome: (row) => Effect.succeed(row.pageTotal),
           onNone: () => (offset > 0 ? counted(rendered) : Effect.succeed(0)),
         });
-        return { rows: reports, total };
+        return { rows: reports, total: exact } satisfies Page<ReportRow>;
       }),
   };
 };

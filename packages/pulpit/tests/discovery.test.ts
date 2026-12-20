@@ -332,6 +332,30 @@ describe("keyset paging", () => {
       expect(Arr.map(pages.second.items, (item) => item.id)).toEqual(["g-1"]);
     }),
   );
+
+  it.effect("feed and sitemap ask the leaf for more without an exact total", () =>
+    Effect.gen(function* () {
+      const { leaf, paths, create } = fixture({ gated: false, sortable: Option.none() });
+      yield* create("a", { ...publicState("a"), createdAt: at(1) });
+      yield* create("b", { ...publicState("b"), createdAt: at(0) });
+      const requests: Array<Option.Option<boolean>> = [];
+      const leaves = leaf.leaves;
+      const spied: typeof leaf = {
+        ...leaf,
+        leaves: {
+          ...leaves,
+          list: (query: Parameters<typeof leaves.list>[0]) => {
+            requests.push(Option.fromNullishOr(query.total));
+            return leaves.list(query);
+          },
+        },
+      };
+      const discovery = defineDiscovery({ leaf: spied, paths, feedColumn: "createdAt", project });
+      yield* discovery.feed({ limit: 1 });
+      yield* discovery.sitemap({ limit: 1 });
+      expect(requests).toEqual([Option.some(false), Option.some(false)]);
+    }),
+  );
 });
 const publicState = (title: string) => ({
   title,

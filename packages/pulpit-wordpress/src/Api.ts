@@ -504,10 +504,10 @@ export const bind = <Resource, E, R, Following = never>(
       ),
     list: (request) =>
       Effect.map(
-        binding.ops.list({ ...request, where: and(request.where, confirmed) }),
+        binding.ops.list({ ...request, total: true, where: and(request.where, confirmed) }),
         (page) => ({
           rows: Arr.filter(page.rows.map(shown), isConfirmed),
-          total: page.total,
+          total: page.total ?? 0,
         }),
       ),
     owners: binding.ops.owners,
@@ -541,6 +541,7 @@ export const bind = <Resource, E, R, Following = never>(
           Effect.map(
             binding.ops.listLocalised({
               ...request,
+              total: true,
               where: and(request.where, confirmed),
             }),
             (page) => ({
@@ -548,7 +549,7 @@ export const bind = <Resource, E, R, Following = never>(
                 page.rows.map(({ locale, resource }) => ({ locale, item: shown(resource) })),
                 ({ item }) => isConfirmed(item),
               ),
-              total: page.total,
+              total: page.total ?? 0,
             }),
           ),
       }),
@@ -667,14 +668,8 @@ export interface BoundTaxonomy<R, Following = never> {
   readonly getMany: (
     ids: ReadonlyArray<string>,
   ) => Effect.Effect<HashMap.HashMap<string, ShownTerm>, unknown, R>;
-  /** One page of terms and its total; fails `InvalidListOrder` for an order the leaf doesn't sort by. */
-  readonly list: (
-    request: ListRequest,
-  ) => Effect.Effect<
-    { readonly rows: ReadonlyArray<ShownTerm>; readonly total: number },
-    unknown,
-    R
-  >;
+  /** One page of terms, with its total by default or `more` with `total: false`; fails `InvalidListOrder` for an order the leaf doesn't sort by. */
+  readonly list: (request: ListRequest) => Effect.Effect<Page<ShownTerm>, unknown, R>;
   /** The items holding a readable assignment to one of `termIds`, as a filter over the item leaf. */
   readonly members: (
     termIds: ReadonlyArray<string>,
@@ -715,12 +710,17 @@ export const bindTaxonomy = <Term, Edge, E, R, Following = never>(
     offset: number,
   ): Effect.Effect<ReadonlyArray<Edge>, E, R> =>
     Effect.flatMap(
-      binding.assignments.list({ where: where(postIds), limit: MAX_PAGE_LIMIT, offset }),
+      binding.assignments.list({
+        where: where(postIds),
+        limit: MAX_PAGE_LIMIT,
+        offset,
+        total: false,
+      }),
       (page) =>
         Arr.match(page.rows, {
           onEmpty: () => Effect.succeed(page.rows),
           onNonEmpty: (rows) =>
-            offset + rows.length < page.total
+            page.more === true
               ? Effect.map(edgesFrom(postIds, offset + rows.length), (rest) => [...rows, ...rest])
               : Effect.succeed(rows),
         }),
@@ -737,8 +737,8 @@ export const bindTaxonomy = <Term, Edge, E, R, Following = never>(
     getMany: (ids) => Effect.map(binding.terms.getMany(ids), HashMap.map(shown)),
     list: (request) =>
       Effect.map(binding.terms.list(request), (page) => ({
+        ...page,
         rows: page.rows.map(shown),
-        total: page.total,
       })),
     members: (termIds) => binding.assignments.memberFilter(binding.ends.post.alias, termIds),
     nonMembers: (termIds) => binding.assignments.nonMemberFilter(binding.ends.post.alias, termIds),
@@ -2767,8 +2767,13 @@ export const defineWordPress = <R, Following = never>(
     params: TermParams,
     request: ListRequest,
   ) {
-    const all = yield* termPage(binding, { ...request, limit: MAX_SET_VALUES, offset: 0 });
-    if (all.total > all.rows.length) {
+    const all = yield* termPage(binding, {
+      ...request,
+      limit: MAX_SET_VALUES,
+      offset: 0,
+      total: false,
+    });
+    if (all.more === true) {
       const name = params.hideEmpty ? "hide_empty" : "orderby";
       return yield* invalidParams({
         [name]: `${name} is not supported for more than ${MAX_SET_VALUES} matching terms.`,
@@ -2873,6 +2878,7 @@ export const defineWordPress = <R, Following = never>(
     const request: ListRequest = {
       where,
       orderBy: [{ column, direction: params.orderby === "count" ? "asc" : params.order }],
+      total: true,
       includeDeleted: false,
       limit: params.perPage,
       offset: Option.getOrElse(params.offset, () => (params.page - 1) * params.perPage),
@@ -2906,7 +2912,7 @@ export const defineWordPress = <R, Following = never>(
       ...pagingHeaders(
         `/wp/v2/${taxonomyBase(taxonomy)}`,
         query,
-        total,
+        total ?? 0,
         params.page,
         params.perPage,
       ),
@@ -2928,7 +2934,7 @@ export const defineWordPress = <R, Following = never>(
         Option.map(bound(type), (binding) => ({ type, owners: binding.owners })),
       ),
     );
-    const request = { limit: MAX_PAGE_LIMIT, offset: 0, includeDeleted: false };
+    const request = { limit: MAX_PAGE_LIMIT, offset: 0, total: false, includeDeleted: false };
     const page = yield* internal(
       readableOwners(
         leaves,
@@ -2939,7 +2945,7 @@ export const defineWordPress = <R, Following = never>(
       ),
     );
     // The union of several leaves can pass one page; answering a short list would hide authors.
-    if (page.total > page.rows.length) return yield* internalError();
+    if (page.more === true) return yield* internalError();
     return page.rows;
   });
 

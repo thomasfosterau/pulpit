@@ -875,6 +875,7 @@ export type _OwnersRequest = Assert<
     {
       readonly limit: number;
       readonly offset: number;
+      readonly total?: boolean;
       readonly includeDeleted: boolean;
       readonly among?: ReadonlyArray<string>;
     }
@@ -883,6 +884,15 @@ export type _OwnersRequest = Assert<
 // A list filter over the follower seam: the member leaf's list takes memberFilter's output.
 export type _ListRequestFollowing = Assert<
   Equals<ListRequest<Subquery>["where"], ListFilter<Subquery>>
+>;
+export type _ListRequestTotal = Assert<
+  Equals<Pick<ListRequest, "total">, { readonly total?: boolean }>
+>;
+export type _PageTotal = Assert<
+  Equals<
+    Pick<Page<unknown>, "total" | "more">,
+    { readonly total?: number; readonly more?: boolean }
+  >
 >;
 export type _SubtypeOpsListFollowing = Assert<
   Equals<

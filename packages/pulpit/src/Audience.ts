@@ -205,11 +205,12 @@ export interface MembershipStore<Following, E, R> {
     groupId: string,
     accountId: string,
   ) => Effect.Effect<Option.Option<MembershipRole>, E, R>;
-  /** One page of a group's members, oldest first (`at ASC`, then the account id), with the unpaged total. */
+  /** One page of a group's members, oldest first (`at ASC`, then the account id), with the unpaged total by default, or `more` with `total: false`. */
   readonly list: (query: {
     readonly groupId: string;
     readonly limit: number;
     readonly offset: number;
+    readonly total?: boolean;
   }) => Effect.Effect<Page<Omit<Membership, "groupId">>, E, R>;
   /** Delete every membership of the group, pending invitations included; how many rows went. */
   readonly removeGroup: (groupId: string) => Effect.Effect<number, E, R>;
@@ -250,14 +251,14 @@ export interface MembershipStore<Following, E, R> {
   readonly removeInvitation: (groupId: string, accountId: string) => Effect.Effect<boolean, E, R>;
   /**
    * One page of pending invitations, oldest first (`at ASC`, then the other
-   * key), with the unpaged total: a group's (`by: "group"`) or an account's
-   * (`by: "account"`).
+   * key), with the unpaged total by default, or `more` with `total: false`:
+   * a group's (`by: "group"`) or an account's (`by: "account"`).
    */
   readonly invitations: (
     query: (
       | { readonly by: "group"; readonly groupId: string }
       | { readonly by: "account"; readonly accountId: string }
-    ) & { readonly limit: number; readonly offset: number },
+    ) & { readonly limit: number; readonly offset: number; readonly total?: boolean },
   ) => Effect.Effect<Page<Invitation>, E, R>;
 }
 
@@ -358,6 +359,8 @@ export interface AudienceDefinition<Following, E, R> {
 export interface MembersPageRequest {
   readonly limit: number;
   readonly offset: number;
+  /** Omit the exact total and report `more` instead. */
+  readonly total?: boolean;
 }
 
 /**
@@ -479,10 +482,16 @@ export interface AudienceOps<E, R> {
   ) => Effect.Effect<number, Unauthorized | Forbidden | GroupNotFound | E, R>;
 }
 
-const window = (request: MembersPageRequest) => ({
-  limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
-  offset: Math.max(0, Math.trunc(request.offset)),
-});
+const window = (request: MembersPageRequest): MembersPageRequest => {
+  const query = {
+    limit: Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT)),
+    offset: Math.max(0, Math.trunc(request.offset)),
+  } satisfies MembersPageRequest;
+  if (request.total === false) {
+    Object.assign(query, { total: false });
+  }
+  return query;
+};
 
 const notOwner = (groupId: string, owner: string, accountId: string) =>
   accountId === owner ? Effect.fail(new GroupOwnerMembership({ groupId })) : Effect.void;

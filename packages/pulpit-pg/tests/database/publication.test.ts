@@ -282,6 +282,36 @@ describe("the live view agrees with the in-memory one", () => {
     }),
   );
 
+  it.live("list omits the total and reports whether another live row exists", () =>
+    Effect.gen(function* () {
+      const query = {
+        headFor: never,
+        where: always,
+        orderBy: [],
+        limit: 1,
+        offset: 0,
+        total: false,
+      } as const;
+      const fromSql = yield* run(gated.live.list(query));
+      const fromMemory = yield* memory.live.list(query);
+      expect({
+        ids: Arr.map(fromSql.rows, (row) => row.id),
+        total: fromSql.total,
+        more: fromSql.more,
+      }).toEqual({
+        ids: Arr.map(fromMemory.rows, (row) => row.id),
+        total: fromMemory.total,
+        more: fromMemory.more,
+      });
+      expect(fromSql.rows).toHaveLength(1);
+      expect(fromSql.more).toBe(true);
+      expect(fromSql.total).toBeUndefined();
+      const past = { ...query, offset: 100 };
+      expect(yield* run(gated.live.list(past))).toEqual({ rows: [], more: false });
+      expect(yield* memory.live.list(past)).toEqual({ rows: [], more: false });
+    }),
+  );
+
   it.live.each([
     ["the anonymous", never],
     ["u-1", eq("ownerId", "u-1")],
