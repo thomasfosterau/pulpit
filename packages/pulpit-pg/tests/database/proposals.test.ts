@@ -21,7 +21,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
-import { beforeAll, it } from "@effect/vitest";
+import { beforeEach, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeLeafStores } from "../../src/LeafStore.ts";
 import { makeProposalStore } from "../../src/Proposals.ts";
@@ -40,9 +40,14 @@ const store = makeProposalStore({
   client: Db,
 });
 
-const memoryChain = makeInMemoryVersionChain("posts");
-const memoryLeaves = makeInMemoryLeafStore(memoryChain, { columns: ["title"] });
-const memory = makeInMemoryProposalStore({ chain: memoryChain, leaves: memoryLeaves });
+let memoryChain = makeInMemoryVersionChain("posts");
+let memoryLeaves = makeInMemoryLeafStore(memoryChain, { columns: ["title"] });
+let memory = makeInMemoryProposalStore({ chain: memoryChain, leaves: memoryLeaves });
+const resetMemory = () => {
+  memoryChain = makeInMemoryVersionChain("posts");
+  memoryLeaves = makeInMemoryLeafStore(memoryChain, { columns: ["title"] });
+  memory = makeInMemoryProposalStore({ chain: memoryChain, leaves: memoryLeaves });
+};
 
 const node = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const proposalId = (n: number) => `00000000-0000-4000-9000-${String(n).padStart(12, "0")}`;
@@ -87,8 +92,9 @@ const rows: ReadonlyArray<ProposalRow> = [
   proposal(6, 1, "u-4", 3),
 ];
 
-beforeAll(() =>
+beforeEach(() =>
   Effect.gen(function* () {
+    resetMemory();
     yield* run(truncate);
     yield* run(
       Effect.forEach(
@@ -147,6 +153,37 @@ const listBoth = (where: ListFilter<never>, limit = 100, offset = 0, total?: boo
     };
   });
 
+const accept = {
+  status: "accepted" as const,
+  decidedAt: at(20),
+  decidedBy: "u-1",
+  decisionNote: Option.some("thanks"),
+  appliedVersion: Option.some(2n),
+};
+const reject = {
+  status: "rejected" as const,
+  decidedAt: at(21),
+  decidedBy: "u-2",
+  decisionNote: Option.none(),
+  appliedVersion: Option.none(),
+};
+const decisions = [
+  [proposalId(1), accept],
+  [proposalId(1), reject],
+  [proposalId(3), reject],
+] as const;
+const closeBoth = () =>
+  Effect.gen(function* () {
+    yield* run(
+      Effect.forEach(decisions, ([id, decision]) => store.close(id, decision), {
+        concurrency: 1,
+      }),
+    );
+    yield* Effect.forEach(decisions, ([id, decision]) => memory.close(id, decision), {
+      concurrency: 1,
+    });
+  });
+
 describe("ProposalStore over the database agrees with the in-memory store", () => {
   it.live("get reads the row with its target's head version; an unknown or malformed id none", () =>
     Effect.gen(function* () {
@@ -199,33 +236,7 @@ describe("ProposalStore over the database agrees with the in-memory store", () =
 
   it.live("close writes a pending row's decision once; a closed row stays as it was", () =>
     Effect.gen(function* () {
-      const accept = {
-        status: "accepted" as const,
-        decidedAt: at(20),
-        decidedBy: "u-1",
-        decisionNote: Option.some("thanks"),
-        appliedVersion: Option.some(2n),
-      };
-      const reject = {
-        status: "rejected" as const,
-        decidedAt: at(21),
-        decidedBy: "u-2",
-        decisionNote: Option.none(),
-        appliedVersion: Option.none(),
-      };
-      const decisions = [
-        [proposalId(1), accept],
-        [proposalId(1), reject],
-        [proposalId(3), reject],
-      ] as const;
-      yield* run(
-        Effect.forEach(decisions, ([id, decision]) => store.close(id, decision), {
-          concurrency: 1,
-        }),
-      );
-      yield* Effect.forEach(decisions, ([id, decision]) => memory.close(id, decision), {
-        concurrency: 1,
-      });
+      yield* closeBoth();
       const both = yield* listBoth(always);
       expect(both.sql).toEqual(both.memory);
       expect(Option.map(yield* run(store.get(proposalId(1))), (l) => l.row.status)).toEqual(
@@ -289,6 +300,7 @@ describe("ProposalStore over the database agrees with the in-memory store", () =
     "eraseAuthor deletes the account's open rows, rewrites the rest, in batches of limit",
     () =>
       Effect.gen(function* () {
+        yield* closeBoth();
         const query = { accountId: "u-2", replacement: "erased", limit: 1 };
         const counts = {
           sql: yield* run(

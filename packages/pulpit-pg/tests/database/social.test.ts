@@ -20,14 +20,16 @@ import {
 import { makeInMemorySocialStore } from "@thomasfosterau/pulpit/testing";
 import { sql } from "@thomasfosterau/effect-orm/Expr";
 import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as HashSet from "effect/HashSet";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 import * as Str from "effect/String";
-import { beforeAll, it } from "@effect/vitest";
+import { beforeEach, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeSocialStore } from "../../src/Social.ts";
 import type { FilterSet } from "../../src/Filter.ts";
@@ -35,10 +37,10 @@ import { loose, type StoreError } from "../../src/internal/client.ts";
 import { testDatabase, truncate } from "../fixtures/database.ts";
 import { Db, accounts, relationships } from "../fixtures/tree.ts";
 
-const { transact: run, direct } = testDatabase();
+const { transact: run } = testDatabase();
 
 const store = makeSocialStore({ table: relationships, client: Db });
-const memory = makeInMemorySocialStore();
+let memory = makeInMemorySocialStore();
 
 const at = (minute: number) =>
   DateTime.toDate(DateTime.makeUnsafe(`2026-11-01T12:${String(minute).padStart(2, "0")}:00.000Z`));
@@ -54,9 +56,10 @@ const rel = <Kind extends Relationship["kind"]>(
   at: at(minute),
 });
 
-beforeAll(() =>
+beforeEach(() =>
   run(
     Effect.gen(function* () {
+      memory = makeInMemorySocialStore();
       yield* truncate;
       const db = yield* Db;
       yield* db
@@ -173,6 +176,16 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
 
   it.live("has, isFollowing and remove", () =>
     Effect.gen(function* () {
+      yield* sequence([
+        {
+          sql: store.addFollow(rel("follow", "cy", "ana", 1)),
+          memory: memory.addFollow(rel("follow", "cy", "ana", 1)),
+        },
+        {
+          sql: store.addFollow(rel("follow", "ana", "cy", 2)),
+          memory: memory.addFollow(rel("follow", "ana", "cy", 2)),
+        },
+      ]);
       const answers = yield* sequence([
         { sql: store.has("follow", "cy", "ana"), memory: memory.has("follow", "cy", "ana") },
         { sql: store.has("follow", "ana", "ben"), memory: memory.has("follow", "ana", "ben") },
@@ -199,6 +212,10 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
 
   it.live("anyOf answers whether any key is stored, including an empty batch", () =>
     Effect.gen(function* () {
+      yield* both(
+        store.addFollow(rel("follow", "cy", "ana", 1)),
+        memory.addFollow(rel("follow", "cy", "ana", 1)),
+      );
       expect(store.anyOf).toBeDefined();
       const batches: ReadonlyArray<ReadonlyArray<RelationshipKey>> = [
         [
@@ -224,6 +241,14 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
 
   it.live("notification and interaction checks use the real batch read", () =>
     Effect.gen(function* () {
+      yield* both(
+        store.addFollow(rel("follow", "cy", "ana", 1)),
+        memory.addFollow(rel("follow", "cy", "ana", 1)),
+      );
+      yield* both(
+        store.addBlock(rel("block", "ben", "ana", 2)),
+        memory.addBlock(rel("block", "ben", "ana", 2)),
+      );
       let batches = 0;
       let singles = 0;
       const counted = {
@@ -250,6 +275,20 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
 
   it.live("list is one page by either side, newest first then by account, with the total", () =>
     Effect.gen(function* () {
+      yield* sequence<string | boolean>([
+        {
+          sql: store.addFollow(rel("follow", "cy", "ana", 3)),
+          memory: memory.addFollow(rel("follow", "cy", "ana", 3)),
+        },
+        {
+          sql: store.addFollow(rel("follow", "dee", "ana", 3)),
+          memory: memory.addFollow(rel("follow", "dee", "ana", 3)),
+        },
+        {
+          sql: store.addBlock(rel("block", "ben", "ana", 5)),
+          memory: memory.addBlock(rel("block", "ben", "ana", 5)),
+        },
+      ]);
       const queries = [
         { kind: "follow", side: "to", accountId: "ana", limit: 10, offset: 0 },
         { kind: "follow", side: "to", accountId: "ana", limit: 1, offset: 0 },
@@ -279,6 +318,10 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
   it.live("followingOf and silencedBy are subqueries over the same sets", () =>
     Effect.gen(function* () {
       yield* both(
+        store.addFollow(rel("follow", "cy", "ana", 3)),
+        memory.addFollow(rel("follow", "cy", "ana", 3)),
+      );
+      yield* both(
         store.add(rel("mute", "cy", "gus", 10)),
         memory.add(rel("mute", "cy", "gus", 10)),
       );
@@ -297,6 +340,20 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
     "eraseAccount deletes at most limit of the rows from or to the account, until none is left",
     () =>
       Effect.gen(function* () {
+        yield* sequence<string | boolean>([
+          {
+            sql: store.addFollow(rel("follow", "cy", "ana", 3)),
+            memory: memory.addFollow(rel("follow", "cy", "ana", 3)),
+          },
+          {
+            sql: store.add(rel("mute", "cy", "gus", 10)),
+            memory: memory.add(rel("mute", "cy", "gus", 10)),
+          },
+          {
+            sql: store.addBlock(rel("block", "cy", "fay", 11)),
+            memory: memory.addBlock(rel("block", "cy", "fay", 11)),
+          },
+        ]);
         const counts = yield* sequence([
           { sql: store.eraseAccount("cy", 2), memory: memory.eraseAccount("cy", 2) },
           { sql: store.eraseAccount("cy", 2), memory: memory.eraseAccount("cy", 2) },
@@ -434,6 +491,7 @@ describe("beyond the in-memory fake", () => {
 
   it.live("deleting an account takes its relationships (the foreign keys cascade)", () =>
     Effect.gen(function* () {
+      yield* run(store.addFollow(rel("follow", "ana", "ben", 30)));
       yield* run(
         Effect.gen(function* () {
           const db = yield* Db;
@@ -446,14 +504,19 @@ describe("beyond the in-memory fake", () => {
 
   it.live("isFollowing propagates a database failure", () =>
     Effect.gen(function* () {
-      yield* run(
-        Effect.gen(function* () {
-          const db = yield* Db;
-          return yield* db.sql`DROP TABLE pulpit_test.relationship CASCADE`;
-        }),
+      const exit = yield* Effect.exit(
+        run(
+          Effect.gen(function* () {
+            const db = yield* Db;
+            yield* db.sql`DROP TABLE pulpit_test.relationship CASCADE`;
+            return yield* store.isFollowing("ana", "ben");
+          }),
+        ),
       );
-      const error = yield* direct(Effect.flip(store.isFollowing("ana", "ben")));
-      expect(SqlError.isSqlError(error)).toBe(true);
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(SqlError.isSqlError(Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined)).toBe(
+        true,
+      );
     }),
   );
 });

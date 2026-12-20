@@ -18,7 +18,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
-import { beforeAll, it } from "@effect/vitest";
+import { beforeEach, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeReportStore } from "../../src/Reports.ts";
 import { makeVersionChains } from "../../src/VersionChain.ts";
@@ -33,7 +33,7 @@ const store = makeReportStore({
   identity: tables.root.identity,
   client: Db,
 });
-const memory = makeInMemoryReportStore();
+let memory = makeInMemoryReportStore();
 
 const node = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const reportId = (n: number) => `00000000-0000-4000-a000-${String(n).padStart(12, "0")}`;
@@ -83,8 +83,9 @@ const rows: ReadonlyArray<ReportRow> = [
   report(7, 4, "posts", "u-5", 2),
 ];
 
-beforeAll(() =>
+beforeEach(() =>
   Effect.gen(function* () {
+    memory = makeInMemoryReportStore();
     yield* run(truncate);
     yield* run(
       Effect.gen(function* () {
@@ -114,6 +115,48 @@ const listBoth = (where: ListFilter<never>, limit = 100, offset = 0, total?: boo
     return {
       sql: yield* run(store.list(query)),
       memory: yield* memory.list(query),
+    };
+  });
+
+const resolve = {
+  status: "resolved" as const,
+  resolvedAt: at(20),
+  resolvedBy: "u-1",
+  resolutionNote: Option.some("removed"),
+};
+const dismiss = {
+  status: "dismissed" as const,
+  resolvedAt: at(21),
+  resolvedBy: "u-2",
+  resolutionNote: Option.none(),
+};
+const resolutions = [
+  [reportId(1), resolve],
+  [reportId(1), dismiss],
+  [reportId(2), dismiss],
+  [reportId(7), resolve],
+] as const;
+const closeBoth = () =>
+  Effect.gen(function* () {
+    yield* run(Effect.forEach(resolutions, ([id, r]) => store.close(id, r), { concurrency: 1 }));
+    yield* Effect.forEach(resolutions, ([id, r]) => memory.close(id, r), { concurrency: 1 });
+  });
+const closeOpenBoth = () =>
+  Effect.gen(function* () {
+    const settle = {
+      status: "resolved" as const,
+      resolvedAt: at(25),
+      resolvedBy: "u-8",
+      resolutionNote: Option.some("content rejected"),
+    };
+    const targets = [node(3), node(3), node(2), "not-a-uuid"];
+    return {
+      sql: yield* run(
+        Effect.forEach(targets, (target) => store.closeOpen(target, settle), { concurrency: 1 }),
+      ),
+      memory: yield* Effect.forEach(targets, (target) => memory.closeOpen(target, settle), {
+        concurrency: 1,
+      }),
     };
   });
 
@@ -171,26 +214,7 @@ describe("ReportStore over the database agrees with the in-memory store", () => 
 
   it.live("close writes an open row's resolution once; a closed row stays as it was", () =>
     Effect.gen(function* () {
-      const resolve = {
-        status: "resolved" as const,
-        resolvedAt: at(20),
-        resolvedBy: "u-1",
-        resolutionNote: Option.some("removed"),
-      };
-      const dismiss = {
-        status: "dismissed" as const,
-        resolvedAt: at(21),
-        resolvedBy: "u-2",
-        resolutionNote: Option.none(),
-      };
-      const resolutions = [
-        [reportId(1), resolve],
-        [reportId(1), dismiss],
-        [reportId(2), dismiss],
-        [reportId(7), resolve],
-      ] as const;
-      yield* run(Effect.forEach(resolutions, ([id, r]) => store.close(id, r), { concurrency: 1 }));
-      yield* Effect.forEach(resolutions, ([id, r]) => memory.close(id, r), { concurrency: 1 });
+      yield* closeBoth();
       const both = yield* listBoth(always);
       expect(both.sql).toEqual(both.memory);
       expect(Option.map(yield* run(store.get(reportId(1))), (row) => row.status)).toEqual(
@@ -204,26 +228,12 @@ describe("ReportStore over the database agrees with the in-memory store", () => 
 
   it.live("closeOpen closes a target's open reports alone, and counts them", () =>
     Effect.gen(function* () {
-      const settle = {
-        status: "resolved" as const,
-        resolvedAt: at(25),
-        resolvedBy: "u-8",
-        resolutionNote: Option.some("content rejected"),
-      };
-      const targets = [node(3), node(3), node(2), "not-a-uuid"];
-      const counts = {
-        sql: yield* run(
-          Effect.forEach(targets, (target) => store.closeOpen(target, settle), { concurrency: 1 }),
-        ),
-        memory: yield* Effect.forEach(targets, (target) => memory.closeOpen(target, settle), {
-          concurrency: 1,
-        }),
-      };
+      const counts = yield* closeOpenBoth();
       expect(counts.sql).toEqual(counts.memory);
       expect(counts.sql).toEqual([2, 0, 1, 0]);
       const both = yield* listBoth(always);
       expect(both.sql).toEqual(both.memory);
-      // The report closed earlier on node 1 keeps its own resolution; node 1's open one stays open.
+      // Node 1's open report stays open.
       expect(Option.map(yield* run(store.get(reportId(6))), (row) => row.status)).toEqual(
         Option.some("open"),
       );
@@ -288,6 +298,8 @@ describe("ReportStore over the database agrees with the in-memory store", () => 
     "eraseReporter deletes the account's reports, rewrites its resolutions, in batches of limit",
     () =>
       Effect.gen(function* () {
+        yield* closeBoth();
+        yield* closeOpenBoth();
         // u-2 filed 3 and 5 (deleted) and dismissed 2 (rewritten); 1 is u-2's own, deleted too.
         const query = { accountId: "u-2", replacement: "erased", limit: 1 };
         const counts = {

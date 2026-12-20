@@ -15,7 +15,7 @@
  *   insert keyed to it does not (on a server: it takes two connections).
  */
 
-import type { EdgeEnds, EdgeRow, EdgeValues } from "@thomasfosterau/pulpit/Edges";
+import type { EdgeRow, EdgeValues } from "@thomasfosterau/pulpit/Edges";
 import {
   always,
   and,
@@ -43,7 +43,7 @@ import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Str from "effect/String";
-import { beforeAll, it } from "@effect/vitest";
+import { beforeEach, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeEdgeStore } from "../../src/Edges.ts";
 import { makeLeafStores } from "../../src/LeafStore.ts";
@@ -68,8 +68,8 @@ const store = makeEdgeStore({
   client: Db,
 });
 
-const memoryChain = makeInMemoryVersionChain("posts");
-const memoryPosts = makeInMemoryLeafStore(memoryChain, {
+let memoryChain = makeInMemoryVersionChain("posts");
+let memoryPosts = makeInMemoryLeafStore(memoryChain, {
   columns: ["title", "visibility", "draft", "groupId", "rank", "score", "publishedAt"],
 });
 const end = (column: string) => ({
@@ -78,8 +78,20 @@ const end = (column: string) => ({
   access: ownedAccess({ draft: true }),
   nodes: memoryPosts,
 });
-const ends: EdgeEnds<never, never> = { subject: end("subjectId"), object: end("objectId") };
-const memory = makeInMemoryEdgeStore({ ends, uniqueKey });
+let memory = makeInMemoryEdgeStore({
+  ends: { subject: end("subjectId"), object: end("objectId") },
+  uniqueKey,
+});
+const resetMemory = () => {
+  memoryChain = makeInMemoryVersionChain("posts");
+  memoryPosts = makeInMemoryLeafStore(memoryChain, {
+    columns: ["title", "visibility", "draft", "groupId", "rank", "score", "publishedAt"],
+  });
+  memory = makeInMemoryEdgeStore({
+    ends: { subject: end("subjectId"), object: end("objectId") },
+    uniqueKey,
+  });
+};
 
 const node = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const instant = (iso: string) => DateTime.toDate(DateTime.makeUnsafe(iso));
@@ -120,8 +132,9 @@ const edges: ReadonlyArray<EdgeValues> = [
   edge(node(1), NOTE, "cites"),
 ];
 
-beforeAll(() =>
+beforeEach(() =>
   Effect.gen(function* () {
+    resetMemory();
     yield* run(truncate);
     yield* run(
       Effect.forEach(

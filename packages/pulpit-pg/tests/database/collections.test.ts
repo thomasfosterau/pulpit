@@ -13,7 +13,7 @@ import { makeInMemoryCollectionStore } from "@thomasfosterau/pulpit/testing";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { beforeAll, it } from "@effect/vitest";
+import { beforeEach, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeCollectionStore } from "../../src/Collections.ts";
 import { makeVersionChains } from "../../src/VersionChain.ts";
@@ -24,14 +24,15 @@ const { transact: run } = testDatabase();
 
 const chains = makeVersionChains({ tree, tables, client: Db });
 const store = makeCollectionStore({ table: collection, client: Db });
-const memory = makeInMemoryCollectionStore();
+let memory = makeInMemoryCollectionStore();
 
 const node = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [listA, listB, m1, m2, m3, m4, m5] = Arr.map([1, 2, 3, 4, 5, 6, 7], node);
 
-beforeAll(() =>
+beforeEach(() =>
   run(
     Effect.gen(function* () {
+      memory = makeInMemoryCollectionStore();
       yield* truncate;
       yield* Effect.forEach(
         [1, 2, 3, 4, 5, 6, 7],
@@ -64,27 +65,31 @@ const entriesBoth = (parentId: string, limit: number) =>
   });
 
 describe("CollectionStore over PostgreSQL agrees with the in-memory store", () => {
-  it.live.each([
-    { label: "a first order", entries: order(m1, m2, m3) },
-    { label: "a reorder", entries: order(m3, m1, m2) },
-    { label: "an append and a removal", entries: order(m1, m2, m4, m5) },
-    {
-      label: "a tie on position, broken by member id",
-      entries: [
-        { memberId: m4, position: 0 },
-        { memberId: m2, position: 0 },
-        { memberId: m1, position: 1 },
+  it.live("replace rewrites the whole order through reorders, removals and a refill", () =>
+    Effect.forEach(
+      [
+        { entries: order(m1, m2, m3) },
+        { entries: order(m3, m1, m2) },
+        { entries: order(m1, m2, m4, m5) },
+        {
+          entries: [
+            { memberId: m4, position: 0 },
+            { memberId: m2, position: 0 },
+            { memberId: m1, position: 1 },
+          ],
+        },
+        { entries: order() },
+        { entries: order(m5, m4) },
       ],
-    },
-    { label: "an emptying", entries: order() },
-    { label: "a refill", entries: order(m5, m4) },
-  ])("replace then entries: $label", ({ entries }) =>
-    Effect.gen(function* () {
-      yield* replaceBoth(listA, entries);
-      const read = yield* entriesBoth(listA, 10);
-      expect(read.sql).toEqual(read.memory);
-      expect(read.sql).toHaveLength(entries.length);
-    }),
+      ({ entries }) =>
+        Effect.gen(function* () {
+          yield* replaceBoth(listA, entries);
+          const read = yield* entriesBoth(listA, 10);
+          expect(read.sql).toEqual(read.memory);
+          expect(read.sql).toHaveLength(entries.length);
+        }),
+      { concurrency: 1 },
+    ),
   );
 
   it.live("entries is at most limit, and none for a limit below one or an unknown parent", () =>

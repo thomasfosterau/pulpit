@@ -17,7 +17,7 @@ import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Str from "effect/String";
-import { beforeAll, it } from "@effect/vitest";
+import { beforeEach, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeReactionStore } from "../../src/Reactions.ts";
 import { makeVersionChains } from "../../src/VersionChain.ts";
@@ -28,16 +28,17 @@ const { transact: run } = testDatabase();
 
 const chains = makeVersionChains({ tree, tables, client: Db });
 const store = makeReactionStore({ table: reactions, client: Db });
-const memory = makeInMemoryReactionStore();
+let memory = makeInMemoryReactionStore();
 
 const node = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [n1 = "", n2 = "", n3 = "", n4 = ""] = Arr.map([1, 2, 3, 4], node);
 const at = (minute: number) =>
   DateTime.toDate(DateTime.makeUnsafe(`2026-11-01T12:${String(minute).padStart(2, "0")}:00.000Z`));
 
-beforeAll(() =>
+beforeEach(() =>
   run(
     Effect.gen(function* () {
+      memory = makeInMemoryReactionStore();
       yield* truncate;
       const db = yield* Db;
       yield* db.insert(accounts).values([{ id: "ana" }, { id: "ben" }, { id: "cy" }]);
@@ -86,18 +87,20 @@ const tallies = (map: HashMap.HashMap<string, { readonly [kind: string]: number 
     Order.mapInput(Str.Order, ([id]: readonly [string, unknown]) => id),
   );
 
+const calls: ReadonlyArray<ReactionRow> = [
+  { nodeId: n1, accountId: "ana", kind: "like", reactedAt: at(1) },
+  { nodeId: n1, accountId: "ben", kind: "love", reactedAt: at(2) },
+  { nodeId: n2, accountId: "ana", kind: "like", reactedAt: at(3) },
+  { nodeId: n1, accountId: "ana", kind: "love", reactedAt: at(4) },
+  { nodeId: n3, accountId: "ana", kind: "like", reactedAt: at(4) },
+  { nodeId: n4, accountId: "ben", kind: "like", reactedAt: at(5) },
+];
+const seedReactions = () => Effect.forEach(calls, (row) => upsertBoth(row), { concurrency: 1 });
+
 describe("ReactionStore over PostgreSQL agrees with the in-memory store", () => {
   it.live("upsert answers none for a first reaction and the replaced kind after", () =>
     Effect.gen(function* () {
-      const calls: ReadonlyArray<ReactionRow> = [
-        { nodeId: n1, accountId: "ana", kind: "like", reactedAt: at(1) },
-        { nodeId: n1, accountId: "ben", kind: "love", reactedAt: at(2) },
-        { nodeId: n2, accountId: "ana", kind: "like", reactedAt: at(3) },
-        { nodeId: n1, accountId: "ana", kind: "love", reactedAt: at(4) },
-        { nodeId: n3, accountId: "ana", kind: "like", reactedAt: at(4) },
-        { nodeId: n4, accountId: "ben", kind: "like", reactedAt: at(5) },
-      ];
-      const answers = yield* Effect.forEach(calls, (row) => upsertBoth(row), { concurrency: 1 });
+      const answers = yield* seedReactions();
       expect(Arr.map(answers, (answer) => answer.sql)).toEqual(
         Arr.map(answers, (answer) => answer.memory),
       );
@@ -108,6 +111,7 @@ describe("ReactionStore over PostgreSQL agrees with the in-memory store", () => 
 
   it.live("tally counts each node's reactions per kind; a node with none has no key", () =>
     Effect.gen(function* () {
+      yield* seedReactions();
       const tally = yield* both(store.tally([n1, n2, n3, n4]), memory.tally([n1, n2, n3, n4]));
       expect(tallies(tally.sql)).toEqual(tallies(tally.memory));
       expect(HashMap.get(tally.sql, n1)).toEqual(Option.some({ love: 2 }));
@@ -119,6 +123,7 @@ describe("ReactionStore over PostgreSQL agrees with the in-memory store", () => 
 
   it.live("byAccount is newest first, then by node, one page", () =>
     Effect.gen(function* () {
+      yield* seedReactions();
       const pages = [
         { limit: 10, offset: 0 },
         { limit: 1, offset: 0 },
@@ -141,6 +146,7 @@ describe("ReactionStore over PostgreSQL agrees with the in-memory store", () => 
 
   it.live("delete answers whether a row went", () =>
     Effect.gen(function* () {
+      yield* seedReactions();
       expect(yield* both(store.delete(n2, "ana"), memory.delete(n2, "ana"))).toEqual({
         sql: true,
         memory: true,
@@ -154,13 +160,14 @@ describe("ReactionStore over PostgreSQL agrees with the in-memory store", () => 
 
   it.live("eraseAccount deletes at most limit of the account's rows, until none is left", () =>
     Effect.gen(function* () {
+      yield* seedReactions();
       expect(yield* both(store.eraseAccount("ana", 1), memory.eraseAccount("ana", 1))).toEqual({
         sql: 1,
         memory: 1,
       });
       expect(yield* both(store.eraseAccount("ana", 5), memory.eraseAccount("ana", 5))).toEqual({
-        sql: 1,
-        memory: 1,
+        sql: 2,
+        memory: 2,
       });
       expect(yield* both(store.eraseAccount("ana", 5), memory.eraseAccount("ana", 5))).toEqual({
         sql: 0,
@@ -187,6 +194,7 @@ describe("beyond the in-memory fake", () => {
     "purging a node or deleting an account takes its reactions (the foreign keys cascade)",
     () =>
       Effect.gen(function* () {
+        yield* run(store.upsert({ nodeId: n1, accountId: "ana", kind: "like", reactedAt: at(9) }));
         yield* run(store.upsert({ nodeId: n2, accountId: "cy", kind: "like", reactedAt: at(10) }));
         yield* run(chains.links.purge(n1));
         expect(Arr.map(yield* stored(), (row) => row.nodeId)).not.toContain(n1);
