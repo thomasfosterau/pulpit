@@ -37,6 +37,7 @@ const program = Effect.gen(function* () {
 | --- | --- |
 | [`@thomasfosterau/pulpit`](packages/pulpit/README.md) | The kernel: one subpath module per capability, with in-memory fakes of every seam (`./testing`). |
 | [`@thomasfosterau/pulpit-pg`](packages/pulpit-pg/README.md) | The kernel's tree-bound seams on PostgreSQL, over `@thomasfosterau/effect-orm-pg`. Not yet published. |
+| [`@thomasfosterau/pulpit-media`](packages/pulpit-media/README.md) | The kernel's media seams on `@thomasfosterau/effect-media`: image metadata, location-free originals and renditions. Not yet published. |
 | [`@thomasfosterau/pulpit-wordpress`](packages/pulpit-wordpress/README.md) | A read-only, WordPress-compatible (`wp/v2`) REST API over the kernel's leaves. Not yet published. |
 
 ## Documentation

@@ -22,7 +22,9 @@
       "@thomasfosterau/pulpit-wordpress": ["../../packages/pulpit-wordpress/dist/index.d.ts"],
       "@thomasfosterau/pulpit-wordpress/*": ["../../packages/pulpit-wordpress/dist/*.d.ts"],
       "@thomasfosterau/pulpit-pg": ["../../packages/pulpit-pg/dist/index.d.ts"],
-      "@thomasfosterau/pulpit-pg/*": ["../../packages/pulpit-pg/dist/*.d.ts"]
+      "@thomasfosterau/pulpit-pg/*": ["../../packages/pulpit-pg/dist/*.d.ts"],
+      "@thomasfosterau/pulpit-media": ["../../packages/pulpit-media/dist/index.d.ts"],
+      "@thomasfosterau/pulpit-media/*": ["../../packages/pulpit-media/dist/*.d.ts"]
     }
   },
   "include": ["src"]

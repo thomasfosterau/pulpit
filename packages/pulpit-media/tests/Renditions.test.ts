@@ -1,0 +1,110 @@
+/**
+ * Renditions served through the kernel's `defineRenditions`, over its
+ * in-memory seams and the WebAssembly backend: the size, format and metadata
+ * of what a reader gets, and the errors.
+ *
+ * @module tests/renditions
+ */
+
+import { layer } from "@effect/vitest";
+import * as WasmNode from "@thomasfosterau/effect-media-wasm/WasmNode";
+import * as Encoded from "@thomasfosterau/effect-media/Encoded";
+import * as Exif from "@thomasfosterau/effect-media/Exif";
+import * as Limits from "@thomasfosterau/effect-media/Limits";
+import { sha256Hex } from "@thomasfosterau/pulpit/Blobs";
+import { defineRenditions, type RenditionPolicy } from "@thomasfosterau/pulpit/Media";
+import type { LeafRow } from "@thomasfosterau/pulpit/Subtype";
+import { makeInMemoryMediaReferences } from "@thomasfosterau/pulpit/testing";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
+import { expect } from "vite-plus/test";
+import { imageRenditions } from "../src/Renditions.ts";
+import { imageLeaf, photo } from "./fixtures/images.ts";
+
+const fileOf = ({ contentHash, bytesPending }: LeafRow) =>
+  P.isString(contentHash)
+    ? Option.some({ contentHash, bytesPending: bytesPending !== false })
+    : Option.none();
+
+/** The kernel's gated renditions over an image leaf, and an uploaded photo of 40 by 30 stored pixels. */
+const setup = (policy: RenditionPolicy) =>
+  Effect.gen(function* () {
+    const { ops, blobs, files } = imageLeaf();
+    const references = makeInMemoryMediaReferences();
+    const renditions = defineRenditions({
+      policy,
+      references,
+      leaves: [{ ops, fileOf }],
+      transform: imageRenditions({ blobs, quality: 60 }),
+    });
+    const { id, contentHash } = yield* files.create({
+      id: Option.none(),
+      state: { visibility: "public" },
+      upload: {
+        bytes: yield* photo(40, 30, "jpeg"),
+        mediaType: "image/jpeg",
+        filename: "photo.jpg",
+      },
+    });
+    references.add(contentHash, { type: "images", id });
+    return { renditions, blobs, contentHash };
+  });
+
+layer(WasmNode.layer)("imageRenditions", (it) => {
+  it.effect("serves the photo upright, scaled down, in the negotiated format, without EXIF", () =>
+    Effect.gen(function* () {
+      const { renditions, contentHash } = yield* setup({
+        widths: [15, 640],
+        formats: ["image/webp", "image/jpeg"],
+      });
+      const { rendition } = yield* renditions.serve({
+        contentHash,
+        width: 10,
+        accept: "image/webp,*/*;q=0.8",
+      });
+      expect(rendition.mediaType).toBe("image/webp");
+      expect(Encoded.dimensions(rendition)).toMatchObject(Option.some({ width: 15, height: 20 }));
+      expect(Exif.read(rendition.bytes)).toEqual(Option.none());
+    }),
+  );
+
+  it.effect("never enlarges an original narrower than the width", () =>
+    Effect.gen(function* () {
+      const { renditions, contentHash } = yield* setup({ widths: [640], formats: ["image/jpeg"] });
+      const { rendition } = yield* renditions.serve({ contentHash, width: 640 });
+      expect(Encoded.dimensions(rendition)).toMatchObject(Option.some({ width: 30, height: 40 }));
+    }),
+  );
+
+  it.effect("answers not-found for an original the store doesn't hold", () =>
+    Effect.gen(function* () {
+      const { blobs } = imageLeaf();
+      const contentHash = yield* sha256Hex(new Uint8Array([1]));
+      const error = yield* Effect.flip(
+        imageRenditions({ blobs }).render({ contentHash, width: 10, format: "image/jpeg" }),
+      );
+      expect(error._tag).toBe("RenditionNotFound");
+    }),
+  );
+
+  it.effect.each(["video/mp4", "nonsense"])("refuses the policy format %s", (format) =>
+    Effect.gen(function* () {
+      const { blobs, contentHash } = yield* setup({ widths: [15], formats: ["image/jpeg"] });
+      const error = yield* Effect.flip(
+        imageRenditions({ blobs }).render({ contentHash, width: 15, format }),
+      );
+      expect(error._tag).toBe("UnsupportedFormat");
+    }),
+  );
+
+  it.effect("refuses an original over the application's limit", () =>
+    Effect.gen(function* () {
+      const { renditions, contentHash } = yield* setup({ widths: [15], formats: ["image/jpeg"] });
+      const error = yield* renditions
+        .serve({ contentHash, width: 15 })
+        .pipe(Effect.provideService(Limits.Limits, { maxPixels: 100 }), Effect.flip);
+      expect(error._tag).toBe("ResourceLimitExceeded");
+    }),
+  );
+});

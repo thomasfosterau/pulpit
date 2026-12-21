@@ -7,6 +7,7 @@ const releaseBuilds = [
   "@thomasfosterau/pulpit#build",
   "@thomasfosterau/pulpit-wordpress#build",
   "@thomasfosterau/pulpit-pg#build",
+  "@thomasfosterau/pulpit-media#build",
 ];
 
 export default defineConfig({
@@ -295,6 +296,7 @@ export default defineConfig({
           "@thomasfosterau/pulpit#check",
           "@thomasfosterau/pulpit-wordpress#check",
           "@thomasfosterau/pulpit-pg#check",
+          "@thomasfosterau/pulpit-media#check",
           "@pulpit/dist-consumer#check",
         ],
         cache: false,

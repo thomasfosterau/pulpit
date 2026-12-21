@@ -4,6 +4,7 @@
   "references": [
     { "path": "packages/pulpit" },
     { "path": "packages/pulpit-wordpress" },
+    { "path": "packages/pulpit-media" },
     { "path": "tests/dist-consumer" }
   ]
 }

@@ -40,7 +40,7 @@ fileUrl(row, r2); // none while the row's bytesPending is anything but false
 
 ## `./Media`
 
-The media library, after gardeneria's media and album operations and website's image renditions. A media item is a `./Blobs` file leaf that also spreads `mediaResourceFields`; the kernel records what an upload's metadata says, gates its renditions, and orders albums. Parsing the bytes, transforming them and the transport (multipart, tus) are the application's.
+The media library, after gardeneria's media and album operations and website's image renditions. A media item is a `./Blobs` file leaf that also spreads `mediaResourceFields`; the kernel records what an upload's metadata says, gates its renditions, and orders albums. Parsing the bytes, transforming them and the transport (multipart, tus) are the application's; [`@thomasfosterau/pulpit-media`](pulpit-media.md) does the first two for images.
 
 ```ts
 import * as Effect from "effect/Effect";
@@ -88,7 +88,7 @@ const program = Effect.gen(function* () {
 - **EXIF location: stripped by default, kept per family.** A photo's GPS coordinates can reveal where its author lives, so the kernel drops them unless a family for whom location is the point (a species observation, a press photo) declares `keepLocation: true`. Know what each setting does and doesn't do:
   - Omitting `keepLocation` drops `location` from what the kernel _records_ in `exif`, so it is never on the resource, in search, or in a feed.
   - `keepLocation: true` records the location on the resource, where every reader of the node sees it. Gate the node accordingly.
-  - Neither setting changes the bytes. The original file's own EXIF block still holds the coordinates, and anyone who can fetch the original can read them. Stripping them from the bytes is the application's: re-encode in the extractor before the bytes are stored, or serve only transformed renditions (most image services drop metadata) and never the original.
+  - Neither setting changes the bytes. The original file's own EXIF block still holds the coordinates, and anyone who can fetch the original can read them. Stripping them from the bytes is the application's: wrap `files` in [`withoutLocation`](pulpit-media.md#uploads) (`@thomasfosterau/pulpit-media`), or serve only transformed renditions (most image services drop metadata) and never the original.
 - **Renditions.** `defineRenditions({ policy, references, leaves, transform })` serves a variant only through its gate:
   1. **The gate.** Some node the viewer can read must reference the bytes, with them confirmed. The `MediaReferences` index lists the nodes that reference a hash, each is re-read through its own leaf's `getMany` (so its access, tombstone and live-version rules apply), and the resource that read returns must point at exactly these bytes (`fileOf`), not pending. Otherwise, and for a malformed hash or a ref to an undeclared leaf, the answer is `RenditionNotFound` (404), never a 403 (`SEC-AUTH-ENUM-001`). `readable(contentHash)` is the gate alone, for a route serving the original.
   2. **The width** is `renditionWidth(widths, requested)`: the smallest declared width at or above the request, capped at the largest, and the smallest for a non-positive or missing width. Only declared widths are ever rendered, so a client can't fill a cache with arbitrary sizes.

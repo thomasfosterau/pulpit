@@ -202,9 +202,9 @@ Method contract:
 
 ## `MetadataExtractor<E, R>`, `MediaReferences<E, R>` and `RenditionTransform<A, E, R>`: the media seams
 
-Filled by the application; no library is expected to provide them.
+`MetadataExtractor` and `RenditionTransform` are filled for images by [`@thomasfosterau/pulpit-media`](pulpit-media.md) over effect-media, or by the application; `MediaReferences` by the application.
 
-- `MetadataExtractor.extract(upload)` reads the upload's bytes (an EXIF parser, `ffprobe`, a media service's probe) and returns `MediaMetadata`: the `kind`, and each of `width`, `height`, `durationSeconds` and `exif` as an `Option`. It applies no policy; `defineMediaUploads` applies its `keepLocation` setting after it. A failure (its `E`) fails the upload before anything is written. An extractor that re-encodes to strip the bytes' own EXIF does so here, before the bytes reach the store.
+- `MetadataExtractor.extract(upload)` reads the upload's bytes (an EXIF parser, `ffprobe`, a media service's probe) and returns `MediaMetadata`: the `kind`, and each of `width`, `height`, `durationSeconds` and `exif` as an `Option`. It applies no policy; `defineMediaUploads` applies its `keepLocation` setting after it. A failure (its `E`) fails the upload before anything is written. It can't change the bytes that are stored: strip their own EXIF in the `files` it is declared beside, as pulpit-media's `withoutLocation` does.
 - `MediaReferences.referencing(contentHash, limit)` lists up to `limit` `{ type, id }` nodes whose versions reference the hash, in any order: an index on the file leaves' `content_hash` (`SELECT type, id FROM file_versions WHERE content_hash = $1 LIMIT $2`), or the file-usage edges. It applies no visibility: the gate re-reads each node through its own leaf, and a ref the reader can't see counts for nothing.
 - `RenditionTransform.render({ contentHash, width, format })` produces the variant (a URL, a response, bytes), keyed by all three so it can be cached immutably. It is called only after the gate has passed, with a width from the policy's buckets and a format from its list.
 

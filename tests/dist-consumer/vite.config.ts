@@ -12,6 +12,7 @@ export default defineConfig({
           "@thomasfosterau/pulpit#build",
           "@thomasfosterau/pulpit-wordpress#build",
           "@thomasfosterau/pulpit-pg#build",
+          "@thomasfosterau/pulpit-media#build",
         ],
         cache: {
           input: [
@@ -28,6 +29,7 @@ export default defineConfig({
             { pattern: "!packages/pulpit/node_modules", base: "workspace" as const },
             { pattern: "!packages/pulpit-wordpress/node_modules", base: "workspace" as const },
             { pattern: "!packages/pulpit-pg/node_modules", base: "workspace" as const },
+            { pattern: "!packages/pulpit-media/node_modules", base: "workspace" as const },
             { pattern: "packages/*/dist/**", base: "workspace" as const },
             { pattern: "pnpm-lock.yaml", base: "workspace" as const },
           ],

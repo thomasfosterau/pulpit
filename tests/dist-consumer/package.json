@@ -2,11 +2,12 @@
   "name": "@pulpit/dist-consumer",
   "version": "0.0.0",
   "private": true,
-  "description": "Type-checks a consumer fixture against the EMITTED declarations of @thomasfosterau/pulpit, @thomasfosterau/pulpit-wordpress and @thomasfosterau/pulpit-pg, asserting every exported type — the gate for the declaration-emit hazard a published library carries and its own tests cannot see.",
+  "description": "Type-checks a consumer fixture against the EMITTED declarations of @thomasfosterau/pulpit, @thomasfosterau/pulpit-wordpress, @thomasfosterau/pulpit-pg and @thomasfosterau/pulpit-media, asserting every exported type — the gate for the declaration-emit hazard a published library carries and its own tests cannot see.",
   "type": "module",
   "dependencies": {
     "@thomasfosterau/effect-auth": "catalog:",
     "@thomasfosterau/effect-jsonapi": "catalog:",
+    "@thomasfosterau/effect-media": "catalog:",
     "@thomasfosterau/effect-orm": "catalog:",
     "@thomasfosterau/effect-orm-pg": "catalog:",
     "effect": "catalog:"
