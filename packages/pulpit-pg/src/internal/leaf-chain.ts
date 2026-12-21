@@ -126,7 +126,7 @@ export type ErasedLeafChain<I> = Pick<
     RootVersionExtra,
     { readonly [locale: string]: StoredState },
     { readonly [locale: string]: Option.Option<StoredPatch> },
-    never,
+    StoredState,
     string,
     I
   >,
@@ -271,7 +271,8 @@ const writeError = <E>(error: E | Pg.NodeNotFound | Pg.StaleVersion | Pg.Version
 /**
  * One leaf's effect-orm chain operations as the kernel's {@link VersionChain}
  * port. `actorId` becomes the chain's `actor`, `proposedBy` the root version
- * row's `proposedBy` extra, `locales` the chain's keyed level (`keyed`), and
+ * row's `proposedBy` extra, `locales` the chain's keyed level (`keyed`),
+ * `stable` the levels' stable columns, and
  * each of the chain's tagged errors the kernel's of the same name
  * (`NodeAlreadyExists`, `NodeNotFound`, `VersionNotFound`, `StaleVersion`,
  * `VersionConflict`; `BrokenChain` stays a defect). `purge` is the
@@ -356,6 +357,7 @@ export const fromLeafChain = <I>(
             ...Option.match(input.id, { onNone: () => ({}), onSome: (id) => ({ id }) }),
             state: toOptions(input.state),
             ...keyedStates(input),
+            ...(input.stable !== undefined && { stable: toOptions(input.stable) }),
             ...root,
             actor: Option.getOrUndefined(input.actorId),
           }),

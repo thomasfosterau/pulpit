@@ -103,9 +103,17 @@ export type LeafStores<Leaf extends string, I> = {
   readonly [K in Leaf]: LeafStore<LeafRow, FilterSet, StoreError, I>;
 };
 
-/** A level's own columns: its version table's, but the chain's key. */
-const levelKeys = (table: Table.AnyTable): ReadonlyArray<string> =>
-  Arr.filter(R.keys(Table.getColumns(table)), (key) => key !== "id" && key !== "version");
+/** A level's own columns: its version table's and its stable table's, but their keys. */
+const levelKeys = (level: {
+  readonly stable: Table.AnyTable;
+  readonly version: Table.AnyTable;
+}): ReadonlyArray<string> => [
+  ...Arr.filter(
+    R.keys(Table.getColumns(level.version)),
+    (key) => key !== "id" && key !== "version",
+  ),
+  ...Arr.filter(R.keys(Table.getColumns(level.stable)), (key) => key !== "id" && key !== "type"),
+];
 
 /** The keys a leaf view projects itself, beside the levels' columns. */
 const PROJECTED = ["id", "version", "action", "timestamp", "createdAt", OWNER_COLUMN] as const;
@@ -185,7 +193,7 @@ export const makeLeafStores = <S, Leaf extends string, I>(config: {
         Arr.fromOption(
           Option.map(
             R.get(tables.levels, name),
-            (level) => [`level "${name}"`, levelKeys(level.version)] as const,
+            (level) => [`level "${name}"`, levelKeys(level)] as const,
           ),
         ),
       ),

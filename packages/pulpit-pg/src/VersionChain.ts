@@ -67,6 +67,9 @@ export type VersionChains<Leaf extends string, I> = {
  * - `actorId` is the root version row's actor; `locales` the leaf's keyed
  *   level (`keyed: { name: "locale", … }` in the tree), which `getVersion`
  *   returns as `locales`, omitting the key for a version that carries none.
+ * - `stable` is the stable columns of the leaf's path (`stableColumns` in
+ *   `VersionTree.tables`' `levels`), written once by `create`; the leaf's
+ *   view reads them beside its versioned columns.
  * - `proposedBy` is the root version row's `proposedBy` extra: declare it in
  *   `VersionTree.tables`' `root.versionColumns` to accept proposals. An
  *   update that carries one over a tree without that column dies, rather

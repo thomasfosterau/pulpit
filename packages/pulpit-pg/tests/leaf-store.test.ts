@@ -110,6 +110,23 @@ describe("makeLeafStores — the view-merge trap is refused at module load", () 
     expect(storesOver(trapTree)).toThrow(/"ownerId"/u);
   });
 
+  it("a stable column shadowed by the joined owner (ownerId)", () => {
+    const trapTree = VersionTree.define({ page: { leaf: { body: Column.text().nullable() } } });
+    const trapTables = VersionTree.tables(trapTree, {
+      schema,
+      levels: { page: { stableColumns: { ownerId: Column.text().named("owner") } } },
+    });
+    expect(() =>
+      makeLeafStores({
+        tree: trapTree,
+        tables: trapTables,
+        views: VersionTree.views(trapTree, trapTables, { schema }),
+        owners: makeNodeOwnerTable({ schema, identity: trapTables.root.identity }).table,
+        client: Db,
+      }),
+    ).toThrow(/"ownerId"/u);
+  });
+
   it("builds a tree with no collision", () => {
     const trapTree = VersionTree.define({ page: { leaf: { body: Column.text().nullable() } } });
     expect(storesOver(trapTree, { slug: Column.text() })).not.toThrow();

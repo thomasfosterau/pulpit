@@ -560,6 +560,7 @@ export const makeInMemoryVersionChain = (type: string): InMemoryVersionChain => 
           action: "create",
           timestamp,
           ...nextContent({ state: {} }, input.state, input.locales ?? {}),
+          ...(input.stable === undefined ? undefined : { stable: input.stable }),
           actorId: input.actorId,
           proposedBy: Option.none(),
           changeNote: Option.fromUndefinedOr(input.changeNote),
@@ -1391,7 +1392,8 @@ export interface InMemoryLeafStoreOptions {
 /**
  * An in-memory {@link LeafStore}: the seam's contract (docs/seams.md →
  * `LeafStore`) as a current-version view over an {@link InMemoryVersionChain}.
- * Each node's row is its head version's state with its head `version` and `action`, and
+ * Each node's row is its head version's state and its create's permanent
+ * columns (`stable`), with its head `version` and `action`, and
  * `ownerId` merged in from the owner stamps (the apps' `core.node_owner`
  * join); `list` evaluates its {@link ListFilter} in memory, orders by its
  * `orderBy` keys then `id` ascending as the seam's contract renders it
@@ -1410,8 +1412,23 @@ export const makeInMemoryLeafStore = (
 ): InMemoryLeafStore => {
   const fixedNow = Option.fromNullishOr(options.now);
   let owners = HashMap.empty<string, string>();
+  /** The permanent columns a node's create wrote, which its later rows do not repeat. */
+  const stableOf = (id: string): ChainState =>
+    Option.getOrElse(
+      Option.flatMapNullishOr(
+        Arr.findFirst(chain.rows(), (row) => row.id === id && row.version === 0n),
+        (row) => row.stable,
+      ),
+      () => ({}),
+    );
   const headOf = (row: VersionRow): LeafRow => {
-    const base: LeafRow = { ...row.state, id: row.id, version: row.version, action: row.action };
+    const base: LeafRow = {
+      ...stableOf(row.id),
+      ...row.state,
+      id: row.id,
+      version: row.version,
+      action: row.action,
+    };
     return Option.match(HashMap.get(owners, row.id), {
       onNone: () => base,
       onSome: (ownerId): LeafRow => ({ ...base, ownerId }),
