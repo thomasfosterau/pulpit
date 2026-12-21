@@ -4,7 +4,7 @@
 
 ## Status
 
-`"private": true`, not yet published. It covers images. Audio and video are stored and given a kind, with no duration or size: effect-media doesn't read them yet.
+It covers images. Audio and video are stored and given a kind, with no duration or size: effect-media doesn't read them yet.
 
 ## Wiring
 

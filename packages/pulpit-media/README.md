@@ -4,11 +4,7 @@ The media seams of [`@thomasfosterau/pulpit`](https://github.com/thomasfosterau/
 
 **Disclaimer:** This repository and package have been created using Claude Code. The package's API and functionality is in flux, so expect churn and breaking changes.
 
-**Not published.** The package is `"private": true`.
-
 ## Install
-
-Once published:
 
 ```bash
 pnpm add @thomasfosterau/pulpit-media @thomasfosterau/pulpit @thomasfosterau/effect-media effect
