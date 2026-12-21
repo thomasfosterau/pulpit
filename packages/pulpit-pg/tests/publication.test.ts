@@ -6,7 +6,7 @@
  */
 
 import { Table } from "@thomasfosterau/effect-orm";
-import { VersionTreeError } from "@thomasfosterau/effect-orm-pg/VersionTree";
+import { VersionTreeError } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
 import * as Str from "effect/String";

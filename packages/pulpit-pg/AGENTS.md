@@ -1,17 +1,18 @@
 # packages/pulpit-pg — `@thomasfosterau/pulpit-pg`
 
-The kernel's tree-bound seams over the tables and views `@thomasfosterau/effect-orm-pg`'s `VersionTree` derives from an application's tree, on PostgreSQL: the `VersionChain` port, leaf, publication, document, path, search, proposal, edge, embedding, external-id, collection, reaction, report, social, membership and erasure stores, and the `ListFilter` → SQL renderer. `src/internal/` holds the erased database client, the store-table group, the owner table, the node-id check and the shared row source. Private until published ([docs/PUBLISHING.md](../../docs/PUBLISHING.md)).
+The kernel's tree-bound seams over the tables and views `@thomasfosterau/effect-orm-domain`'s `VersionTree` derives from an application's tree, on PostgreSQL: the `VersionChain` port, leaf, publication, document, path, search, proposal, edge, embedding, external-id, collection, reaction, report, social, membership and erasure stores, and the `ListFilter` → SQL renderer. `src/internal/` holds the erased database client, the store-table group, the owner table, the node-id check and the shared row source.
 
 ## Boundary
 
-- `src/` imports only `effect`, `@thomasfosterau/pulpit` and `@thomasfosterau/effect-orm(-pg)` (peers); never a SQL driver (`@effect/sql-pg`, `pg`, PGlite) or `node:*`. The client is the application's: a store takes its `Client.Service` key. Tests may use the dev-only `@effect/sql-pg`, `@effect/sql-pglite` and `@electric-sql/pglite`.
+- `src/` imports only `effect`, `@thomasfosterau/pulpit` and `@thomasfosterau/effect-orm(-pg, -domain)` (peers; effect-orm-domain brings its own peer, `@thomasfosterau/effect-domain`, which `src/` never imports); never a SQL driver (`@effect/sql-pg`, `pg`, PGlite) or `node:*`. The client is the application's: a store takes its `Client.Service` key. Tests may use the dev-only `@effect/sql-pg`, `@effect/sql-pglite` and `@electric-sql/pglite`.
 - Import the kernel by name through its exports only, as `pulpit-wordpress` does ([its AGENTS.md](../pulpit-wordpress/AGENTS.md#boundary)).
 - No pulpit vocabulary in effect-orm: the owner row, `proposedBy` and the list filter are spelled here. A capability it lacks is a change there, never a patch here.
-- **Delegate the chain discipline.** Every `VersionChain` operation but `purge` is effect-orm-pg `VersionChain`'s own; map inputs and errors one to one and add nothing between the head read and the append. `versionChainConformance` proves it against the database.
+- **Delegate the chain discipline.** Every `VersionChain` operation but `purge` is effect-orm-domain `VersionChain`'s own; map inputs and errors one to one and add nothing between the head read and the append. `versionChainConformance` proves it against the database.
 
 ## Invariants
 
 - **Errors map one to one** to the kernel's classes of the same name; `BrokenChain` stays a defect. Merging or renaming one changes the wire's 404 / 409 / 412.
+- **SQL `NULL` is converted at the kernel's edge.** effect-orm reads and writes it as `Option`; the kernel's `ColumnValue` spells it `null`. Rows and states cross through `src/internal/nulls.ts` and nowhere else.
 - **`purge` is the only delete of version rows**: one identity-row delete scoped to the leaf's `type`, cascading through every level.
 - **The SQL filter and the kernel's `evaluate` never disagree**; a node over a column the view lacks is `false`. The database suite checks both against `makeInMemoryLeafStore`.
 - **A wire id never fails a query**: a non-canonical UUID names no node (`src/internal/node-id.ts`).

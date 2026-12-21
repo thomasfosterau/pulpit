@@ -138,7 +138,7 @@ export default defineConfig({
         },
       },
       // pulpit-pg's `makeVersionChains` is the type-erasure seam between
-      // effect-orm-pg `VersionChain`'s per-leaf typed chains and the
+      // effect-orm-domain `VersionChain`'s per-leaf typed chains and the
       // kernel's untyped `VersionChain` port. Each leaf's chain is typed by
       // conditional types over the application's unresolved tree, and its
       // inputs are contravariant in them, so TypeScript can relate it to the

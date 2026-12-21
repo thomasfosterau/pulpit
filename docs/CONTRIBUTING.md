@@ -1,6 +1,6 @@
 # Contributing
 
-A pnpm workspace: the kernel (`packages/pulpit`), its optional packages (`packages/pulpit-pg`, `packages/pulpit-media`, `packages/pulpit-wordpress`, private until published) and `tests/dist-consumer`, which type-checks consumer fixtures against every package's emitted declarations. Each package's `AGENTS.md` states its boundary and invariants.
+A pnpm workspace: the kernel (`packages/pulpit`), its optional packages (`packages/pulpit-pg`, plus `packages/pulpit-media` and `packages/pulpit-wordpress`, private until published) and `tests/dist-consumer`, which type-checks consumer fixtures against every package's emitted declarations. Each package's `AGENTS.md` states its boundary and invariants.
 
 ## Workflow
 

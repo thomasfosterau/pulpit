@@ -18,7 +18,7 @@
 
 import { and, asc, eq, sql } from "@thomasfosterau/effect-orm/Expr";
 import * as Table from "@thomasfosterau/effect-orm/Table";
-import { columnOf, VersionTreeError } from "@thomasfosterau/effect-orm-pg/VersionTree";
+import { columnOf, VersionTreeError } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import { ContentHash } from "@thomasfosterau/pulpit/Blobs";
 import { DocumentHash } from "@thomasfosterau/pulpit/Documents";
 import type { AccountErasureStore } from "@thomasfosterau/pulpit/Erasure";
@@ -112,7 +112,7 @@ const nonEmpty = <A>(list: ReadonlyArray<A>, what: string): Arr.NonEmptyReadonly
  *   here all cascade, so it is the application's own tables).
  *
  * It fails closed. The types require a document table to come with a
- * reference column, and the constructor throws effect-orm-pg's
+ * reference column, and the constructor throws effect-orm-domain's
  * `VersionTreeError` at module load when a cast empties either list (or
  * `blobs`). Omitting `documents` deletes no document, and omitting `blobs`
  * reports no blob unreferenced, since neither can be proven.

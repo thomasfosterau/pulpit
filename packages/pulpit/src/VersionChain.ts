@@ -55,7 +55,7 @@
  * application supplies, one per leaf: the operations above, each holding
  * the invariants, plus a `head` read and the erasure's whole-chain `purge`
  *. In production it is `@thomasfosterau/pulpit-pg`
- * delegating to effect-orm-pg's `VersionChain`, which owns
+ * delegating to effect-orm-domain's `VersionChain`, which owns
  * the discipline over the tables; in the kernel's tests it is
  * `./testing`'s `makeInMemoryVersionChain`, and `./testing`'s
  * `versionChainConformance` is the suite both must pass, so they cannot
@@ -389,7 +389,7 @@ export class BrokenChain extends Schema.TaggedError<
  * requirements (a SQL store's database client — no operation opens a
  * transaction itself: the boundary belongs to the caller).
  *
- * The operations and their error channels are effect-orm-pg `VersionChain`'s
+ * The operations and their error channels are effect-orm-domain `VersionChain`'s
  * `LeafChain` (`create`, `update`, `restore`, `delete`, `restoreVersion`,
  * `getVersion`, `history`, `head`), in the kernel's own input types, plus
  * `purge`. **Every invariant in the module doc is the implementation's

@@ -14,7 +14,7 @@
 
 import { and, asc, desc, isNotNull, sql, type AnyExpr } from "@thomasfosterau/effect-orm/Expr";
 import * as Table from "@thomasfosterau/effect-orm/Table";
-import { VersionTreeError } from "@thomasfosterau/effect-orm-pg/VersionTree";
+import { VersionTreeError } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import {
   always,
   LOCALE_COLUMN,
@@ -48,6 +48,7 @@ import {
 } from "../Filter.ts";
 import { loose, type ClientKey, type StoreClient, type StoreError } from "./client.ts";
 import { isNodeId } from "./node-id.ts";
+import { fromOptions } from "./nulls.ts";
 import { OWNER_COLUMN, type NodeOwnerTable } from "./owners.ts";
 
 /**
@@ -147,8 +148,10 @@ const emptyPage = <A>(query: { readonly total?: boolean }): Page<A> =>
  */
 export const readsOver = <I>(leaf: string, client: ClientKey<I>) => {
   /** The rows as the kernel's `LeafRow`s, or a defect naming the leaf. */
-  const asLeafRows = (rows: ReadonlyArray<object>): Effect.Effect<ReadonlyArray<LeafRow>> =>
-    decodeLeafRows(rows).pipe(
+  const asLeafRows = <A>(
+    rows: ReadonlyArray<{ readonly [column: string]: A | Option.Option<A> }>,
+  ): Effect.Effect<ReadonlyArray<LeafRow>> =>
+    decodeLeafRows(Arr.map(rows, fromOptions)).pipe(
       Effect.catch(() =>
         Effect.die(
           new VersionTreeError({

@@ -6,9 +6,11 @@
   "type": "module",
   "dependencies": {
     "@thomasfosterau/effect-auth": "catalog:",
+    "@thomasfosterau/effect-domain": "catalog:",
     "@thomasfosterau/effect-jsonapi": "catalog:",
     "@thomasfosterau/effect-media": "catalog:",
     "@thomasfosterau/effect-orm": "catalog:",
+    "@thomasfosterau/effect-orm-domain": "catalog:",
     "@thomasfosterau/effect-orm-pg": "catalog:",
     "effect": "catalog:"
   },

@@ -12,7 +12,7 @@
 import type * as Client from "@thomasfosterau/effect-orm/Client";
 import type { AnyExpr, Expr, OrderTerm, Subquery } from "@thomasfosterau/effect-orm/Expr";
 import type * as Table from "@thomasfosterau/effect-orm/Table";
-import type { ChainError } from "@thomasfosterau/effect-orm-pg/VersionChain";
+import type { ChainError } from "@thomasfosterau/effect-orm-domain/VersionChain";
 import type * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 

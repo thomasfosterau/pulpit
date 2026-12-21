@@ -11,7 +11,8 @@
  */
 
 import { Client, Database, Expr, Table } from "@thomasfosterau/effect-orm";
-import { Column, Extensions, PgSchema, Trigger, VersionTree } from "@thomasfosterau/effect-orm-pg";
+import { Column, Extensions, PgSchema, Trigger } from "@thomasfosterau/effect-orm-pg";
+import { VersionTree } from "@thomasfosterau/effect-orm-domain";
 import { makeCollectionTable } from "@thomasfosterau/pulpit-pg/Collections";
 import { makeDocumentTable } from "@thomasfosterau/pulpit-pg/Documents";
 import { makeEdgeTable } from "@thomasfosterau/pulpit-pg/Edges";

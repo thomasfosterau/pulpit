@@ -7,7 +7,8 @@
  */
 
 import { Table } from "@thomasfosterau/effect-orm";
-import { Column, PgSchema, VersionTree } from "@thomasfosterau/effect-orm-pg";
+import { Column, PgSchema } from "@thomasfosterau/effect-orm-pg";
+import { VersionTree } from "@thomasfosterau/effect-orm-domain";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";

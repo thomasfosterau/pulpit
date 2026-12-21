@@ -40,7 +40,8 @@ const Baseline = Schema.Record(Schema.String, Schema.Json);
  * ```ts
  * import { strictEqual } from "node:assert";
  * import { Table } from "@thomasfosterau/effect-orm";
- * import { Column, PgSchema, VersionTree } from "@thomasfosterau/effect-orm-pg";
+ * import { Column, PgSchema } from "@thomasfosterau/effect-orm-pg";
+ * import { VersionTree } from "@thomasfosterau/effect-orm-domain";
  * import { makeExternalIdTable } from "@thomasfosterau/pulpit-pg/ExternalIds";
  *
  * const tree = VersionTree.define({ work: { leaf: { title: Column.text().nullable() } } });
@@ -91,7 +92,7 @@ const StoredLink = Schema.Struct({
   authority: Schema.String,
   externalId: Schema.String,
   nodeId: Schema.String,
-  baseline: Schema.NullOr(Baseline),
+  baseline: Schema.Option(Baseline),
 });
 const decodeLink = Schema.decodeUnknownEffect(StoredLink);
 const decodeBaseline = Schema.decodeUnknownEffect(Baseline);
@@ -145,7 +146,7 @@ export const makeExternalIdStore = <I>(config: {
                 authority: link.authority,
                 externalId: link.externalId,
                 nodeId: link.nodeId,
-                baseline: Option.fromNullishOr(link.baseline),
+                baseline: link.baseline,
               },
             ]),
           { concurrency: 1 },

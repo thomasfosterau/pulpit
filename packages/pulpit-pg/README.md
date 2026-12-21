@@ -1,22 +1,21 @@
 # @thomasfosterau/pulpit-pg
 
-The tree-bound seams of [`@thomasfosterau/pulpit`](https://github.com/thomasfosterau/pulpit/blob/trunk/packages/pulpit/README.md) over the tables and views [`@thomasfosterau/effect-orm-pg`](https://github.com/thomasfosterau/effect-orm) derives from an application's tree, on PostgreSQL. An application declares its versioned ontology once with `VersionTree.define`, derives its tables with `VersionTree.tables`, and gets the kernel's ports for every leaf from this package.
+The tree-bound seams of [`@thomasfosterau/pulpit`](https://github.com/thomasfosterau/pulpit/blob/trunk/packages/pulpit/README.md) over the tables and views [`@thomasfosterau/effect-orm-domain`](https://github.com/thomasfosterau/effect-orm) derives from an application's tree, on PostgreSQL. An application declares its versioned ontology once with `VersionTree.define`, derives its tables with `VersionTree.tables`, and gets the kernel's ports for every leaf from this package.
 
 **Disclaimer:** This repository and package have been created using Claude Code. The package's API and functionality is in flux, so expect churn and breaking changes.
 
-**Not published** (`"private": true`). What has landed is in [docs/pulpit-pg.md → Status](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-pg.md#status).
+What has landed is in [docs/pulpit-pg.md → Status](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-pg.md#status).
 
 ## Install
-
-Once published:
 
 ```bash
 pnpm add @thomasfosterau/pulpit-pg @thomasfosterau/pulpit \
   @thomasfosterau/effect-orm @thomasfosterau/effect-orm-pg \
+  @thomasfosterau/effect-orm-domain @thomasfosterau/effect-domain \
   @effect/sql-pg effect
 ```
 
-`@thomasfosterau/pulpit`, `@thomasfosterau/effect-orm` (`>=0.2.0`), `@thomasfosterau/effect-orm-pg` (`>=0.2.0`) and `effect` are required peer dependencies, and so are their own peers (the kernel's). The SQL client is the application's: `@effect/sql-pg` for a server, or any other `SqlClient` that speaks PostgreSQL. Node.js 22.18 or newer is required.
+`@thomasfosterau/pulpit`, `@thomasfosterau/effect-orm`, `@thomasfosterau/effect-orm-pg` and `@thomasfosterau/effect-orm-domain` (`^0.6.0`), `@thomasfosterau/effect-domain` (`^0.1.0`) and `effect` are required peer dependencies, and so are their own peers (the kernel's). The SQL client is the application's: `@effect/sql-pg` for a server, or any other `SqlClient` that speaks PostgreSQL. Node.js 22.18 or newer is required.
 
 ## Example
 
@@ -84,7 +83,7 @@ Every module is a namespace on the root export (`import { VersionChain } from "@
 - [docs/pulpit-pg.md](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-pg.md): the module guide, each module's tables, statements and guarantees.
 - The API reference is each export's TSDoc.
 - The kernel: [`@thomasfosterau/pulpit`](https://github.com/thomasfosterau/pulpit/blob/trunk/packages/pulpit/README.md), and the [seams](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/seams.md) this package fills.
-- [`@thomasfosterau/effect-orm-pg`](https://github.com/thomasfosterau/effect-orm), which derives the tables and views.
+- [`@thomasfosterau/effect-orm-domain`](https://github.com/thomasfosterau/effect-orm), which derives the tables and views.
 
 ## License
 

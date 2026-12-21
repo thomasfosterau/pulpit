@@ -23,8 +23,10 @@ catalog:
   "@thomasfosterau/effect-media": ^0.1.0
   # Dev-only: the backend pulpit-media's suite runs on.
   "@thomasfosterau/effect-media-wasm": ^0.1.0
-  "@thomasfosterau/effect-orm": ^0.2.0
-  "@thomasfosterau/effect-orm-pg": ^0.2.0
+  "@thomasfosterau/effect-orm": ^0.6.0
+  "@thomasfosterau/effect-orm-pg": ^0.6.0
+  "@thomasfosterau/effect-orm-domain": ^0.6.0
+  "@thomasfosterau/effect-domain": ^0.1.0
   "@thomasfosterau/effect-jsonapi": ^0.28.0
   "@thomasfosterau/effect-auth": ^0.13.0
   "@types/node": ^26.6.11
@@ -48,9 +50,11 @@ catalogs:
     "@thomasfosterau/effect-auth": ">=0.3.0"
     # The first release.
     "@thomasfosterau/effect-media": ">=0.1.0"
-    # 0.2.0 is the first release with `VersionTree` and `VersionChain`, which pulpit-pg builds on.
-    "@thomasfosterau/effect-orm": ">=0.2.0"
-    "@thomasfosterau/effect-orm-pg": ">=0.2.0"
+    # 0.5.0 reads SQL NULL as `Option` and moves `VersionTree` / `VersionChain` to effect-orm-domain.
+    "@thomasfosterau/effect-orm": ^0.6.0
+    "@thomasfosterau/effect-orm-pg": ^0.6.0
+    "@thomasfosterau/effect-orm-domain": ^0.6.0
+    "@thomasfosterau/effect-domain": ^0.1.0
     "@thomasfosterau/effect-jsonapi": ">=0.20.0"
     # Raised from ^4.0.0: effect-auth, effect-jsonapi and effect-orm peer on effect ^4.2.0.
     effect: ^4.2.0

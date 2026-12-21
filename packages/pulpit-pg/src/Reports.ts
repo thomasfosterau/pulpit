@@ -19,7 +19,7 @@ import type * as Table from "@thomasfosterau/effect-orm/Table";
 import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import * as Column from "@thomasfosterau/effect-orm-pg/Column";
 import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
-import { columnOf } from "@thomasfosterau/effect-orm-pg/VersionTree";
+import { columnOf } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import {
   ReportStatus,
   type ReportResolution,
@@ -54,7 +54,8 @@ import { identityId, timestamptz } from "./internal/tree.ts";
  * ```ts
  * import { strictEqual } from "node:assert";
  * import { Table } from "@thomasfosterau/effect-orm";
- * import { Column, PgSchema, VersionTree } from "@thomasfosterau/effect-orm-pg";
+ * import { Column, PgSchema } from "@thomasfosterau/effect-orm-pg";
+ * import { VersionTree } from "@thomasfosterau/effect-orm-domain";
  * import { makeReportTable } from "@thomasfosterau/pulpit-pg/Reports";
  *
  * const tree = VersionTree.define({ post: { leaf: { title: Column.text().nullable() } } });
@@ -118,19 +119,19 @@ export const makeReportTable = (options: {
  */
 export type ReportTable = ReturnType<typeof makeReportTable>["table"];
 
-/** A stored row as a read selects it: the database's `NULL`s, before they become options. */
+/** A stored row as a read selects it: a nullable column an `Option`. */
 const StoredRow = Schema.Struct({
   id: Schema.String,
   targetId: Schema.String,
   targetType: Schema.String,
   reporterId: Schema.String,
   reason: Schema.String,
-  details: Schema.NullOr(Schema.String),
+  details: Schema.Option(Schema.String),
   status: ReportStatus,
   filedAt: Schema.Date,
-  resolvedAt: Schema.NullOr(Schema.Date),
-  resolvedBy: Schema.NullOr(Schema.String),
-  resolutionNote: Schema.NullOr(Schema.String),
+  resolvedAt: Schema.Option(Schema.Date),
+  resolvedBy: Schema.Option(Schema.String),
+  resolutionNote: Schema.Option(Schema.String),
 });
 const decodeStored = Schema.decodeUnknownEffect(Schema.Array(StoredRow));
 
@@ -141,12 +142,12 @@ const toRow = (row: typeof StoredRow.Type): ReportRow => ({
   targetType: row.targetType,
   reporterId: row.reporterId,
   reason: row.reason,
-  details: Option.fromNullishOr(row.details),
+  details: row.details,
   status: row.status,
   filedAt: row.filedAt,
-  resolvedAt: Option.fromNullishOr(row.resolvedAt),
-  resolvedBy: Option.fromNullishOr(row.resolvedBy),
-  resolutionNote: Option.fromNullishOr(row.resolutionNote),
+  resolvedAt: row.resolvedAt,
+  resolvedBy: row.resolvedBy,
+  resolutionNote: row.resolutionNote,
 });
 
 /** Selected rows as the kernel's `ReportRow`s; a row outside the contract is a defect. */
@@ -243,7 +244,7 @@ export const makeReportStore = <I>(config: {
         status: resolution.status,
         resolvedAt: resolution.resolvedAt,
         resolvedBy: resolution.resolvedBy,
-        resolutionNote: Option.getOrNull(resolution.resolutionNote),
+        resolutionNote: resolution.resolutionNote,
       })
       .where(and(where, eq(table.status, "open")))
       .returning({ id: table.id });
@@ -259,12 +260,12 @@ export const makeReportStore = <I>(config: {
           targetId: row.targetId,
           reporterId: row.reporterId,
           reason: row.reason,
-          details: Option.getOrNull(row.details),
+          details: row.details,
           status: row.status,
           filedAt: row.filedAt,
-          resolvedAt: Option.getOrNull(row.resolvedAt),
-          resolvedBy: Option.getOrNull(row.resolvedBy),
-          resolutionNote: Option.getOrNull(row.resolutionNote),
+          resolvedAt: row.resolvedAt,
+          resolvedBy: row.resolvedBy,
+          resolutionNote: row.resolutionNote,
         });
       }),
     get: (id) => byId(id, false),

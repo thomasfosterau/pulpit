@@ -172,7 +172,7 @@ const storedRows = () =>
             groupId,
             accountId,
             role,
-            invitedBy,
+            invitedBy: Option.getOrNull(invitedBy),
             at: since,
           }),
         ),
