@@ -42,7 +42,8 @@ import { identityId } from "./internal/tree.ts";
  * ```ts
  * import { strictEqual } from "node:assert";
  * import { Table } from "@thomasfosterau/effect-orm";
- * import { Column, PgSchema, VersionTree } from "@thomasfosterau/effect-orm-pg";
+ * import { Column, PgSchema } from "@thomasfosterau/effect-orm-pg";
+ * import { VersionTree } from "@thomasfosterau/effect-orm-domain";
  * import { makePathTable } from "@thomasfosterau/pulpit-pg/Paths";
  *
  * const schema = PgSchema.make("core");

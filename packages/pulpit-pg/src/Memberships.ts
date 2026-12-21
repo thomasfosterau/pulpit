@@ -22,7 +22,7 @@ import * as Table from "@thomasfosterau/effect-orm/Table";
 import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import * as Column from "@thomasfosterau/effect-orm-pg/Column";
 import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
-import { VersionTreeError } from "@thomasfosterau/effect-orm-pg/VersionTree";
+import { VersionTreeError } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import {
   MembershipRole,
   type GroupOwnerStore,
@@ -182,7 +182,8 @@ export const makeMembershipStore = <I>(config: {
     groupId: table.groupId,
     accountId: table.accountId,
     role: table.role,
-    invitedBy: table.invitedBy,
+    // A pending row always names its inviter (the table's check), so it reads as a bare string.
+    invitedBy: sql`${table.invitedBy}`.as(Schema.String),
     at: table.at,
   };
 
@@ -205,7 +206,7 @@ export const makeMembershipStore = <I>(config: {
               status: "active",
               role: excluded(table.role),
               at: excluded(table.at),
-              invitedBy: null,
+              invitedBy: Option.none(),
             },
             setWhere: eq(table.status, "pending"),
           })
@@ -329,7 +330,7 @@ export const makeMembershipStore = <I>(config: {
         const db = yield* client;
         const changed = yield* db
           .update(table)
-          .set({ status: "active", at: joinedAt, invitedBy: null })
+          .set({ status: "active", at: joinedAt, invitedBy: Option.none() })
           .where(keyed(groupId, accountId, "pending"))
           .returning({ role: table.role });
         return Arr.isReadonlyArrayNonEmpty(changed);

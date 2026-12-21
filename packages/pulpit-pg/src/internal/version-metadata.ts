@@ -15,6 +15,7 @@ import {
   lt,
   lte,
   max,
+  nullable,
   or,
   scalar,
   sql,
@@ -25,7 +26,7 @@ import {
   columnOf,
   VersionTreeError,
   type AnyTables,
-} from "@thomasfosterau/effect-orm-pg/VersionTree";
+} from "@thomasfosterau/effect-orm-domain/VersionTree";
 import {
   MAX_HISTORY_LIMIT,
   VersionAction,
@@ -43,6 +44,7 @@ import type { ClientKey } from "./client.ts";
 import { loose } from "./client.ts";
 import type { ChainMetadataReader, MetadataVersion } from "./leaf-chain.ts";
 import { isNodeId } from "./node-id.ts";
+import { fromOptions } from "./nulls.ts";
 
 const MetadataRow = Schema.Struct({
   id: Schema.String,
@@ -157,7 +159,7 @@ export const versionMetadataReader = <I>(config: {
       timestamp,
       changeNote: Option.getOrElse(
         Option.map(changeNote, (column) => column),
-        () => sql`null`.as(Schema.NullOr(Schema.String)),
+        () => sql`null`.as(nullable(Schema.String)),
       ),
       minor: Option.getOrElse(
         Option.map(minor, (column) => column),
@@ -219,7 +221,7 @@ export const versionMetadataReader = <I>(config: {
             versions.length,
             false,
           ),
-          (input) => decodeMetadataRows(input).pipe(Effect.orDie),
+          (input) => decodeMetadataRows(Arr.map(input, fromOptions)).pipe(Effect.orDie),
         );
         return HashMap.fromIterable(
           Arr.map(found, (row) => [String(row.version), entryOf(row)] as const),
@@ -232,7 +234,7 @@ export const versionMetadataReader = <I>(config: {
         const db = yield* client;
         const found = yield* Effect.flatMap(
           rows(db, predicatesFor(request), limit + 1, true),
-          (input) => decodeMetadataRows(input).pipe(Effect.orDie),
+          (input) => decodeMetadataRows(Arr.map(input, fromOptions)).pipe(Effect.orDie),
         );
         const page = found.slice(0, limit);
         return {

@@ -3,7 +3,7 @@
  *
  * @copyright Thomas Foster
  *
- * The kernel's `VersionChain` port over effect-orm-pg's `VersionChain`: one
+ * The kernel's `VersionChain` port over effect-orm-domain's `VersionChain`: one
  * port per leaf of an application's tree, written straight over the tables
  * `VersionTree.tables` derives from it.
  *
@@ -24,8 +24,8 @@
 
 import { and, eq } from "@thomasfosterau/effect-orm/Expr";
 import * as Table from "@thomasfosterau/effect-orm/Table";
-import * as Pg from "@thomasfosterau/effect-orm-pg/VersionChain";
-import { columnOf, type AnyTables, type Tree } from "@thomasfosterau/effect-orm-pg/VersionTree";
+import * as Pg from "@thomasfosterau/effect-orm-domain/VersionChain";
+import { columnOf, type AnyTables, type Tree } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import type { VersionChain } from "@thomasfosterau/pulpit/VersionChain";
 import * as Effect from "effect/Effect";
 import * as R from "effect/Record";
@@ -53,7 +53,7 @@ export type VersionChains<Leaf extends string, I> = {
 };
 
 /**
- * Bind the kernel's `VersionChain` port to every leaf of a tree: effect-orm's
+ * Bind the kernel's `VersionChain` port to every leaf of a tree: effect-orm-domain's
  * `VersionChain.make` over the same `{ tree, tables, client }`, each leaf's
  * chain mapped onto the port.
  *
@@ -67,6 +67,9 @@ export type VersionChains<Leaf extends string, I> = {
  * - `actorId` is the root version row's actor; `locales` the leaf's keyed
  *   level (`keyed: { name: "locale", … }` in the tree), which `getVersion`
  *   returns as `locales`, omitting the key for a version that carries none.
+ * - `stable` is the stable columns of the leaf's path (`stableColumns` in
+ *   `VersionTree.tables`' `levels`), written once by `create`; the leaf's
+ *   view reads them beside its versioned columns.
  * - `proposedBy` is the root version row's `proposedBy` extra: declare it in
  *   `VersionTree.tables`' `root.versionColumns` to accept proposals. An
  *   update that carries one over a tree without that column dies, rather
@@ -75,14 +78,15 @@ export type VersionChains<Leaf extends string, I> = {
  *   cascades through every level of its chain; a no-op for an unknown id or
  *   another leaf's node.
  *
- * Throws effect-orm's `VersionTreeError` at module load when the tables
+ * Throws effect-orm-domain's `VersionTreeError` at module load when the tables
  * were not built from the tree.
  *
  * @example
  * ```ts
  * import { deepStrictEqual } from "node:assert";
  * import { Client, Database } from "@thomasfosterau/effect-orm";
- * import { Column, PgSchema, VersionTree } from "@thomasfosterau/effect-orm-pg";
+ * import { Column, PgSchema } from "@thomasfosterau/effect-orm-pg";
+ * import { VersionTree } from "@thomasfosterau/effect-orm-domain";
  * import { makeVersionChains } from "@thomasfosterau/pulpit-pg/VersionChain";
  * import { defineVersionChain } from "@thomasfosterau/pulpit/VersionChain";
  * import * as Option from "effect/Option";

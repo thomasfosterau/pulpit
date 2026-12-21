@@ -9,8 +9,9 @@
 
 import { Client, Database, Expr, Table } from "@thomasfosterau/effect-orm";
 import type { AnyExpr, AnySubquery, OrderTerm, Predicate } from "@thomasfosterau/effect-orm/Expr";
-import { Column, PgSchema, VersionTree } from "@thomasfosterau/effect-orm-pg";
-import type { ChainError as PgChainError } from "@thomasfosterau/effect-orm-pg/VersionChain";
+import { Column, PgSchema } from "@thomasfosterau/effect-orm-pg";
+import { VersionTree } from "@thomasfosterau/effect-orm-domain";
+import type { ChainError as PgChainError } from "@thomasfosterau/effect-orm-domain/VersionChain";
 import * as PulpitPg from "@thomasfosterau/pulpit-pg";
 import {
   makeVersionChains,

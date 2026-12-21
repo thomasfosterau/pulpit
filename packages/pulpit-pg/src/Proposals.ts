@@ -14,12 +14,12 @@
  */
 
 import * as Constraint from "@thomasfosterau/effect-orm/Constraint";
-import { and, caseWhen, desc, eq, ne, or, sql } from "@thomasfosterau/effect-orm/Expr";
+import { and, caseWhen, desc, eq, ne, nullable, or, sql } from "@thomasfosterau/effect-orm/Expr";
 import type * as Table from "@thomasfosterau/effect-orm/Table";
 import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import * as Column from "@thomasfosterau/effect-orm-pg/Column";
 import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
-import { columnOf } from "@thomasfosterau/effect-orm-pg/VersionTree";
+import { columnOf } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import {
   ProposalStatus,
   type ProposalListing,
@@ -66,7 +66,8 @@ export interface ProposalRoot {
  * ```ts
  * import { strictEqual } from "node:assert";
  * import { Table } from "@thomasfosterau/effect-orm";
- * import { Column, PgSchema, VersionTree } from "@thomasfosterau/effect-orm-pg";
+ * import { Column, PgSchema } from "@thomasfosterau/effect-orm-pg";
+ * import { VersionTree } from "@thomasfosterau/effect-orm-domain";
  * import { makeProposalTable } from "@thomasfosterau/pulpit-pg/Proposals";
  *
  * const tree = VersionTree.define({ post: { leaf: { title: Column.text().nullable() } } });
@@ -136,25 +137,25 @@ export const makeProposalTable = (options: {
  */
 export type ProposalTable = ReturnType<typeof makeProposalTable>["table"];
 
-/** A stored row as a read selects it: the database's `NULL`s, before they become options. */
+/** A stored row as a read selects it: a nullable column an `Option`. */
 const StoredRow = Schema.Struct({
   id: Schema.String,
   targetId: Schema.String,
   targetType: Schema.String,
   authorId: Schema.String,
   patch: Schema.Json,
-  locales: Schema.NullOr(Schema.Json),
-  rationale: Schema.NullOr(Schema.String),
+  locales: Schema.Option(Schema.Json),
+  rationale: Schema.Option(Schema.String),
   baseVersion: Schema.BigInt,
   status: ProposalStatus,
   submittedAt: Schema.Date,
-  decidedAt: Schema.NullOr(Schema.Date),
-  decidedBy: Schema.NullOr(Schema.String),
-  decisionNote: Schema.NullOr(Schema.String),
-  appliedVersion: Schema.NullOr(Schema.BigInt),
+  decidedAt: Schema.Option(Schema.Date),
+  decidedBy: Schema.Option(Schema.String),
+  decisionNote: Schema.Option(Schema.String),
+  appliedVersion: Schema.Option(Schema.BigInt),
 });
 const decodeStored = Schema.decodeUnknownEffect(StoredRow);
-const decodeHead = Schema.decodeUnknownEffect(Schema.NullOr(Schema.BigIntFromString));
+const decodeHead = Schema.decodeUnknownEffect(Schema.Option(Schema.BigInt));
 
 /** A stored row as the kernel's `ProposalRow`; a row outside the contract is a defect. */
 const toRow = (row: typeof StoredRow.Type): ProposalRow => ({
@@ -163,15 +164,15 @@ const toRow = (row: typeof StoredRow.Type): ProposalRow => ({
   targetType: row.targetType,
   authorId: row.authorId,
   patch: row.patch,
-  locales: Option.fromNullishOr(row.locales),
-  rationale: Option.fromNullishOr(row.rationale),
+  locales: row.locales,
+  rationale: row.rationale,
   baseVersion: row.baseVersion,
   status: row.status,
   submittedAt: row.submittedAt,
-  decidedAt: Option.fromNullishOr(row.decidedAt),
-  decidedBy: Option.fromNullishOr(row.decidedBy),
-  decisionNote: Option.fromNullishOr(row.decisionNote),
-  appliedVersion: Option.fromNullishOr(row.appliedVersion),
+  decidedAt: row.decidedAt,
+  decidedBy: row.decidedBy,
+  decisionNote: row.decisionNote,
+  appliedVersion: row.appliedVersion,
 });
 
 /** The kernel's `ProposalRow` as the table stores it: its target's type is the identity row's. */
@@ -180,15 +181,15 @@ const toStored = (row: ProposalRow) => ({
   targetId: row.targetId,
   authorId: row.authorId,
   patch: row.patch,
-  locales: Option.getOrNull(row.locales),
-  rationale: Option.getOrNull(row.rationale),
+  locales: row.locales,
+  rationale: row.rationale,
   baseVersion: row.baseVersion,
   status: row.status,
   submittedAt: row.submittedAt,
-  decidedAt: Option.getOrNull(row.decidedAt),
-  decidedBy: Option.getOrNull(row.decidedBy),
-  decisionNote: Option.getOrNull(row.decisionNote),
-  appliedVersion: Option.getOrNull(row.appliedVersion),
+  decidedAt: row.decidedAt,
+  decidedBy: row.decidedBy,
+  decisionNote: row.decisionNote,
+  appliedVersion: row.appliedVersion,
 });
 
 const listingOf = ({ targetVersion, ...stored }: { readonly targetVersion: unknown }) =>
@@ -197,7 +198,7 @@ const listingOf = ({ targetVersion, ...stored }: { readonly targetVersion: unkno
     Effect.orDie(decodeHead(targetVersion)),
     (row, head): ProposalListing => ({
       row: toRow(row),
-      targetVersion: Option.fromNullishOr(head),
+      targetVersion: head,
     }),
   );
 
@@ -268,13 +269,13 @@ export const makeProposalStore = <I>(config: {
   const selectWithHead = <E extends FilterColumns>(extra: E) =>
     Effect.map(client, (db) => {
       const head = loose(db)
-        .select({ version: sql`MAX(${versionNumber})`.as(Schema.NullOr(Schema.BigInt)) })
+        .select({ version: sql`MAX(${versionNumber})`.as(nullable(Schema.BigInt)) })
         .from(root.version)
         .where(equal(versionId, table.targetId));
       return loose(db)
         .select({
           ...fields,
-          targetVersion: sql`(${head})::text`.as(Schema.NullOr(Schema.String)),
+          targetVersion: sql`(${head})::text`.as(nullable(Schema.BigIntFromString)),
           ...extra,
         })
         .from(table)
@@ -320,8 +321,8 @@ export const makeProposalStore = <I>(config: {
                 status: decision.status,
                 decidedAt: decision.decidedAt,
                 decidedBy: decision.decidedBy,
-                decisionNote: Option.getOrNull(decision.decisionNote),
-                appliedVersion: Option.getOrNull(decision.appliedVersion),
+                decisionNote: decision.decisionNote,
+                appliedVersion: decision.appliedVersion,
               })
               .where(and(eq(table.id, id), eq(table.status, "pending")));
           })

@@ -4,9 +4,9 @@ The module guide for [`@thomasfosterau/pulpit-pg`](../packages/pulpit-pg/README.
 
 ## Status
 
-**Not published** (`"private": true`, version `0.0.0`; see [PUBLISHING.md](PUBLISHING.md)). It lands in slices:
+Each module's state, and what comes next:
 
-- **Landed:** the `VersionChain` port over effect-orm-pg's `VersionChain` ([`./VersionChain`](#version-chain)), passing the kernel's `versionChainConformance` against PostgreSQL; the `LeafStore` over the tree's leaf views and the owner table ([`./LeafStore`](#leaf-store)), with the `ListFilter` → SQL renderer and the list order ([`./Filter`](#filter)), checked row by row against the kernel's in-memory store on PostgreSQL.
+- **Landed:** the `VersionChain` port over effect-orm-domain's `VersionChain` ([`./VersionChain`](#version-chain)), passing the kernel's `versionChainConformance` against PostgreSQL; the `LeafStore` over the tree's leaf views and the owner table ([`./LeafStore`](#leaf-store)), with the `ListFilter` → SQL renderer and the list order ([`./Filter`](#filter)), checked row by row against the kernel's in-memory store on PostgreSQL.
 - **Landed:** the live pointer, `PublicationStore` / `LiveView` and the gated store, over the tree's pointer level ([`./Publication`](#publication)), checked against the kernel's in-memory publication on PostgreSQL.
 - **Landed:** the content-addressed `DocumentStore` ([`./Documents`](#documents)), its hashes checked against the kernel's `canonicalText` on PostgreSQL.
 - **Landed:** the localised `LeafStore` over a tree's keyed views ([`./LeafStore`](#localised-leaves)), checked against the kernel's localised in-memory store on PostgreSQL.
@@ -71,7 +71,8 @@ An ungated leaf takes `makeLeafStores({ tree, tables, views, owners, client })[l
 
 ```ts
 import { Client, Database } from "@thomasfosterau/effect-orm";
-import { Column, Migrator, PgSchema, VersionTree } from "@thomasfosterau/effect-orm-pg";
+import { Column, Migrator, PgSchema } from "@thomasfosterau/effect-orm-pg";
+import { VersionTree } from "@thomasfosterau/effect-orm-domain";
 import { makeVersionChains } from "@thomasfosterau/pulpit-pg/VersionChain";
 import { defineVersionChain } from "@thomasfosterau/pulpit/VersionChain";
 import * as PgClient from "@effect/sql-pg/PgClient";
@@ -132,9 +133,10 @@ Effect.runPromise(program.pipe(Effect.provide(Db.layer({ app: sql }))));
 
 What each port does, over the leaf's tables:
 
-- **`create` / `update` / `restore` / `delete` / `restoreVersion` / `getVersion` / `history` / `head`** are effect-orm-pg `VersionChain`'s own, so the kernel's invariants (append-only at `N_max + 1`, never an upsert, no resurrection by a plain `update`, no partial restore, bounded history, the expected-version precondition checked against the head the append extends) are the chain's. Its errors map one to one onto the kernel's: `NodeAlreadyExists`, `NodeNotFound`, `VersionNotFound`, `StaleVersion`, `VersionConflict`; `BrokenChain` stays a defect.
+- **`create` / `update` / `restore` / `delete` / `restoreVersion` / `getVersion` / `history` / `head`** are effect-orm-domain `VersionChain`'s own, so the kernel's invariants (append-only at `N_max + 1`, never an upsert, no resurrection by a plain `update`, no partial restore, bounded history, the expected-version precondition checked against the head the append extends) are the chain's. Its errors map one to one onto the kernel's: `NodeAlreadyExists`, `NodeNotFound`, `VersionNotFound`, `StaleVersion`, `VersionConflict`; `BrokenChain` stays a defect.
 - **State** is keyed by column field key across the leaf's whole path (a work's `title` and a post's `body` alike). A key that names no column of the path is not stored, and a column the state omits is `NULL` at create. Timestamps are the transaction's `now()` (the root version table's column default).
 - **`actorId`** is the root version row's actor. **`locales`** is the leaf's keyed level (`keyed: { name: "locale", columns }` in the tree); `getVersion` returns it as `locales`, and omits the key for a version that carries none. A translated column is never a shared one: the tree rejects a key both levels of one path declare.
+- **`stable`** (on `create` alone) is the leaf's permanent columns, the ones `VersionTree.tables`' `levels.<level>.stableColumns` declares: a list item's `listId`, say. They are written once, on the level's stable row, and no version carries them, so `getVersion`, `compare` and `restoreVersion` never show or change them. `./LeafStore` reads them beside the versioned columns, and filters and orders by them. Like state, a key that names no stable column of the path is not stored.
 - **`proposedBy`** (the contributor whose accepted proposal a version applies, `./Proposals`) is the root version row's `proposedBy` extra: declare `root.versionColumns: { proposedBy }` in `VersionTree.tables` to accept proposals. An update carrying one over a tree without that column dies (`ProposedByUnrecorded`) rather than drop the contributor.
 - **`changeNote` / `minor` / `versions`** use the nullable root extras `changeNote` and `minor` (normally non-null with default `false`). Declare both in `root.versionColumns`, as above, to record change notes and minor edits. The raw `versions` enumeration's keyset order matches the in-memory chain (timestamp to JavaScript `Date` millisecond precision, then id and version), and its `modifiedAt` subquery ignores minor versions. A write carrying metadata its tree cannot record fails `ChangeMetadataUnrecorded`; reads over a tree without the columns default to no note and a substantive edit. Editorial columns themselves remain ordinary versioned leaf columns.
 - **`purge(id)`** deletes the node's identity row, scoped to the leaf's `type`, which cascades through every level of its chain: [`./Purge`](erasure.md#purge)'s erasure. A no-op for an unknown id or another leaf's node.
@@ -194,7 +196,7 @@ The database suite runs every read here against the kernel's `makeInMemoryLeafSt
 
 ## `./Publication`
 
-A publish-gated leaf (the kernel's `publication: { live, facts }`) over effect-orm-pg's pointer level: declare the pointer in `VersionTree.tables` (`root: { pointers: ["live"] }`) and its leaves in `VersionTree.views` (`pointers: { live: ["post"] }`), then
+A publish-gated leaf (the kernel's `publication: { live, facts }`) over effect-orm-domain's pointer level: declare the pointer in `VersionTree.tables` (`root: { pointers: ["live"] }`) and its leaves in `VersionTree.views` (`pointers: { live: ["post"] }`), then
 
 ```ts
 import { makePublications } from "@thomasfosterau/pulpit-pg/Publication";
@@ -439,7 +441,7 @@ The kernel's erasure seams ([seams.md → `PurgeStore`](seams.md#purgestoree-r-e
   - `documents` is `{ tables, references }`: the document tables ([`./Documents`](#documents)) an unreferenced hash is deleted from, and every version column that may reference one, each `{ table, id, column }` (a `text` column holding the hex `DocumentHash`). Both lists are non-empty tuples.
   - `blobs` is every version column that may carry a `ContentHash`, in the same shape, also non-empty.
   - `dependents` is every table of rows kept for a node that the identity row's `ON DELETE CASCADE` does not take, by its node-id column. Every store in this package cascades, so it is the application's own tables.
-  - **It fails closed.** A document table without a reference column would leave the delete's `NOT EXISTS` guard empty, and a still-referenced document would go. So the types require both lists non-empty, and the constructor throws effect-orm-pg's `VersionTreeError` at module load when a cast or an untyped caller empties one (as `makeLeafStores` refuses a tree). The guard is built only from the declared columns, never from `TRUE`. Omitting `documents` deletes no document, and omitting `blobs` reports no blob unreferenced, since neither can be proven.
+  - **It fails closed.** A document table without a reference column would leave the delete's `NOT EXISTS` guard empty, and a still-referenced document would go. So the types require both lists non-empty, and the constructor throws effect-orm-domain's `VersionTreeError` at module load when a cast or an untyped caller empties one (as `makeLeafStores` refuses a tree). The guard is built only from the declared columns, never from `TRUE`. Omitting `documents` deletes no document, and omitting `blobs` reports no blob unreferenced, since neither can be proven.
   - **`eraseNode(id)`** reads the distinct hashes the node's rows carry in those columns, then deletes its `dependents` rows. The version and identity rows are `VersionChain.purge`'s, which `definePurge` calls next.
   - **`deleteUnreferencedDocuments(hashes)`** is one `DELETE … WHERE hash IN (…) AND NOT EXISTS (…) RETURNING` per document table, the `NOT EXISTS` over every document column of every reference.
   - **`unreferencedBlobs(hashes)`** is one read of the candidates no blob column still carries. It deletes nothing: `definePurge` deletes the bytes after the commit.

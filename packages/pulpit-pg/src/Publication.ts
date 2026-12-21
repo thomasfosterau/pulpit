@@ -5,7 +5,7 @@
  *
  * The kernel's live pointer (docs/seams.md → `PublicationStore` and
  * `LiveView`) over a tree's pointer level:
- * effect-orm-pg's append-only `${pointer}_pointer` log and the leaf views
+ * effect-orm-domain's append-only `${pointer}_pointer` log and the leaf views
  * `VersionTree.views` resolves at its effective fact. One publish-gated
  * leaf gets three seams, the kernel's `PublicationDeclaration` and its
  * gated `store`:
@@ -32,11 +32,12 @@ import {
   desc,
   exists,
   notExists,
+  nullable,
   sql,
   type AnyExpr,
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Table from "@thomasfosterau/effect-orm/Table";
-import { columnOf, VersionTreeError } from "@thomasfosterau/effect-orm-pg/VersionTree";
+import { columnOf, VersionTreeError } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import type { ListFilter } from "@thomasfosterau/pulpit/Filter";
 import type { SearchBranch } from "@thomasfosterau/pulpit/Search";
 import type {
@@ -139,17 +140,18 @@ const PUBLISHED_AT = "publishedAt";
  *   `getMany` read the shared live row.
  *
  * Every id that is no canonical UUID names no node. Throws
- * effect-orm-pg's `VersionTreeError` at module load for a view without
+ * effect-orm-domain's `VersionTreeError` at module load for a view without
  * an `id` column, and for a leaf keyed on one side only.
  *
  * @example
  * ```ts
  * // A tree wired end to end, as an application does it: tables and views
- * // from effect-orm-pg, the ports from this package, the leaf's operations
+ * // from effect-orm-pg and effect-orm-domain, the ports from this package, the leaf's operations
  * // from the kernel's `defineSubtype`.
  * import { deepStrictEqual } from "node:assert";
  * import { Client, Database, Expr } from "@thomasfosterau/effect-orm";
- * import { Column, PgSchema, VersionTree } from "@thomasfosterau/effect-orm-pg";
+ * import { Column, PgSchema } from "@thomasfosterau/effect-orm-pg";
+ * import { VersionTree } from "@thomasfosterau/effect-orm-domain";
  * import { makeLeafStores, makeNodeOwnerTable } from "@thomasfosterau/pulpit-pg/LeafStore";
  * import { makePublications } from "@thomasfosterau/pulpit-pg/Publication";
  * import { makeVersionChains } from "@thomasfosterau/pulpit-pg/VersionChain";
@@ -249,7 +251,7 @@ export const makePublications = <Leaf extends string, I>(config: {
       const own = ownedSelection(view, owners, { draft: notExists(live) });
       return R.has(own, PUBLISHED_AT)
         ? own
-        : { ...own, [PUBLISHED_AT]: sql`NULL::timestamptz`.as(Schema.NullOr(Schema.Date)) };
+        : { ...own, [PUBLISHED_AT]: sql`NULL::timestamptz`.as(nullable(Schema.Date)) };
     };
 
     /**
@@ -409,9 +411,9 @@ const factColumns = (log: Table.AnyTable) => {
     at: column("at"),
     selection: {
       id: sql`${column("id")}`.as(Schema.String),
-      version: sql`${column("version")}::text`.as(Schema.NullOr(Schema.BigIntFromString)),
+      version: sql`${column("version")}::text`.as(nullable(Schema.BigIntFromString)),
       at: sql`${column("at")}`.as(Schema.Date),
-      actor: sql`${column("actor")}`.as(Schema.NullOr(Schema.String)),
+      actor: sql`${column("actor")}`.as(nullable(Schema.String)),
       recordedAt: sql`${column("recordedAt")}`.as(Schema.Date),
     },
   };
@@ -420,9 +422,9 @@ const factColumns = (log: Table.AnyTable) => {
 /** A log row as the kernel's `PublicationFact`. */
 const toFact = (row: RowOf<ReturnType<typeof factColumns>["selection"]>): PublicationFact => ({
   id: row.id,
-  version: Option.fromNullishOr(row.version),
+  version: row.version,
   at: row.at,
-  actorId: Option.fromNullishOr(row.actor),
+  actorId: row.actor,
   recordedAt: row.recordedAt,
 });
 
@@ -438,9 +440,9 @@ const factsStore = <I>(
         const db = yield* client;
         yield* db.insert(log).values({
           id: fact.id,
-          version: Option.getOrNull(fact.version),
+          version: fact.version,
           at: DateTime.fromDateUnsafe(fact.at),
-          actor: Option.getOrNull(fact.actorId),
+          actor: fact.actorId,
           recordedAt: DateTime.fromDateUnsafe(fact.recordedAt),
         });
       }),

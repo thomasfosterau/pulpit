@@ -22,7 +22,7 @@ import * as Table from "@thomasfosterau/effect-orm/Table";
 import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import * as Column from "@thomasfosterau/effect-orm-pg/Column";
 import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
-import { columnOf, VersionTreeError } from "@thomasfosterau/effect-orm-pg/VersionTree";
+import { columnOf, VersionTreeError } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import type { CloseValidity, EdgeRow, EdgeStore, EdgeValues } from "@thomasfosterau/pulpit/Edges";
 import type { Page } from "@thomasfosterau/pulpit/Subtype";
 import { MAX_SET_VALUES, type ListFilter } from "@thomasfosterau/pulpit/Filter";
@@ -36,6 +36,7 @@ import { renderWhere, type FilterColumn, type FilterColumns, type FilterSet } fr
 import { loose, type ClientKey, type StoreClient, type StoreError } from "./internal/client.ts";
 import { storeTable } from "./internal/family.ts";
 import { isNodeId } from "./internal/node-id.ts";
+import { fromOptions, toOptions } from "./internal/nulls.ts";
 import type { NodeOwnerTable } from "./internal/owners.ts";
 import { equal, leafRows, pageTotal, type Source } from "./internal/rows.ts";
 import { identityId, timestamptz } from "./internal/tree.ts";
@@ -52,7 +53,8 @@ import { identityId, timestamptz } from "./internal/tree.ts";
  * ```ts
  * import { strictEqual } from "node:assert";
  * import { Table } from "@thomasfosterau/effect-orm";
- * import { Column, PgSchema, VersionTree } from "@thomasfosterau/effect-orm-pg";
+ * import { Column, PgSchema } from "@thomasfosterau/effect-orm-pg";
+ * import { VersionTree } from "@thomasfosterau/effect-orm-domain";
  * import { makeEdgeTable } from "@thomasfosterau/pulpit-pg/Edges";
  *
  * const tree = VersionTree.define({ work: { leaf: { title: Column.text().nullable() } } });
@@ -148,14 +150,18 @@ const namedIds = (ids: ReadonlyArray<string>): Option.Option<Arr.NonEmptyReadonl
   );
 
 /** The rows as the kernel's `EdgeRow`s, or a defect (a column type `ColumnValue` cannot hold). */
-const asEdgeRows = (rows: ReadonlyArray<unknown>) =>
-  Arr.every(rows, isEdgeRow)
+const asEdgeRows = <A>(
+  selected: ReadonlyArray<{ readonly [column: string]: A | Option.Option<A> }>,
+) => {
+  const rows = Arr.map(selected, fromOptions);
+  return Arr.every(rows, isEdgeRow)
     ? Effect.succeed<ReadonlyArray<EdgeRow>>(rows)
     : Effect.die(
         new VersionTreeError({
           message: "pulpit-pg: an edge row holds a column outside the kernel's ColumnValue",
         }),
       );
+};
 
 /** Whether a statement's `RETURNING` names a row. */
 const touchedOne = <A, E, R>(rows: Effect.Effect<ReadonlyArray<A>, E, R>) =>
@@ -187,7 +193,7 @@ const touchedOne = <A, E, R>(rows: Effect.Effect<ReadonlyArray<A>, E, R>) =>
  * - `closeValidity(id, column, to)` updates that one column (`EDGE-002`).
  *
  * An id that is no canonical UUID names no edge and no node. Throws
- * effect-orm-pg's `VersionTreeError` at module load for a table
+ * effect-orm-domain's `VersionTreeError` at module load for a table
  * without `id` / `createdAt`, or an end or key column it lacks.
  *
  * @since 0.0.0
@@ -255,7 +261,8 @@ export const makeEdgeStore = <I>(config: {
   /** The edge's own columns as a read selects them, `id` as text. */
   const edgeFields: FilterColumns = { ...columns, id: sql`${id}::text`.as(Schema.String) };
   /** The values the edge table holds, by field key; a key it lacks is not written. */
-  const stored = (values: EdgeValues) => R.filter(values, (_, field) => R.has(columns, field));
+  const stored = (values: EdgeValues) =>
+    toOptions(R.filter(values, (_, field) => R.has(columns, field)));
   const counted = sql`count(*)::int`.as(Schema.Int);
   /** The edge row with id `edgeId`. */
   const edgeIs = (edgeId: string) => equal(id, sql`${edgeId}`.as(Schema.String));

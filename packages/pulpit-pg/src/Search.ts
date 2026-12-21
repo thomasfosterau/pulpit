@@ -70,14 +70,15 @@ export interface SearchBranchOptions {
  * `hydrateSearchHits`, which re-reads each through the leaf's gated
  * `getMany`.
  *
- * Throws effect-orm-pg's `VersionTreeError` at module load for a view with
+ * Throws effect-orm-domain's `VersionTreeError` at module load for a view with
  * no `id` column.
  *
  * @example
  * ```ts
  * import { strictEqual } from "node:assert";
  * import { Client, Database, Expr } from "@thomasfosterau/effect-orm";
- * import { Column, PgSchema, VersionTree } from "@thomasfosterau/effect-orm-pg";
+ * import { Column, PgSchema } from "@thomasfosterau/effect-orm-pg";
+ * import { VersionTree } from "@thomasfosterau/effect-orm-domain";
  * import { makeNodeOwnerTable } from "@thomasfosterau/pulpit-pg/LeafStore";
  * import { fullTextRank, makeSearchBranch } from "@thomasfosterau/pulpit-pg/Search";
  *

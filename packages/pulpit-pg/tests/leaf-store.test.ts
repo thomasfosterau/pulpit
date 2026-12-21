@@ -7,7 +7,8 @@
  */
 
 import { Table } from "@thomasfosterau/effect-orm";
-import { Column, PgSchema, VersionTree } from "@thomasfosterau/effect-orm-pg";
+import { Column, PgSchema } from "@thomasfosterau/effect-orm-pg";
+import { VersionTree } from "@thomasfosterau/effect-orm-domain";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
@@ -107,6 +108,23 @@ describe("makeLeafStores — the view-merge trap is refused at module load", () 
       page: { leaf: { ownerId: Column.text().nullable().named("owner") } },
     });
     expect(storesOver(trapTree)).toThrow(/"ownerId"/u);
+  });
+
+  it("a stable column shadowed by the joined owner (ownerId)", () => {
+    const trapTree = VersionTree.define({ page: { leaf: { body: Column.text().nullable() } } });
+    const trapTables = VersionTree.tables(trapTree, {
+      schema,
+      levels: { page: { stableColumns: { ownerId: Column.text().named("owner") } } },
+    });
+    expect(() =>
+      makeLeafStores({
+        tree: trapTree,
+        tables: trapTables,
+        views: VersionTree.views(trapTree, trapTables, { schema }),
+        owners: makeNodeOwnerTable({ schema, identity: trapTables.root.identity }).table,
+        client: Db,
+      }),
+    ).toThrow(/"ownerId"/u);
   });
 
   it("builds a tree with no collision", () => {

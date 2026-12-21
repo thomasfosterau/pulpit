@@ -1,8 +1,8 @@
 /**
  * The fixture tree every suite shares: one branch with a plain leaf
  * (`notes`: the columns the kernel's `versionChainConformance` writes, and a
- * keyed `locale` level), a sibling leaf (`links`) whose nodes a `notes` port
- * must never touch, and an owned leaf (`posts`: the owned access axes and
+ * keyed `locale` level), a sibling leaf (`links`, with a stable `listId`) whose
+ * nodes a `notes` port must never touch, and an owned leaf (`posts`: the owned access axes and
  * one column of every orderable type, for the leaf store's filter and
  * order). Its tables live in the `pulpit_test` schema, the identity table
  * carries a `slug` extra, the root version table records `proposedBy` and
@@ -11,7 +11,8 @@
  */
 
 import { Client, Database, Expr, Table } from "@thomasfosterau/effect-orm";
-import { Column, Extensions, PgSchema, Trigger, VersionTree } from "@thomasfosterau/effect-orm-pg";
+import { Column, Extensions, PgSchema, Trigger } from "@thomasfosterau/effect-orm-pg";
+import { VersionTree } from "@thomasfosterau/effect-orm-domain";
 import { makeCollectionTable } from "@thomasfosterau/pulpit-pg/Collections";
 import { makeDocumentTable } from "@thomasfosterau/pulpit-pg/Documents";
 import { makeEdgeTable } from "@thomasfosterau/pulpit-pg/Edges";
@@ -63,6 +64,7 @@ export const tables = VersionTree.tables(tree, {
     },
     pointers: ["live"],
   },
+  levels: { links: { stableColumns: { listId: Column.text().nullable().named("list_id") } } },
 });
 
 export const views = VersionTree.views(tree, tables, {

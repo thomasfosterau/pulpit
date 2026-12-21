@@ -1,12 +1,12 @@
 /**
  * The `VersionChain` port's mapping, with no database: `fromLeafChain` over a
  * fake effect-orm leaf chain (the kernel's in-memory chain re-spoken in
- * effect-orm-pg's inputs and errors) passes the kernel's conformance suite,
+ * effect-orm-domain's inputs and errors) passes the kernel's conformance suite,
  * so every input and error crosses the seam one to one. The same suite runs
  * over the fixture's tables in `version-chain-database.test.ts`.
  */
 
-import * as Pg from "@thomasfosterau/effect-orm-pg/VersionChain";
+import * as Pg from "@thomasfosterau/effect-orm-domain/VersionChain";
 import {
   makeInMemoryVersionChain,
   versionChainConformance,
@@ -41,10 +41,11 @@ import {
   ProposedByUnrecorded,
   type ErasedLeafChain,
 } from "../src/internal/leaf-chain.ts";
+import { fromOptions, toOptions } from "../src/internal/nulls.ts";
 import { makeVersionChains } from "../src/VersionChain.ts";
 import { Db, plainTables, tables, tree } from "./fixtures/tree.ts";
 
-/** Each kernel error re-raised as effect-orm-pg's class of the same name. */
+/** Each kernel error re-raised as effect-orm-domain's class of the same name. */
 const pg = {
   NodeNotFound: (error: NodeNotFound) => new Pg.NodeNotFound({ type: error.type, id: error.id }),
   VersionNotFound: (error: VersionNotFound) =>
@@ -62,7 +63,7 @@ const pg = {
     new Pg.VersionConflict({ id: error.id, version: error.version }),
 };
 
-/** A create's errors, as effect-orm-pg raises them. */
+/** A create's errors, as effect-orm-domain raises them. */
 const createErrors = Match.type<NodeAlreadyExists | VersionConflict>().pipe(
   Match.tagsExhaustive({
     NodeAlreadyExists: pg.NodeAlreadyExists,
@@ -144,8 +145,16 @@ const fakeLeafChain = (memory: InMemoryVersionChain, roots: RootLog): ErasedLeaf
       return Effect.mapError(
         write({
           id: input.id,
-          patch: input.patch,
-          ...present("locales", Option.fromUndefinedOr(input.keyed)),
+          patch: fromOptions(input.patch),
+          ...present(
+            "locales",
+            Option.map(Option.fromUndefinedOr(input.keyed), (keyed) =>
+              R.map(
+                keyed,
+                Option.match({ onNone: () => null, onSome: (patch) => fromOptions(patch) }),
+              ),
+            ),
+          ),
           actorId: Option.fromUndefinedOr(input.actor),
           ...present("expectedVersion", Option.fromUndefinedOr(input.expectedVersion)),
           ...present("changeNote", Option.fromUndefinedOr(input.root?.changeNote)),
@@ -159,8 +168,11 @@ const fakeLeafChain = (memory: InMemoryVersionChain, roots: RootLog): ErasedLeaf
       Effect.mapError(
         memory.create({
           id: Option.fromUndefinedOr(input.id),
-          state: input.state,
-          ...present("locales", Option.fromUndefinedOr(input.keyed)),
+          state: fromOptions(input.state),
+          ...present(
+            "locales",
+            Option.map(Option.fromUndefinedOr(input.keyed), (keyed) => R.map(keyed, fromOptions)),
+          ),
           actorId: Option.fromUndefinedOr(input.actor),
           ...present("changeNote", Option.fromUndefinedOr(input.root?.changeNote)),
           ...present("minor", Option.fromUndefinedOr(input.root?.minor)),
@@ -195,8 +207,8 @@ const fakeLeafChain = (memory: InMemoryVersionChain, roots: RootLog): ErasedLeaf
           version: snapshot.version,
           action: snapshot.action,
           timestamp: DateTime.fromDateUnsafe(snapshot.timestamp),
-          state: snapshot.state,
-          keyed: snapshot.locales ?? {},
+          state: toOptions(snapshot.state),
+          keyed: R.map(snapshot.locales ?? {}, toOptions),
         }),
       }),
     head: (id) => Effect.map(memory.head(id), Option.map(toChainEntry)),

@@ -1881,6 +1881,8 @@ export interface CreateRequest extends VersionWriteMetadata {
   readonly state: ChainState;
   /** A localised leaf's locale level at version 0; absent, none. */
   readonly locales?: LocaleStates;
+  /** The leaf's permanent columns, written once and never versioned; absent, none. */
+  readonly stable?: ChainState;
 }
 
 /**

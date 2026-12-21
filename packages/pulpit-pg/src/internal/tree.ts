@@ -12,7 +12,7 @@ import type { ColumnRef } from "@thomasfosterau/effect-orm/Column";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import type * as Table from "@thomasfosterau/effect-orm/Table";
 import * as Column from "@thomasfosterau/effect-orm-pg/Column";
-import { columnOf } from "@thomasfosterau/effect-orm-pg/VersionTree";
+import { columnOf } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import * as Schema from "effect/Schema";
 
 /**

@@ -34,6 +34,8 @@ import {
   asc,
   desc,
   isSubquery,
+  nonNull,
+  nullable,
   or,
   sql,
   type AnyExpr,
@@ -81,8 +83,7 @@ export type FilterSet = AnySubquery | AnyExpr;
 export type FilterPredicate = Predicate<string>;
 
 /** A raw SQL condition, typed as the predicate it is. */
-const condition = (expr: AnyExpr): FilterPredicate =>
-  sql`${expr}`.as(Schema.NullOr(Schema.Boolean));
+const condition = (expr: AnyExpr): FilterPredicate => sql`${expr}`.as(nullable(Schema.Boolean));
 
 /** A value a filter node compares a column with. */
 type Operand = string | number | boolean | Date;
@@ -102,9 +103,9 @@ const isStringAst = (ast: SchemaAST.AST): boolean =>
     Match.orElse(() => false),
   );
 
-/** Whether a column decodes to a string, and so compares and sorts by code point. */
+/** Whether a column decodes to a string (or, when nullable, an `Option` of one), and so compares and sorts by code point. */
 const isStringColumn = (column: FilterColumn): boolean =>
-  isStringAst(SchemaAST.toType(column.schema.ast));
+  isStringAst(SchemaAST.toType(nonNull(column.schema).ast));
 
 /**
  * The operand an equality or set test reads: a string column as its text,

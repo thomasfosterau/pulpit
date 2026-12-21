@@ -4,7 +4,7 @@
  * @copyright Thomas Foster
  *
  * The kernel's `LeafStore` (docs/seams.md → `LeafStore`) over the
- * fail-closed current-version views effect-orm-pg's `VersionTree.views`
+ * fail-closed current-version views effect-orm-domain's `VersionTree.views`
  * derives from a tree, plus the owner table the kernel's owned leaves stamp
  * (`core.node_owner` in the applications), which is pulpit's vocabulary and
  * so lives here, not in effect-orm.
@@ -26,7 +26,7 @@ import {
   VersionTreeError,
   type AnyTables,
   type Tree,
-} from "@thomasfosterau/effect-orm-pg/VersionTree";
+} from "@thomasfosterau/effect-orm-domain/VersionTree";
 import type { LeafRow, LeafStore } from "@thomasfosterau/pulpit/Subtype";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
@@ -56,7 +56,8 @@ export const OWNER_COLUMN = Owners.OWNER_COLUMN;
  * ```ts
  * import { strictEqual } from "node:assert";
  * import { Table } from "@thomasfosterau/effect-orm";
- * import { Column, PgSchema, VersionTree } from "@thomasfosterau/effect-orm-pg";
+ * import { Column, PgSchema } from "@thomasfosterau/effect-orm-pg";
+ * import { VersionTree } from "@thomasfosterau/effect-orm-domain";
  * import { makeNodeOwnerTable } from "@thomasfosterau/pulpit-pg/LeafStore";
  *
  * const schema = PgSchema.make("core");
@@ -102,9 +103,17 @@ export type LeafStores<Leaf extends string, I> = {
   readonly [K in Leaf]: LeafStore<LeafRow, FilterSet, StoreError, I>;
 };
 
-/** A level's own columns: its version table's, but the chain's key. */
-const levelKeys = (table: Table.AnyTable): ReadonlyArray<string> =>
-  Arr.filter(R.keys(Table.getColumns(table)), (key) => key !== "id" && key !== "version");
+/** A level's own columns: its version table's and its stable table's, but their keys. */
+const levelKeys = (level: {
+  readonly stable: Table.AnyTable;
+  readonly version: Table.AnyTable;
+}): ReadonlyArray<string> => [
+  ...Arr.filter(
+    R.keys(Table.getColumns(level.version)),
+    (key) => key !== "id" && key !== "version",
+  ),
+  ...Arr.filter(R.keys(Table.getColumns(level.stable)), (key) => key !== "id" && key !== "type"),
+];
 
 /** The keys a leaf view projects itself, beside the levels' columns. */
 const PROJECTED = ["id", "version", "action", "timestamp", "createdAt", OWNER_COLUMN] as const;
@@ -184,7 +193,7 @@ export const makeLeafStores = <S, Leaf extends string, I>(config: {
         Arr.fromOption(
           Option.map(
             R.get(tables.levels, name),
-            (level) => [`level "${name}"`, levelKeys(level.version)] as const,
+            (level) => [`level "${name}"`, levelKeys(level)] as const,
           ),
         ),
       ),

@@ -4,7 +4,7 @@
  * against the database in `database/erasure.test.ts`.
  */
 
-import { VersionTreeError } from "@thomasfosterau/effect-orm-pg/VersionTree";
+import { VersionTreeError } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import { describe, expect, it } from "vite-plus/test";
 import { makePurgeStore, type HashColumn } from "../src/Erasure.ts";
 import { Db, documents, tables } from "./fixtures/tree.ts";

@@ -1,8 +1,7 @@
 {
   "name": "@thomasfosterau/pulpit-pg",
   "version": "0.0.0",
-  "private": true,
-  "description": "The tree-bound seams of @thomasfosterau/pulpit (the version-chain port, the leaf store and its list filter renderer) over the tables and views @thomasfosterau/effect-orm-pg derives from an application's tree, on PostgreSQL.",
+  "description": "The tree-bound seams of @thomasfosterau/pulpit (the version-chain port, the leaf store and its list filter renderer) over the tables and views @thomasfosterau/effect-orm-domain derives from an application's tree, on PostgreSQL.",
   "keywords": [
     "cms",
     "effect",
@@ -143,7 +142,9 @@
     "@effect/sql-pglite": "catalog:",
     "@effect/vitest": "catalog:",
     "@electric-sql/pglite": "catalog:",
+    "@thomasfosterau/effect-domain": "catalog:",
     "@thomasfosterau/effect-orm": "catalog:",
+    "@thomasfosterau/effect-orm-domain": "catalog:",
     "@thomasfosterau/effect-orm-pg": "catalog:",
     "@thomasfosterau/pulpit": "workspace:*",
     "@types/node": "catalog:",
@@ -152,7 +153,9 @@
     "vitest": "catalog:"
   },
   "peerDependencies": {
+    "@thomasfosterau/effect-domain": "catalog:peers",
     "@thomasfosterau/effect-orm": "catalog:peers",
+    "@thomasfosterau/effect-orm-domain": "catalog:peers",
     "@thomasfosterau/effect-orm-pg": "catalog:peers",
     "@thomasfosterau/pulpit": "workspace:^",
     "effect": "catalog:peers"
