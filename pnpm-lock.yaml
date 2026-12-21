@@ -209,6 +209,12 @@ catalogs:
     '@thomasfosterau/effect-jsonapi':
       specifier: ^0.28.0
       version: 0.28.0
+    '@thomasfosterau/effect-media':
+      specifier: ^0.1.0
+      version: 0.1.0
+    '@thomasfosterau/effect-media-wasm':
+      specifier: ^0.1.0
+      version: 0.1.0
     '@thomasfosterau/effect-orm':
       specifier: ^0.2.0
       version: 0.2.0
@@ -314,6 +320,39 @@ importers:
         specifier: 5.1.1
         version: 5.1.1(@types/node@26.6.11)(@vitest/browser-preview@5.1.1)(@vitest/coverage-istanbul@5.1.1)(@vitest/ui@5.1.1)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@26.6.11)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(yaml@2.9.1))
 
+  packages/pulpit-media:
+    devDependencies:
+      '@effect/docgen':
+        specifier: 'catalog:'
+        version: 4.2.1(@typescript/typescript6@6.0.2)(redis@6.3.0)
+      '@effect/language-service':
+        specifier: 'catalog:'
+        version: 0.87.5
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)(vitest@5.1.1)
+      '@thomasfosterau/effect-media':
+        specifier: 'catalog:'
+        version: 0.1.0(effect@4.2.1)
+      '@thomasfosterau/effect-media-wasm':
+        specifier: 'catalog:'
+        version: 0.1.0(@thomasfosterau/effect-media@0.1.0(effect@4.2.1))(effect@4.2.1)
+      '@thomasfosterau/pulpit':
+        specifier: workspace:*
+        version: link:../pulpit
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11
+      '@vitest/coverage-istanbul':
+        specifier: 'catalog:'
+        version: 5.1.1(vitest@5.1.1)
+      effect:
+        specifier: 4.2.1
+        version: 4.2.1
+      vitest:
+        specifier: 5.1.1
+        version: 5.1.1(@types/node@26.6.11)(@vitest/browser-preview@5.1.1)(@vitest/coverage-istanbul@5.1.1)(@vitest/ui@5.1.1)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@26.6.11)(@typescript/typescript6@6.0.2)(esbuild@0.28.2)(yaml@2.9.1))
+
   packages/pulpit-pg:
     devDependencies:
       '@effect/docgen':
@@ -391,6 +430,9 @@ importers:
       '@thomasfosterau/effect-jsonapi':
         specifier: 'catalog:'
         version: 0.28.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
+      '@thomasfosterau/effect-media':
+        specifier: 'catalog:'
+        version: 0.1.0(effect@4.2.1)
       '@thomasfosterau/effect-orm':
         specifier: 'catalog:'
         version: 0.2.0(effect@4.2.1)(redis@6.3.0)
@@ -841,6 +883,21 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
+
+  '@jsquash/avif@2.1.1':
+    resolution: {integrity: sha512-LMRxd0fMgfCLtobDh0/sFYJMMiRJTNYSEEWvRDKXlAeZ08t3gI5V+1thIT0XjXJ+SVG7Zug9B0XPyx0Ti5VRNA==}
+
+  '@jsquash/jpeg@1.6.0':
+    resolution: {integrity: sha512-zwN46Awh1VM6gXlIcALwb5WzqK5H2e6+Awcs1QP8AvS8ohsK/sbE4esvmH4jhlhW7+CgiUUww66vg0aTnlSIMA==}
+
+  '@jsquash/png@3.1.1':
+    resolution: {integrity: sha512-C10pc+0H6j0h8fENOfnGOvkXCmvpSQTDGlfGd0sHphZhPSGTyLjIrHba0FaZZdsKqA/wlmhYicUHb92vfZphaw==}
+
+  '@jsquash/resize@2.1.1':
+    resolution: {integrity: sha512-0R5UL1ZLHUT+carjVikcE1QfA+kfNQ2YamYyGVRmhfh4zttU5EY3bQBGxPIPtY2xIAw1P4Kgyxm2xrceRw1r2w==}
+
+  '@jsquash/webp@1.5.0':
+    resolution: {integrity: sha512-KggLoj2MnRSfIqTeKe1EmbljTX2vuV7mh79k89PCL1pyqiDULcPM1L47twxXt0hkb68F70bXiL31MxsuoZtKFw==}
 
   '@manypkg/find-root@3.1.0':
     resolution: {integrity: sha512-BcSqCyKhBVZ5YkSzOiheMCV41kqAFptW6xGqYSTjkVTl9XQpr+pqHhwgGCOHQtjDCv7Is6EFyA14Sm5GVbVABA==}
@@ -1323,6 +1380,17 @@ packages:
   '@thomasfosterau/effect-jsonapi@0.28.0':
     resolution: {integrity: sha512-G68lSVWg8K6b9ID5Z061MYVskzKiD1S2+UMpEdiae/VWsbDCyY/okib/VzKYfMJefNt33ISiPhRldu4Zkc6GsQ==}
     engines: {node: '>=22'}
+    peerDependencies:
+      effect: 4.2.1
+
+  '@thomasfosterau/effect-media-wasm@0.1.0':
+    resolution: {integrity: sha512-WJ5/Xp7K+v11V8x1rE/yeQ+29H4FjYIx3D31k7Sj5KxoYzwx38NYHxu+fitIdOf9O7P8eNDKWeQUcjXBeGHcXg==}
+    peerDependencies:
+      '@thomasfosterau/effect-media': ^0.1.0
+      effect: 4.2.1
+
+  '@thomasfosterau/effect-media@0.1.0':
+    resolution: {integrity: sha512-XcWS/qtNDGz48gE+21thyeh7HuXPxO+w9t6tak1a1B8B+773CxmbieR8VM8FcX+KqY3EKHV6MLqQfaUswLGq+w==}
     peerDependencies:
       effect: 4.2.1
 
@@ -2467,6 +2535,9 @@ packages:
       jsdom:
         optional: true
 
+  wasm-feature-detect@1.10.1:
+    resolution: {integrity: sha512-+wz9+WpMKgQ7H1tm41nJbFwAvwX4DqY0jNY8Blw5Qe6hHg1yhCJ+AqU0R4lgX7p3pyo8irYIl1+mMNoBwSj2Zg==}
+
   why-is-node-running@3.2.1:
     resolution: {integrity: sha512-Tb2FUhB4vUsGQlfSquQLYkApkuPAFQXGFzxWKHHumVz2dK+X1RUm/HnID4+TfIGYJ1kTcwOaCk/buYCEJr6YjQ==}
     engines: {node: '>=20.11'}
@@ -2920,6 +2991,20 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
 
+  '@jsquash/avif@2.1.1':
+    dependencies:
+      wasm-feature-detect: 1.10.1
+
+  '@jsquash/jpeg@1.6.0': {}
+
+  '@jsquash/png@3.1.1': {}
+
+  '@jsquash/resize@2.1.1': {}
+
+  '@jsquash/webp@1.5.0':
+    dependencies:
+      wasm-feature-detect: 1.10.1
+
   '@manypkg/find-root@3.1.0':
     dependencies:
       '@manypkg/tools': 2.1.2
@@ -3184,6 +3269,20 @@ snapshots:
       - '@effect/platform-browser'
       - '@effect/platform-node'
       - '@thomasfosterau/effect-parse'
+
+  '@thomasfosterau/effect-media-wasm@0.1.0(@thomasfosterau/effect-media@0.1.0(effect@4.2.1))(effect@4.2.1)':
+    dependencies:
+      '@jsquash/avif': 2.1.1
+      '@jsquash/jpeg': 1.6.0
+      '@jsquash/png': 3.1.1
+      '@jsquash/resize': 2.1.1
+      '@jsquash/webp': 1.5.0
+      '@thomasfosterau/effect-media': 0.1.0(effect@4.2.1)
+      effect: 4.2.1
+
+  '@thomasfosterau/effect-media@0.1.0(effect@4.2.1)':
+    dependencies:
+      effect: 4.2.1
 
   '@thomasfosterau/effect-orm-pg@0.2.0(effect@4.2.1)(redis@6.3.0)':
     dependencies:
@@ -4206,6 +4305,8 @@ snapshots:
       '@vitest/ui': 5.1.1(vitest@5.1.1)
     transitivePeerDependencies:
       - msw
+
+  wasm-feature-detect@1.10.1: {}
 
   why-is-node-running@3.2.1: {}
 
