@@ -746,6 +746,12 @@ describe("over a localised leaf", () => {
           expect(yield* localisedPatchReason({}, { "": { title: "x" } })).toEqual(
             Option.some("a locale tag is empty"),
           );
+          expect(yield* localisedPatchReason({}, { "pt-br": { title: "x" } })).toEqual(
+            Option.some("locale 'pt-br' is not canonical: write 'pt-BR'"),
+          );
+          expect(yield* localisedPatchReason({}, { "fr--": { title: "x" } })).toEqual(
+            Option.some("'fr--' is not a BCP 47 language tag"),
+          );
           expect(yield* localisedPatchReason({}, ["fr"])).toEqual(
             Option.some("expected an object of changes per locale"),
           );

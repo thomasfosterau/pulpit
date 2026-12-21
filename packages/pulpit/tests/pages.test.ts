@@ -111,11 +111,11 @@ const DAY = 24 * 60 * 60 * 1000;
 describe("localeFallbacks", () => {
   it.each([
     { requested: "pt-BR", fallback: "en", expected: ["pt-BR", "pt", "en"] },
-    { requested: "zh-Hant-TW", fallback: "en", expected: ["zh-Hant-TW", "zh-Hant", "zh", "en"] },
+    { requested: "zh-Hant-TW", fallback: "en", expected: ["zh-Hant-TW", "zh-Hant", "en"] },
     { requested: "en", fallback: "en", expected: ["en"] },
-    { requested: "en-GB", fallback: "en", expected: ["en-GB", "en"] },
+    { requested: "en-GB", fallback: "en", expected: ["en-GB", "en-001", "en"] },
     { requested: "", fallback: "en", expected: ["en"] },
-    { requested: "fr--", fallback: "", expected: ["fr"] },
+    { requested: "fr--", fallback: "", expected: [] },
   ])("$requested with default $fallback", ({ requested, fallback, expected }) => {
     expect(localeFallbacks(requested, fallback)).toEqual(expected);
   });

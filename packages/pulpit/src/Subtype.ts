@@ -129,6 +129,7 @@ import {
 import { byCodePoint } from "./internal/list-order.ts";
 import { knownViewer, knownViewerOf, readScopeDelegated } from "./internal/delegated-access.ts";
 import { canViewOwnedRow, declaresColumns, ownedFacts } from "./internal/owned-columns.ts";
+import { canonicalTag, localeChain, tagViolation } from "./internal/locale-tags.ts";
 import { qOf } from "./internal/qvalue.ts";
 import {
   canViewReferenceRow,
@@ -2218,7 +2219,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
   /**
    * The write's locale level checked against the declaration:
    * shared columns in `state`, translated ones per locale, every locale tag
-   * non-empty; a leaf with none takes no locale. Runs after the gate.
+   * canonical BCP 47; a leaf with none takes no locale. Runs after the gate.
    */
   const lockedLocales = (
     id: string,
@@ -3482,9 +3483,8 @@ export const subtypeHandlers = <Resource, E, R>(
  * absent), ties in the header's own order. A range weighted 0, the wildcard
  * `*`, an empty range and one with a malformed weight are dropped, so a
  * header that names nothing usable asks for nothing. Tags are kept as
- * given: compare them as the leaf stores its locales (normalise case
- * before writing, if the application's tags vary). Absent, nothing. Never
- * throws.
+ * given: {@link localePreferences} canonicalises them. Absent, nothing.
+ * Never throws.
  *
  * @example
  * ```ts
@@ -3534,8 +3534,11 @@ const languageOrder = Order.combine(
 
 /**
  * The locales a localised read tries, in order: each requested tag, each
- * followed by its shorter prefixes (`fr-CH` → `fr`), then the leaf's
- * default, each tag once, empty tags dropped. What
+ * followed by its CLDR ancestors (`en-AU` → `en-001` → `en`, `es-MX` →
+ * `es-419` → `es`), then the leaf's default, each tag once. Tags are
+ * canonicalised (`en-au` reads `en-AU`), as the write path stores them, and
+ * malformed ones dropped. CLDR never crosses scripts: `zh-TW` falls back to
+ * `zh-Hant`, not to `zh`, which is Simplified. What
  * {@link subtypeResourceHandlers} hands `getLocalised` for a request's
  * `Accept-Language`. Never throws.
  *
@@ -3545,6 +3548,7 @@ const languageOrder = Order.combine(
  * import { localePreferences } from "@thomasfosterau/pulpit/Subtype";
  *
  * deepStrictEqual(localePreferences(["fr-CH", "de"], "en"), ["fr-CH", "fr", "de", "en"]);
+ * deepStrictEqual(localePreferences(["es-MX"], "en"), ["es-MX", "es-419", "es", "en"]);
  * deepStrictEqual(localePreferences([], "en"), ["en"]);
  * ```
  *
@@ -3554,17 +3558,10 @@ export const localePreferences = (
   requested: ReadonlyArray<string>,
   defaultLocale: string,
 ): ReadonlyArray<string> =>
-  Arr.dedupe(
-    Arr.filter([...Arr.flatMap(requested, prefixesOf), defaultLocale], (tag) => tag !== ""),
-  );
-
-/** A tag and its shorter prefixes, longest first (empty subtags dropped): `zh-Hant-TW` → `zh-Hant-TW`, `zh-Hant`, `zh`. */
-const prefixesOf = (tag: string): ReadonlyArray<string> => {
-  const subtags = Arr.filter(tag.split("-"), Str.isNonEmpty);
-  return Arr.makeBy(subtags.length, (shorter) =>
-    subtags.slice(0, subtags.length - shorter).join("-"),
-  );
-};
+  Arr.dedupe([
+    ...Arr.flatMap(requested, localeChain),
+    ...Option.toArray(canonicalTag(defaultLocale)),
+  ]);
 
 /**
  * How a localised leaf's JSON:API handlers read the request's locale and
@@ -3603,11 +3600,17 @@ export interface LocaleWire<R> {
   readonly varied: Effect.Effect<void, never, R>;
 }
 
-/** The first tag of a `Content-Language` header; the default without one. */
+/**
+ * The first tag of a `Content-Language` header, canonicalised; the default
+ * without one. A malformed tag is left as sent, for the write to refuse.
+ */
 const writeLocale = <R>(wire: LocaleWire<R>): Effect.Effect<string, never, R> =>
   Effect.map(wire.contentLanguage, (header) =>
     Option.getOrElse(
-      Option.flatMap(header, (value) => Arr.head(acceptLanguageTags(value))),
+      Option.map(
+        Option.flatMap(header, (value) => Arr.head(acceptLanguageTags(value))),
+        (tag) => Option.getOrElse(canonicalTag(tag), () => tag),
+      ),
       () => wire.defaultLocale,
     ),
   );
@@ -3958,7 +3961,11 @@ const localeViolation = (
   if (Option.isSome(shared)) {
     return Option.some(`'${shared.value}' is translated: write it per locale`);
   }
-  if (tags.some(Str.isEmpty)) return Option.some("a locale tag is empty");
+  // Dropping a locale names a tag already stored, whatever its spelling.
+  const misspelt = Arr.findFirst(tags, (tag) =>
+    locales[tag] === null ? Option.none() : tagViolation(tag),
+  );
+  if (Option.isSome(misspelt)) return misspelt;
   return Arr.findFirst(tags, (tag) =>
     Option.fromNullishOr(locales[tag]).pipe(
       Option.flatMap((change) =>

@@ -106,6 +106,7 @@ import {
   type VersionSnapshot,
 } from "./VersionChain.ts";
 import { knownViewerOf } from "./internal/delegated-access.ts";
+import { tagViolation } from "./internal/locale-tags.ts";
 
 // ── Vocabulary ────────────────────────────────────────────────────────
 
@@ -540,7 +541,8 @@ const localeViolation = (
   if (!Arr.isReadonlyArrayNonEmpty(translated)) {
     return Option.some("this leaf takes no translated attributes");
   }
-  if (locale === "") return Option.some("a locale tag is empty");
+  const misspelt = tagViolation(locale);
+  if (Option.isSome(misspelt)) return misspelt;
   if (changes === null) {
     return Option.some(`dropping the \`${locale}\` translation is the owner's to do`);
   }

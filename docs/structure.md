@@ -142,7 +142,7 @@ The page recipe: standalone, routable, localised documents (an About page, help,
 
 - **The leaf.** A `defineSubtype` leaf, usually a reference leaf (corpus material written at the corpus-write rung; gardeneria's pages are moderator+), with a locale level (`defineLocaleLevel`) for the translated columns and, for drafts and scheduled pages, the publication pointer (`publication`). The path column is shared, never translated: a claim lives on the root node, so one page is one path in every locale.
 - **The collection.** A page collection (a path namespace) is a root claim in `./Paths`: one `PathStore` per collection, each wrapped with `routable`. There is no namespace concept beyond that.
-- **The read.** `resolveLocalised(pages, { defaultLocale })` returns `(path, locale) => …`. It resolves the path through the leaf's gated `resolve` and reads the node through `getLocalised` in the order `localeFallbacks(locale, defaultLocale)` gives: the requested tag, each shorter prefix of it (`pt-BR` → `pt`), then the default.
+- **The read.** `resolveLocalised(pages, { defaultLocale })` returns `(path, locale) => …`. It resolves the path through the leaf's gated `resolve` and reads the node through `getLocalised` in the order `localeFallbacks(locale, defaultLocale)` gives: the requested tag, its CLDR ancestors (`pt-BR` → `pt`, `en-AU` → `en-001` → `en`), then the default.
 
 ```ts
 import { resolveLocalised } from "@thomasfosterau/pulpit/Pages";
@@ -172,7 +172,7 @@ resolve("about", "pt-BR");
 
 - **Not-found, never forbidden** (`SEC-AUTH-ENUM-001`). Every rule is the leaf's own. A private page, a draft or one never published, a scheduled page whose stamp hasn't arrived, a tombstoned page, an alias to any of these, and a page that carries none of the fallback locales all resolve as `PathNotFound`, exactly as a path nobody claims. The owner and the view-private rung read the head, as `get` does.
 - **An alias redirects without reading a locale.** The canonical path is the node's and is shared by every locale.
-- **Tags are compared exactly.** BCP 47 is case-insensitive, but the locale rows are not, so normalise a tag's case before it reaches the read.
+- **Tags are canonical.** The locale rows match a tag exactly, so a write takes only canonical BCP 47 tags and `localeFallbacks` canonicalises the one it is given (`pt-br` reads `pt-BR`). A malformed tag is dropped.
 
 Navigation menus are an [ordered link list](#links) over `./Collections`, and there is no page builder.
 

@@ -2508,7 +2508,7 @@ export const defineWordPress = <R, Following = never>(
       Effect.mapError(() => invalidParams({ lang: "lang is not supported for this post type." })),
     );
 
-  /** One item in `tag`'s fallback order: the requested tag, its prefixes, then the leaf's default. */
+  /** One item in `tag`'s fallback order: the requested tag, its CLDR ancestors, then the leaf's default. */
   const localisedItem = Effect.fnUntraced(function* (
     binding: BoundPostType<R, Following>,
     id: string,

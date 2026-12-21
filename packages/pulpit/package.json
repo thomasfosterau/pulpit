@@ -221,6 +221,7 @@
     "@effect/vitest": "catalog:",
     "@thomasfosterau/effect-auth": "catalog:",
     "@thomasfosterau/effect-jsonapi": "catalog:",
+    "@thomasfosterau/effect-l10n": "catalog:",
     "@types/node": "catalog:",
     "@vitest/coverage-istanbul": "catalog:",
     "effect": "catalog:",
@@ -229,6 +230,7 @@
   "peerDependencies": {
     "@thomasfosterau/effect-auth": "catalog:peers",
     "@thomasfosterau/effect-jsonapi": "catalog:peers",
+    "@thomasfosterau/effect-l10n": "catalog:peers",
     "effect": "catalog:peers"
   },
   "engines": {

@@ -359,6 +359,7 @@ import {
   type ReshareOps,
   type ReshareTarget,
 } from "@thomasfosterau/pulpit/Relations";
+import type { Translator, TranslatorError } from "@thomasfosterau/effect-l10n/Translator";
 import {
   defineTranslation,
   humanLineageHook,
@@ -1917,7 +1918,7 @@ export type _TranslationBarrel = Assert<
 export type _TranslationSweep = Assert<
   Equals<
     ReturnType<TranslationOps<StoreFailure, Transaction>["sweep"]>,
-    Effect.Effect<SweepSummary, StoreFailure, Transaction>
+    Effect.Effect<SweepSummary, StoreFailure | TranslatorError, Transaction | Translator>
   >
 >;
 export type _LineageOf = Assert<Equals<ReturnType<typeof lineageOf>, Option.Option<LocaleLineage>>>;
