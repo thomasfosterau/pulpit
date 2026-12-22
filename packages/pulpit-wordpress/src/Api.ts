@@ -388,7 +388,8 @@ export interface BoundPostType<R> {
  *: `mime_type` from its `mediaType`, `media_type` from that
  * type's top level (`application` for one WordPress doesn't name),
  * `filesize` from `byteSize`, `source_url` from `fileUrl`
- * (empty while the bytes are pending or the store serves no URL), and
+ * (empty while the bytes are pending, for an active type such as SVG, or
+ * when the store serves no URL), and
  * `bytesPending` carried over, so a pending file reads as missing. The
  * caption, description, alt text and any further `media_details` (an image's
  * width and height) are the application's.

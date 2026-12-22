@@ -121,6 +121,29 @@ export const imageExtractor: MetadataExtractor<never, never> = {
     }),
 };
 
+/**
+ * The media type of a file, read from its first bytes, for the file writes'
+ * `identify`: what is stored is then what the bytes are, not what the client
+ * claims. None for bytes effect-media doesn't know, HTML and plain text
+ * among them, which the kernel stores as `application/octet-stream`. An SVG
+ * is identified as one, and the kernel's `fileUrl` gives it no address by
+ * default.
+ *
+ * @example
+ * ```ts
+ * import { deepStrictEqual } from "node:assert";
+ * import * as Option from "effect/Option";
+ * import { identifyMediaType } from "@thomasfosterau/pulpit-media/Uploads";
+ *
+ * const html = new TextEncoder().encode("<!doctype html><script>alert(1)</script>");
+ * deepStrictEqual(identifyMediaType(html), Option.none());
+ * ```
+ *
+ * @since 0.5.0
+ */
+export const identifyMediaType = (bytes: Uint8Array): Option.Option<string> =>
+  MediaType.sniff(bytes);
+
 // ── The stored bytes ──────────────────────────────────────────────────
 
 /**

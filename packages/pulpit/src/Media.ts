@@ -497,14 +497,15 @@ export interface NodeRef {
  * The reference index the application supplies: which nodes' versions
  * reference a content hash (a `file_versions.content_hash` index, or the
  * file-usage edges). It applies no policy; the gate re-reads each node
- * through its own leaf. At most `limit` refs, any order.
+ * through its own leaf. Each node once, however many of its versions hold
+ * the hash, in one stable order: at most `limit` of those after `after`.
  *
  * @since 0.2.0
  */
 export interface MediaReferences<E, R> {
   readonly referencing: (
     contentHash: ContentHash,
-    limit: number,
+    page: { readonly after: Option.Option<NodeRef>; readonly limit: number },
   ) => Effect.Effect<ReadonlyArray<NodeRef>, E, R>;
 }
 
@@ -547,12 +548,27 @@ export interface RenditionTransform<A, E, R> {
 }
 
 /**
- * A rendition request: the bytes' hash, the width asked for, and the
- * request's `Accept` header.
+ * Where a reader found an image: the node whose resource named its hash.
+ *
+ * @since 0.5.0
+ */
+export interface FoundOn {
+  /**
+   * Checked before the reference index, so a node the reader can see always
+   * opens its own bytes. It only ever opens the gate, never closes it.
+   */
+  readonly node?: NodeRef;
+}
+
+/**
+ * A rendition request: the bytes' hash, the width asked for, the request's
+ * `Accept` header, and the node the image was found on. Name the node in the
+ * image's URL: without it, bytes that more than 10,000 unreadable nodes also
+ * reference may answer not-found.
  *
  * @since 0.2.0
  */
-export interface RenditionRequest {
+export interface RenditionRequest extends FoundOn {
   readonly contentHash: string;
   readonly width: number;
   /** The request's `Accept` header; omitted, no header. */
@@ -572,7 +588,7 @@ export interface RenditionOps<A, E, R, TE = E, TR = R> {
    * them confirmed (not `bytesPending`): the gate alone, for a route that
    * serves the original. Never fails but with the stores' `E`.
    */
-  readonly readable: (contentHash: string) => Effect.Effect<boolean, E, R>;
+  readonly readable: (contentHash: string, found?: FoundOn) => Effect.Effect<boolean, E, R>;
   /**
    * The rendition at the request's width bucket and negotiated format,
    * through the transform, once the gate has passed; {@link RenditionNotFound}
@@ -588,6 +604,9 @@ export interface RenditionOps<A, E, R, TE = E, TR = R> {
 }
 
 const isContentHash = Schema.is(ContentHash);
+
+/** The most index pages one request reads: the bound on its work. */
+const MAX_REFERENCE_PAGES = 10;
 
 /**
  * Bind a media family's renditions: the bucket and format policy (checked
@@ -610,9 +629,11 @@ export const defineRenditions = <Resource, A, E, R, TE = E, TR = R>(definition: 
   const policy = checkPolicy(definition.policy);
   const { references, leaves, transform } = definition;
 
-  const readable = Effect.fn("renditions.readable")(function* (contentHash: string) {
-    if (!isContentHash(contentHash)) return false;
-    const refs = yield* references.referencing(contentHash, MAX_PAGE_LIMIT);
+  /** Whether the viewer can read one of `refs`, and it points at these bytes, confirmed. */
+  const opens = Effect.fnUntraced(function* (
+    contentHash: ContentHash,
+    refs: ReadonlyArray<NodeRef>,
+  ) {
     const checks = Arr.map(leaves, (leaf) => {
       const ids = Arr.dedupe(
         Arr.map(
@@ -634,8 +655,30 @@ export const defineRenditions = <Resource, A, E, R, TE = E, TR = R>(definition: 
     return Arr.some(yield* Effect.all(checks, { concurrency: "unbounded" }), P.isTruthy);
   });
 
+  /** Whether a node in the index's next `pages` pages after `after` opens these bytes. */
+  const anyOpens = (
+    contentHash: ContentHash,
+    after: Option.Option<NodeRef>,
+    pages: number,
+  ): Effect.Effect<boolean, E, R> =>
+    Effect.gen(function* () {
+      const refs = yield* references.referencing(contentHash, { after, limit: MAX_PAGE_LIMIT });
+      if (yield* opens(contentHash, refs)) return true;
+      if (pages === 1 || refs.length < MAX_PAGE_LIMIT) return false;
+      return yield* anyOpens(contentHash, Arr.last(refs), pages - 1);
+    });
+
+  const readable = Effect.fn("renditions.readable")(function* (
+    contentHash: string,
+    found?: FoundOn,
+  ) {
+    if (!isContentHash(contentHash)) return false;
+    if (found?.node !== undefined && (yield* opens(contentHash, [found.node]))) return true;
+    return yield* anyOpens(contentHash, Option.none(), MAX_REFERENCE_PAGES);
+  });
+
   const serve = Effect.fn("renditions.serve")(function* (request: RenditionRequest) {
-    if (!isContentHash(request.contentHash) || !(yield* readable(request.contentHash))) {
+    if (!isContentHash(request.contentHash) || !(yield* readable(request.contentHash, request))) {
       return yield* new RenditionNotFound({ contentHash: request.contentHash });
     }
     const width = renditionWidth(policy.widths, request.width);

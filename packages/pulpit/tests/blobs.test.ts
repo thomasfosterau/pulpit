@@ -8,6 +8,10 @@
  *   no URL, and `confirmBytes` finishes it; a confirmation never lands over
  *   a later version; `restoreVersion` restores the reference to old bytes,
  *   which are still there.
+ * - The media type: identified from the bytes, else octet-stream, else the
+ *   client's claim only under `trustDeclaredType`; no URL for an active type.
+ * - Direct uploads: the hash comes from the staged bytes, so bytes under a
+ *   hash they don't have are never confirmed, nor bytes swapped after hashing.
  * - The usage index's ends.
  *
  * @module tests/blobs
@@ -23,15 +27,20 @@ import * as R from "effect/Record";
 import {
   blobKey,
   ContentHash,
+  defineDirectUploads,
   defineFileWrites,
   fileResourceFields,
   fileUrl,
   fileUsageEnds,
   sha256Hex,
+  isActiveMediaType,
+  type BlobStore,
   type FileWrite,
+  type MediaTypePolicy,
 } from "../src/Blobs.ts";
 import { defineSubtype, ownedAccess, type LeafRow } from "../src/Subtype.ts";
 import {
+  makeInMemoryBlobStaging,
   makeInMemoryBlobStore,
   makeInMemoryVersionChain,
   makeInMemoryFollowers,
@@ -72,7 +81,7 @@ const uploadOf = (text: string) => ({
   filename: "a.txt",
 });
 
-const images = () => {
+const images = (policy: MediaTypePolicy = { trustDeclaredType: true }) => {
   const chain = makeInMemoryVersionChain("images");
   const leaves = makeInMemoryLeafStore(chain, {
     columns: ["visibility", "contentHash", "byteSize", "mediaType", "filename", "bytesPending"],
@@ -90,7 +99,10 @@ const images = () => {
   });
   const blobs = makeInMemoryBlobStore();
   const log: Array<string> = [];
+  const transact = <A, E2>(effect: Effect.Effect<A, E2>) =>
+    Effect.tap(effect, () => Effect.sync(() => log.push("commit")));
   const files = defineFileWrites({
+    ...policy,
     leaf,
     blobs: {
       ...blobs,
@@ -100,9 +112,9 @@ const images = () => {
           blobs.put(key, bytes, head),
         ),
     },
-    transact: (effect) => Effect.tap(effect, () => Effect.sync(() => log.push("commit"))),
+    transact,
   });
-  return { chain, leaf, blobs, files, log, upload: uploadOf };
+  return { chain, leaf, blobs, files, log, transact, upload: uploadOf };
 };
 
 describe("defineFileWrites — the commit-ordered write", () => {
@@ -168,7 +180,7 @@ describe("defineFileWrites — the commit-ordered write", () => {
         });
         expect(written).toMatchObject({ version: 0n, bytesPending: true });
         expect(chain.rows()).toHaveLength(1);
-        const head = { contentHash: ABC, bytesPending: true };
+        const head = { contentHash: ABC, mediaType: "text/plain", bytesPending: true };
         expect(fileUrl(head, blobs)).toEqual(Option.none());
         // Nothing is there yet: confirming writes nothing.
         expect(yield* files.confirmBytes({ id: written.id, version: 0n, contentHash: ABC })).toBe(
@@ -181,7 +193,7 @@ describe("defineFileWrites — the commit-ordered write", () => {
           false,
         );
         expect(chain.rows().at(-1)?.state["bytesPending"]).toBe(false);
-        expect(fileUrl({ contentHash: ABC, bytesPending: false }, blobs)).toEqual(
+        expect(fileUrl({ ...head, bytesPending: false }, blobs)).toEqual(
           Option.some(`memory://sha256/${ABC}`),
         );
       }),
@@ -227,6 +239,210 @@ describe("defineFileWrites — the commit-ordered write", () => {
         files.replace({ id: first.id, upload: upload("xyz"), expectedVersion: 0n }),
       );
       expect(exit._tag).toBe("Failure");
+    }),
+  );
+});
+
+const HTML = "<!doctype html><script>alert(1)</script>";
+const identifyPng = (bytes: Uint8Array) =>
+  bytes[0] === 0x89 ? Option.some("image/png") : Option.none<string>();
+
+describe("the stored media type", () => {
+  it.effect.each([
+    { label: "HTML claimed as an image", claim: "image/png", policy: {} },
+    { label: "HTML claimed as itself", claim: "text/html", policy: {} },
+    {
+      label: "HTML a family's identifier can't name",
+      claim: "text/html",
+      policy: { identify: identifyPng },
+    },
+  ])("$label is stored as octet-stream", ({ claim, policy }) =>
+    Effect.gen(function* () {
+      const { chain, blobs, files } = images(policy);
+      const written = yield* files.create({
+        id: Option.none(),
+        state: {},
+        upload: { bytes: bytesOf(HTML), mediaType: claim, filename: "x.png" },
+      });
+      expect(chain.rows().at(-1)?.state["mediaType"]).toBe("application/octet-stream");
+      const stored = yield* blobs.head(blobKey(written.contentHash));
+      expect(Option.map(stored, (head) => head.mediaType)).toEqual(
+        Option.some("application/octet-stream"),
+      );
+    }),
+  );
+
+  it.effect("what the bytes are beats the claim, trusted or not", () =>
+    Effect.gen(function* () {
+      const { chain, files } = images({ identify: identifyPng, trustDeclaredType: true });
+      yield* files.create({
+        id: Option.none(),
+        state: {},
+        upload: { bytes: Uint8Array.of(0x89, 1), mediaType: "text/html", filename: "x" },
+      });
+      expect(chain.rows().at(-1)?.state["mediaType"]).toBe("image/png");
+    }),
+  );
+
+  it.effect("bytes already stored under an active type are recorded under it, so get no URL", () =>
+    Effect.gen(function* () {
+      const { chain, blobs, files } = images({});
+      const contentHash = yield* sha256Hex(bytesOf(HTML));
+      yield* blobs.put(blobKey(contentHash), bytesOf(HTML), {
+        byteSize: HTML.length,
+        mediaType: "text/html",
+      });
+      yield* files.create({ id: Option.none(), state: {}, upload: uploadOf(HTML) });
+      expect(chain.rows().at(-1)?.state["mediaType"]).toBe("text/html");
+      const file = { contentHash, mediaType: "text/html", bytesPending: false };
+      expect(fileUrl(file, blobs)).toEqual(Option.none());
+      expect(Option.isSome(fileUrl(file, blobs, { serveActive: true }))).toBe(true);
+    }),
+  );
+
+  it.each([
+    ["text/html", true],
+    [" Text/HTML ; charset=utf-8", true],
+    ["image/svg+xml", true],
+    ["application/xhtml+xml", true],
+    ["application/xml", true],
+    ["text/javascript", true],
+    ["text/html,image/png", true],
+    ["", true],
+    ["image/png", false],
+    ["text/plain", false],
+    ["application/pdf", false],
+    ["application/octet-stream", false],
+  ])("isActiveMediaType(%j) is %j", (mediaType, active) => {
+    expect(isActiveMediaType(mediaType)).toBe(active);
+  });
+});
+
+describe("confirmBytes — the bytes must be the version's", () => {
+  it.effect.each([{ checksum: true }, { checksum: false }])(
+    "never confirms other bytes at the key (store reports a checksum: $checksum)",
+    ({ checksum }) =>
+      Effect.gen(function* () {
+        const { chain, leaf, blobs, transact } = images();
+        const store: BlobStore<Effect.Error<ReturnType<typeof blobs.put>>, never> = {
+          ...blobs,
+          head: (key) =>
+            Effect.gen(function* () {
+              const head = yield* blobs.head(key);
+              const bytes = yield* blobs.get(key);
+              if (!checksum || Option.isNone(head) || Option.isNone(bytes)) return head;
+              const contentHash = Option.some(yield* sha256Hex(bytes.value));
+              return Option.some({ ...head.value, contentHash });
+            }),
+        };
+        const files = defineFileWrites({ leaf, blobs: store, transact });
+        blobs.failNextPut();
+        const { id, version } = yield* files.create({
+          id: Option.none(),
+          state: {},
+          upload: uploadOf("abc"),
+        });
+        const confirm = files.confirmBytes({ id, version, contentHash: ABC });
+        const head = { byteSize: 3, mediaType: "text/plain" };
+        yield* blobs.put(blobKey(ABC), bytesOf("xyz"), head);
+        expect(yield* confirm).toBe(true);
+        expect(chain.rows()).toHaveLength(1);
+        yield* blobs.put(blobKey(ABC), bytesOf("abc"), head);
+        expect(yield* confirm).toBe(false);
+      }),
+  );
+});
+
+const direct = (options?: { readonly checksums?: true }) => {
+  const base = images({ identify: identifyPng });
+  const { leaf, blobs, transact } = base;
+  const staging = makeInMemoryBlobStaging(blobs, options);
+  const definition = { leaf, blobs, transact, identify: identifyPng };
+  const uploads = defineDirectUploads({ ...definition, staging });
+  /** Begin an upload and send `bytes` to it. */
+  const send = (bytes: Uint8Array) =>
+    Effect.map(
+      uploads.begin({ byteSize: bytes.byteLength, mediaType: "text/html" }),
+      ({ uploadId }) => {
+        staging.receive(uploadId, bytes);
+        return { uploadId, mediaType: "text/html", filename: "x" };
+      },
+    );
+  return { ...base, definition, staging, uploads, send };
+};
+
+describe("defineDirectUploads", () => {
+  it.effect.each([
+    { label: "with store checksums", options: { checksums: true as const } },
+    { label: "without", options: {} },
+  ])("$label: stores and confirms the staged bytes under their own hash and type", ({ options }) =>
+    Effect.gen(function* () {
+      const { chain, blobs, uploads, send } = direct(options);
+      const png = Uint8Array.of(0x89, 1, 2);
+      const written = yield* uploads.create({
+        id: Option.none(),
+        state: { visibility: "public" },
+        staged: yield* send(png),
+      });
+      expect(written).toMatchObject({
+        version: 1n,
+        contentHash: yield* sha256Hex(png),
+        bytesPending: false,
+      });
+      expect(chain.rows().at(-1)?.state).toMatchObject({ byteSize: 3, mediaType: "image/png" });
+      expect(yield* blobs.get(blobKey(written.contentHash))).toEqual(Option.some(png));
+
+      const replaced = yield* uploads.replace({
+        id: written.id,
+        expectedVersion: written.version,
+        staged: yield* send(bytesOf(HTML)),
+      });
+      expect(replaced.contentHash).toBe(yield* sha256Hex(bytesOf(HTML)));
+      expect(chain.rows().at(-1)?.state["mediaType"]).toBe("application/octet-stream");
+    }),
+  );
+
+  it.effect("bytes swapped after they were hashed are never stored or confirmed", () =>
+    Effect.gen(function* () {
+      const { chain, blobs, definition, staging, send } = direct({ checksums: true });
+      const staged = yield* send(bytesOf("abc"));
+      const uploads = defineDirectUploads({
+        ...definition,
+        staging,
+        // The client's address is still live, and it writes again before the copy.
+        transact: (effect) =>
+          Effect.tap(effect, () =>
+            Effect.sync(() => staging.receive(staged.uploadId, bytesOf("xyz"))),
+          ),
+      });
+      const written = yield* uploads.create({ id: Option.none(), state: {}, staged });
+      expect(written).toMatchObject({ contentHash: ABC, bytesPending: true });
+      expect(chain.rows()).toHaveLength(1);
+      expect(HashMap.size(blobs.objects())).toBe(0);
+    }),
+  );
+
+  it.effect("an upload that hasn't arrived writes nothing", () =>
+    Effect.gen(function* () {
+      const { chain, uploads } = direct();
+      const { uploadId } = yield* uploads.begin({ byteSize: 3, mediaType: "text/plain" });
+      const staged = { uploadId, mediaType: "text/plain", filename: "x" };
+      const created = yield* Effect.flip(uploads.create({ id: Option.none(), state: {}, staged }));
+      expect(created._tag).toBe("UploadNotFound");
+      expect((yield* Effect.flip(uploads.read(staged)))._tag).toBe("UploadNotFound");
+      expect(chain.rows()).toEqual([]);
+    }),
+  );
+
+  it.effect("read gives a pipeline the bytes as an upload", () =>
+    Effect.gen(function* () {
+      const { uploads, send } = direct();
+      const staged = yield* send(bytesOf("abc"));
+      expect(yield* uploads.read(staged)).toEqual({
+        bytes: bytesOf("abc"),
+        mediaType: "text/html",
+        filename: "x",
+      });
     }),
   );
 });

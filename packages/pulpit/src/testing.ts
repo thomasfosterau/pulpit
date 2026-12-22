@@ -74,7 +74,13 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { columnLeaf } from "./internal/column-leaf.ts";
 import * as Leaf from "./Leaf.ts";
-import { sha256Hex, type BlobHead, type BlobStore } from "./Blobs.ts";
+import {
+  sha256Hex,
+  type BlobHead,
+  type BlobStaging,
+  type BlobStore,
+  type ContentHash,
+} from "./Blobs.ts";
 import type { Contribution, ContributionReview, ContributionStore } from "./Contributions.ts";
 import type { BudgetCounter, BudgetRequest, WriteCountStore } from "./Budgets.ts";
 import { canonicalText, type DocumentHash, type DocumentStore } from "./Documents.ts";
@@ -2174,8 +2180,8 @@ export interface InMemoryBlobStore extends BlobStore<InMemoryBlobFailure, never>
 
 /**
  * An in-memory {@link BlobStore}: the seam's contract (docs/seams.md →
- * `BlobStore`). `publicUrl` is `memory://<key>`; there is no signed upload
- * URL. `failNextPut` simulates the byte write failing after the commit. In
+ * `BlobStore`). `publicUrl` is `memory://<key>`; `head` reports no checksum.
+ * `failNextPut` simulates the byte write failing after the commit. In
  * memory only; not for production.
  *
  * @since 0.1.0
@@ -2196,16 +2202,85 @@ export const makeInMemoryBlobStore = (): InMemoryBlobStore => {
     get: (key) =>
       Effect.sync(() => Option.map(HashMap.get(objects, key), (object) => object.bytes)),
     head: (key) =>
-      Effect.sync(() => Option.map(HashMap.get(objects, key), (object) => object.head)),
+      Effect.sync(() =>
+        Option.map(HashMap.get(objects, key), (object) => ({
+          ...object.head,
+          contentHash: Option.none(),
+        })),
+      ),
     delete: (key) =>
       Effect.sync(() => {
         objects = HashMap.remove(objects, key);
       }),
     publicUrl: (key) => Option.some(`memory://${key}`),
-    signedUploadUrl: Option.none(),
     objects: () => objects,
     failNextPut: () => {
       failing = true;
+    },
+  };
+};
+
+/**
+ * An in-memory {@link BlobStaging}, plus the client's side of an upload. In
+ * memory only; not for production.
+ *
+ * @since 0.5.0
+ */
+export interface InMemoryBlobStaging extends BlobStaging<InMemoryBlobFailure, never> {
+  /** The client sends `bytes` to the address `begin` signed; again to overwrite them. */
+  readonly receive: (uploadId: string, bytes: Uint8Array) => void;
+}
+
+/**
+ * An in-memory {@link BlobStaging} over `blobs` (docs/seams.md →
+ * `BlobStaging`). With `checksums` it reports the SHA-256 of what it holds,
+ * as S3 can; omitted, it reports none. Ids are sequential, so never use it
+ * where they must be unguessable. In memory only; not for production.
+ *
+ * @since 0.5.0
+ */
+export const makeInMemoryBlobStaging = (
+  blobs: BlobStore<InMemoryBlobFailure, never>,
+  options?: { readonly checksums?: true },
+): InMemoryBlobStaging => {
+  let staged = HashMap.empty<string, { readonly bytes: Uint8Array; readonly revision: string }>();
+  let minted = 0;
+  let received = 0;
+  const checksum = (bytes: Uint8Array): Effect.Effect<Option.Option<ContentHash>> =>
+    options?.checksums === true ? Effect.asSome(sha256Hex(bytes)) : Effect.succeedNone;
+  return {
+    begin: () =>
+      Effect.sync(() => {
+        minted += 1;
+        const uploadId = `upload-${minted}`;
+        return { uploadId, url: `memory://staging/${uploadId}` };
+      }),
+    head: (uploadId) =>
+      Option.match(HashMap.get(staged, uploadId), {
+        onNone: () => Effect.succeedNone,
+        onSome: ({ bytes, revision }) =>
+          Effect.map(checksum(bytes), (contentHash) =>
+            Option.some({ byteSize: bytes.byteLength, contentHash, revision }),
+          ),
+      }),
+    get: (uploadId, maxBytes) =>
+      Effect.sync(() =>
+        Option.map(HashMap.get(staged, uploadId), ({ bytes }) => bytes.slice(0, maxBytes)),
+      ),
+    promote: ({ uploadId, revision }, key, head) =>
+      Option.match(
+        Option.filter(HashMap.get(staged, uploadId), (object) => object.revision === revision),
+        {
+          onNone: () => Effect.succeed(false),
+          onSome: ({ bytes }) => Effect.as(blobs.put(key, bytes, head), true),
+        },
+      ),
+    receive: (uploadId, bytes) => {
+      received += 1;
+      staged = HashMap.set(staged, uploadId, {
+        bytes: Uint8Array.from(bytes),
+        revision: `r${received}`,
+      });
     },
   };
 };
@@ -2225,9 +2300,11 @@ export interface InMemoryMediaReferences extends MediaReferences<never, never> {
   readonly removeNode: (ref: NodeRef) => void;
 }
 
+const sameNode = (a: NodeRef, b: NodeRef) => a.type === b.type && a.id === b.id;
+
 /**
  * An in-memory `MediaReferences` (docs/seams.md → `MediaReferences`): the
- * nodes recorded against each content hash, at most `limit` of them, in
+ * distinct nodes recorded against each content hash, a page at a time, in
  * insertion order. In memory only; not for production.
  *
  * @since 0.2.0
@@ -2235,21 +2312,26 @@ export interface InMemoryMediaReferences extends MediaReferences<never, never> {
 export const makeInMemoryMediaReferences = (): InMemoryMediaReferences => {
   let refs: ReadonlyArray<{ readonly contentHash: string; readonly ref: NodeRef }> = [];
   return {
-    referencing: (contentHash, limit) =>
-      Effect.sync(() =>
-        Arr.take(
+    referencing: (contentHash, { after, limit }) =>
+      Effect.sync(() => {
+        const nodes = Arr.dedupeWith(
           Arr.map(
             Arr.filter(refs, (entry) => entry.contentHash === contentHash),
             (entry) => entry.ref,
           ),
-          Math.max(0, limit),
-        ),
-      ),
+          sameNode,
+        );
+        const start = Option.match(after, {
+          onNone: () => 0,
+          onSome: (last) => nodes.findIndex((ref) => sameNode(ref, last)) + 1,
+        });
+        return Arr.take(Arr.drop(nodes, start), Math.max(0, limit));
+      }),
     add: (contentHash, ref) => {
       refs = [...refs, { contentHash, ref }];
     },
     removeNode: (ref) => {
-      refs = Arr.filter(refs, (entry) => entry.ref.type !== ref.type || entry.ref.id !== ref.id);
+      refs = Arr.filter(refs, (entry) => !sameNode(entry.ref, ref));
     },
   };
 };

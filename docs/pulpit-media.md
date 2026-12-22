@@ -14,11 +14,17 @@ import * as Limits from "@thomasfosterau/effect-media/Limits";
 import { defineFileWrites } from "@thomasfosterau/pulpit/Blobs";
 import { defineMediaUploads, defineRenditions } from "@thomasfosterau/pulpit/Media";
 import { imageRenditions } from "@thomasfosterau/pulpit-media/Renditions";
-import { imageExtractor, withoutLocation } from "@thomasfosterau/pulpit-media/Uploads";
+import {
+  identifyMediaType,
+  imageExtractor,
+  withoutLocation,
+} from "@thomasfosterau/pulpit-media/Uploads";
 import * as Effect from "effect/Effect";
 
 const uploads = defineMediaUploads({
-  files: withoutLocation(defineFileWrites({ leaf: imageOps, blobs: r2, transact })),
+  files: withoutLocation(
+    defineFileWrites({ leaf: imageOps, blobs: r2, transact, identify: identifyMediaType }),
+  ),
   extractor: imageExtractor,
 });
 const renditions = defineRenditions({
@@ -38,7 +44,8 @@ const serve = renditions.serve({ contentHash, width: 500, accept }).pipe(
 
 `imageExtractor` reads the upload's own bytes and never fails.
 
-- **The kind comes from the bytes.** A file that only claims to be an image is `other`. Audio and video effect-media can't identify keep the kind the client claimed. The stored `mediaType` is still the client's, so don't serve an original inline on the strength of it.
+- **The kind comes from the bytes.** A file that only claims to be an image is `other`. Audio and video effect-media can't identify keep the kind the client claimed.
+- **`identifyMediaType` does the same for the stored `mediaType`**: give it to `defineFileWrites` as `identify`. Bytes it doesn't know are stored as `application/octet-stream`, and an SVG gets no `fileUrl` by default. Without it every file is stored as `application/octet-stream`.
 - **`width` and `height` are the displayed size**, turned by the EXIF orientation, or by the rotation an AVIF or HEIF file carries, as an `<img>`'s attributes need. BMP, JPEG XL, SVG and TIFF give none.
 - **`exif`** is the capture time (with its offset when the camera wrote one), the camera, the lens, the orientation and the location. `defineMediaUploads` drops the location unless `keepLocation` is set.
 
