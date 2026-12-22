@@ -75,18 +75,14 @@ const deleteLevelRow = (id: string, version: bigint) =>
 versionChainConformance(
   {
     type: articles.type,
-    make: () =>
-      Effect.runPromise(
-        Effect.as(exec(truncate), {
-          chain: articleChain,
-          dropState: (id, version) => Effect.runPromise(exec(deleteLevelRow(id, version))),
-          raceNextAppend: (id) =>
-            Effect.runPromise(exec(withDb((db) => db.insert(race).values({ id })))),
-        }),
-      ),
-    run: (effect) => Effect.runPromiseExit(run(effect)),
+    make: Effect.as(exec(truncate), {
+      chain: articleChain,
+      dropState: (id, version) => Effect.asVoid(exec(deleteLevelRow(id, version))),
+      raceNextAppend: (id) => Effect.asVoid(exec(withDb((db) => db.insert(race).values({ id })))),
+    }),
+    run,
   },
-  { describe, it, expect },
+  { describe, it: it.live },
 );
 
 describe("a typed leaf over the database — beyond the conformance suite", () => {

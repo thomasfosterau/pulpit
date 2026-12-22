@@ -171,18 +171,15 @@ export default defineConfig({
           "effect/avoid-ts-ignore": "off",
         },
       },
-      // Three runtime boundaries `effect-run-in-body` asks for ("entrypoint/test
+      // Two runtime boundaries `effect-run-in-body` asks for ("entrypoint/test
       // harness") that `@effect/vitest`'s `it.effect` can't stand in for:
-      // vitest's global setup, which runs before any test; the suites'
+      // vitest's global setup, which runs before any test; and the suites'
       // database fixture, which boots PGlite once per worker and hands
-      // vitest's Promise hooks their runners; and the database runs of the
-      // kernel's `versionChainConformance`, whose harness takes Promises.
+      // vitest's Promise hooks their runners.
       {
         files: [
           "packages/pulpit-pg/tests/integration/global-setup.ts",
           "packages/pulpit-pg/tests/fixtures/database.ts",
-          "packages/pulpit-pg/tests/database/leaf.test.ts",
-          "packages/pulpit-pg/tests/database/version-chain.test.ts",
         ],
         rules: {
           "effect/effect-run-in-body": "off",
@@ -226,6 +223,26 @@ export default defineConfig({
           "tests/dist-consumer/src/wordpress.ts",
         ],
         rules: {
+          "effecttsgo/unstable-api-usage": "off",
+        },
+      },
+      // The typed leaf's database suite provides its ports to each operation
+      // over the fixture's client, so each commits in a transaction of its own.
+      {
+        files: ["packages/pulpit-pg/tests/database/leaf.test.ts"],
+        rules: {
+          "effecttsgo/strict-effect-provide": "off",
+        },
+      },
+      // Node ids come from `effect/crypto`'s `SecureRandom`, which the pinned
+      // Effect marks unstable as a whole. Its Web Crypto layer is provided
+      // where the id is minted, so that the source of an id's bytes never
+      // reaches the `R` of the operations that mint one; it holds no resource
+      // whose lifetime the inner provide could cut short.
+      {
+        files: ["packages/pulpit/src/internal/node-id.ts"],
+        rules: {
+          "effecttsgo/strict-effect-provide": "off",
           "effecttsgo/unstable-api-usage": "off",
         },
       },

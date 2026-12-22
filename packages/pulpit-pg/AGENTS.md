@@ -12,6 +12,7 @@ The kernel's tree-bound seams over the tables and views `@thomasfosterau/effect-
 ## Invariants
 
 - **Errors map one to one** to the kernel's classes of the same name; `BrokenChain` stays a defect. Merging or renaming one changes the wire's 404 / 409 / 412.
+- **A row that fails its own schema is a defect** (`Effect.orDie`), never a typed error in a store's `E`: the database and the code disagree (drift, a broken migration), which no caller can recover from. The same goes for a value the store fails to encode, and for `encodeBody` in `pulpit-wordpress`.
 - **SQL `NULL` is converted at the kernel's edge.** effect-orm reads and writes it as `Option`; the kernel's `ColumnValue` spells it `null`. Rows and states cross through `src/internal/nulls.ts` and nowhere else.
 - **`purge` is the only delete of version rows**: one identity-row delete scoped to the leaf's `type`, cascading through every level.
 - **The SQL filter and the kernel's `evaluate` never disagree**; a node over a column the view lacks is `false`. The database suite checks both against `makeInMemoryLeafStore`.
