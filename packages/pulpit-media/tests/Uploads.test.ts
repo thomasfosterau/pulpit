@@ -12,13 +12,13 @@
 import { layer } from "@effect/vitest";
 import * as WasmNode from "@thomasfosterau/effect-media-wasm/WasmNode";
 import * as Exif from "@thomasfosterau/effect-media/Exif";
-import { blobKey, type Upload } from "@thomasfosterau/pulpit/Blobs";
+import { blobKey, isActiveMediaType, type Upload } from "@thomasfosterau/pulpit/Blobs";
 import { defineMediaUploads } from "@thomasfosterau/pulpit/Media";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import { expect } from "vite-plus/test";
-import { imageExtractor, withoutLocation } from "../src/Uploads.ts";
+import { identifyMediaType, imageExtractor, withoutLocation } from "../src/Uploads.ts";
 import { blank, cameraExif, imageLeaf, photo } from "./fixtures/images.ts";
 
 const upload = (bytes: Uint8Array, mediaType = "image/jpeg"): Upload => ({
@@ -86,6 +86,21 @@ layer(WasmNode.layer)("imageExtractor", (it) => {
     Effect.gen(function* () {
       const bytes = yield* blank(4, 4, "png");
       expect((yield* imageExtractor.extract(upload(bytes, "video/mp4"))).kind).toBe("image");
+    }),
+  );
+});
+
+layer(WasmNode.layer)("identifyMediaType", (it) => {
+  it.effect("names a file from its first bytes, and never gives a page an inert type", () =>
+    Effect.gen(function* () {
+      const png = yield* blank(4, 4, "png");
+      expect(identifyMediaType(png)).toEqual(Option.some("image/png"));
+      const svg = ascii('<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>');
+      expect(identifyMediaType(svg)).toEqual(Option.some("image/svg+xml"));
+      expect(identifyMediaType(ascii("<!doctype html><script></script>"))).toEqual(Option.none());
+      // A page that holds an SVG may be named as one, which is active too.
+      const page = identifyMediaType(ascii("<!doctype html><svg></svg><script></script>"));
+      expect(Option.exists(page, (type) => !isActiveMediaType(type))).toBe(false);
     }),
   );
 });

@@ -40,6 +40,7 @@ import {
   mediaResourceFields,
   renditionFormat,
   renditionWidth,
+  type FoundOn,
   type MediaMetadata,
   type RenditionPolicy,
 } from "../src/Media.ts";
@@ -512,6 +513,45 @@ describe("defineRenditions", () => {
       const { contentHash } = yield* image("x", "private");
       references.add(contentHash, { type: "posts", id: "p-1" });
       expect(yield* tagOf(serve(stranger, contentHash))).toEqual(Option.some("RenditionNotFound"));
+    }),
+  );
+
+  it.effect("a public image renders however many private nodes reference its bytes", () =>
+    Effect.gen(function* () {
+      const { image, ops, references, as } = renditions();
+      const { id, contentHash } = yield* image("busy", "public");
+      const node = { type: "images", id };
+      references.removeNode(node);
+      const hide = (from: number, to: number) =>
+        Arr.forEach(Arr.range(from, to), (index) =>
+          references.add(contentHash, { type: "images", id: `hidden-${index}` }),
+        );
+      const serve = (found: FoundOn) =>
+        tagOf(as(anonymous, ops.serve({ contentHash, width: 100, ...found })));
+
+      // Beyond the first page of the index: found by paging on.
+      hide(1, 1500);
+      references.add(contentHash, node);
+      expect(yield* serve({})).toEqual(Option.none());
+
+      // Beyond the bound on one request's work: found by the node the image was on.
+      references.removeNode(node);
+      hide(1501, 10_000);
+      references.add(contentHash, node);
+      expect(yield* serve({})).toEqual(Option.some("RenditionNotFound"));
+      expect(yield* serve({ node })).toEqual(Option.none());
+    }),
+  );
+
+  it.effect("naming a node opens nothing it doesn't show the viewer", () =>
+    Effect.gen(function* () {
+      const { image, ops, as } = renditions();
+      const hidden = yield* image("secret", "private");
+      const open = yield* image("other", "public");
+      const readable = (id: string) =>
+        as(anonymous, ops.readable(hidden.contentHash, { node: { type: "images", id } }));
+      expect(yield* readable(hidden.id)).toBe(false);
+      expect(yield* readable(open.id)).toBe(false);
     }),
   );
 

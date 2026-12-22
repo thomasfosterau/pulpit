@@ -199,21 +199,33 @@ Filled by the application over its object storage (R2 in gardeneria, S3 or a loc
 
 Method contract:
 
-- `put(key, bytes, head)` writes the object, with `head.mediaType` as its content type. It is idempotent: a key always holds the same bytes.
+- `put(key, bytes, head)` writes the object, with `head.mediaType` as its content type. It is idempotent: a key always holds the same bytes. It replaces an object already at the key.
 - `get` returns the bytes or none.
-- `head` returns `{ byteSize, mediaType }` or none, without reading the body.
+- `head` returns `{ byteSize, mediaType, contentHash }` or none, without reading the body. `contentHash` is a SHA-256 the store itself computed or verified against the bytes (S3's and R2's SHA-256 checksums), and none when it keeps none. Never return the hash from the key, or one a caller sent.
 - `delete` removes the object; only purge calls it.
-- `publicUrl(key)` is the URL a reader fetches, when the store serves one.
-- `signedUploadUrl`, when the store offers one, signs a direct client upload of `key`'s bytes. The node stays `bytesPending` until `confirmBytes` sees them.
+- `publicUrl(key)` is the URL a reader fetches, when the store serves one. A store that serves public addresses should send `X-Content-Type-Options: nosniff`, so a browser keeps to the stored type.
+
+Never sign a client upload to a `blobKey`: a client could then put other bytes under a hash that other nodes read. Direct uploads go to a [`BlobStaging`](#blobstaginge-r-the-staging-area).
 
 `E` is the store's own failure, and `R` whatever its client needs.
+
+## `BlobStaging<E, R>`: the staging area
+
+Filled by the application beside its `BlobStore`, only to use `defineDirectUploads`. Staged objects live under their own prefix (`staging/<uploadId>`) or in a bucket of their own, are never served, and expire: give the prefix a lifecycle rule of a day or so.
+
+Method contract:
+
+- `begin(head)` mints an `uploadId` that can't be guessed (it is all that names the upload later) and signs an address for it. Sign `head.byteSize` as the content length, so the client can't send more than it was allowed.
+- `head(uploadId)` returns `{ byteSize, contentHash, revision }` or none. `contentHash` is as for `BlobStore.head`; `revision` changes with every write to the object, as an ETag does.
+- `get(uploadId, maxBytes?)` returns the bytes, or only the first `maxBytes`, or none.
+- `promote({ uploadId, revision }, key, head)` copies the object to `key` in the byte store with `head.mediaType` as its content type, only if it is still at `revision` (S3's `x-amz-copy-source-if-match`). It returns `false` and copies nothing otherwise. The condition is what stops a client whose address is still live from swapping the bytes after they were checked. It is called only when `head` reported a `contentHash`, so a store that reports none can fail it.
 
 ## `MetadataExtractor<E, R>`, `MediaReferences<E, R>` and `RenditionTransform<A, E, R>`: the media seams
 
 `MetadataExtractor` and `RenditionTransform` are filled for images by [`@thomasfosterau/pulpit-media`](pulpit-media.md) over effect-media, or by the application; `MediaReferences` by the application.
 
 - `MetadataExtractor.extract(upload)` reads the upload's bytes (an EXIF parser, `ffprobe`, a media service's probe) and returns `MediaMetadata`: the `kind`, and each of `width`, `height`, `durationSeconds` and `exif` as an `Option`. It applies no policy; `defineMediaUploads` applies its `keepLocation` setting after it. A failure (its `E`) fails the upload before anything is written. It can't change the bytes that are stored: strip their own EXIF in the `files` it is declared beside, as pulpit-media's `withoutLocation` does.
-- `MediaReferences.referencing(contentHash, limit)` lists up to `limit` `{ type, id }` nodes whose versions reference the hash, in any order: an index on the file leaves' `content_hash` (`SELECT type, id FROM file_versions WHERE content_hash = $1 LIMIT $2`), or the file-usage edges. It applies no visibility: the gate re-reads each node through its own leaf, and a ref the reader can't see counts for nothing.
+- `MediaReferences.referencing(contentHash, { after, limit })` lists up to `limit` `{ type, id }` nodes whose versions reference the hash, each node once, in one stable order, starting after `after`: an index on the file leaves' `(content_hash, type, id)` (`SELECT DISTINCT type, id FROM file_versions WHERE content_hash = $1 AND (type, id) > ($2, $3) ORDER BY type, id LIMIT $4`, without the row comparison when `after` is none), or the file-usage edges. A page shorter than `limit` is the last. It applies no visibility: the gate re-reads each node through its own leaf, and a ref the reader can't see counts for nothing.
 - `RenditionTransform.render({ contentHash, width, format })` produces the variant (a URL, a response, bytes), keyed by all three so it can be cached immutably. It is called only after the gate has passed, with a width from the policy's buckets and a format from its list.
 
 ## `PathStore<E, R>`: the path table
@@ -425,8 +437,9 @@ deepStrictEqual(Effect.runSync(program).name, "Ferns");
 | `makeInMemoryEdgeStore({ ends, uniqueKey, now? })`, `InMemoryEdgeStore`, `InMemoryEdgeStoreOptions` | [`EdgeStore`](#edgestorerow-e-r-the-edge-table), with the unique key (`NULLS NOT DISTINCT`), the INNER JOIN of each end's view, and the window-column total. | `rows()` (every edge, hidden ones included), `raceNextInsert(winner)` (a concurrent writer). |
 | `makeInMemoryNodes(columns)`, `InMemoryNodes` | `EndpointView`, an end's view whose rows a test writes directly (an `InMemoryLeafStore` is one too). | `put(row)`. |
 | `makeInMemoryProposalStore({ chain, leaves })`, `InMemoryProposalStore` | [`ProposalStore`](#proposalstoree-r-the-proposal-table), reading each listing's head version from `chain` and its `targetOwnerId` from `leaves`' owner stamps; newest first, `id` descending on a tie. | `rows()` (every proposal as it now stands). |
-| `makeInMemoryBlobStore()`, `InMemoryBlobStore`, `InMemoryBlob`, `InMemoryBlobFailure` | [`BlobStore`](#blobstoree-r-the-byte-store), with `memory://<key>` URLs and no signed upload. | `objects()` (every stored object), `failNextPut()` (a byte write failing after the commit). |
-| `makeInMemoryMediaReferences()`, `InMemoryMediaReferences` | [`MediaReferences`](#metadataextractore-r-mediareferencese-r-and-renditiontransforma-e-r-the-media-seams), the refs recorded against each hash, in insertion order. | `add(contentHash, ref)`, `removeNode(ref)` (a purge). |
+| `makeInMemoryBlobStore()`, `InMemoryBlobStore`, `InMemoryBlob`, `InMemoryBlobFailure` | [`BlobStore`](#blobstoree-r-the-byte-store), with `memory://<key>` URLs and no checksums. | `objects()` (every stored object), `failNextPut()` (a byte write failing after the commit). |
+| `makeInMemoryBlobStaging(blobs, { checksums? })`, `InMemoryBlobStaging` | [`BlobStaging`](#blobstaginge-r-the-staging-area) over an in-memory blob store, reporting SHA-256 checksums only with `checksums`. | `receive(uploadId, bytes)` (the client's upload, or its overwrite). |
+| `makeInMemoryMediaReferences()`, `InMemoryMediaReferences` | [`MediaReferences`](#metadataextractore-r-mediareferencese-r-and-renditiontransforma-e-r-the-media-seams), the distinct nodes recorded against each hash, in insertion order. | `add(contentHash, ref)`, `removeNode(ref)` (a purge). |
 | `makeInMemoryPathStore()`, `InMemoryPathStore` | [`PathStore`](#pathstoree-r-the-path-table), one entry per path, with `claim`'s `PathTaken` and alias rules in one step. | `entries()` (every stored path and its entry). |
 | `makeInMemoryBudgetCounter()`, `InMemoryBudgetCounter` | An atomic [`BudgetCounter`](#budgetcountere-r-and-writecountstoree-r-the-write-budget-counter): it counts the spends it admitted in the window and records one only when it answers `true`. | `spends()` (every admitted spend). |
 | `makeInMemoryWriteCountStore()`, `InMemoryWriteCountStore`, `RecordedWrite` | [`WriteCountStore`](#budgetcountere-r-and-writecountstoree-r-the-write-budget-counter), counting the recorded writes at or after `since`; `lock` is a no-op, so this fake is not a concurrency guard. | `record(write)` (the row a write inserts). |

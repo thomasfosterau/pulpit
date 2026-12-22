@@ -20,10 +20,16 @@ The leaf, the byte store and the references index are the application's.
 import { defineFileWrites } from "@thomasfosterau/pulpit/Blobs";
 import { defineMediaUploads, defineRenditions } from "@thomasfosterau/pulpit/Media";
 import { imageRenditions } from "@thomasfosterau/pulpit-media/Renditions";
-import { imageExtractor, withoutLocation } from "@thomasfosterau/pulpit-media/Uploads";
+import {
+  identifyMediaType,
+  imageExtractor,
+  withoutLocation,
+} from "@thomasfosterau/pulpit-media/Uploads";
 
 const uploads = defineMediaUploads({
-  files: withoutLocation(defineFileWrites({ leaf: imageOps, blobs, transact })),
+  files: withoutLocation(
+    defineFileWrites({ leaf: imageOps, blobs, transact, identify: identifyMediaType }),
+  ),
   extractor: imageExtractor,
 });
 
@@ -42,7 +48,7 @@ Every module is a namespace on the root export (`import { Uploads } from "@thoma
 | Subpath | Contents |
 | --- | --- |
 | `.` | Every module below as a namespace (`Uploads`, `Renditions`). |
-| [`./Uploads`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-media.md#uploads) | `imageExtractor`, the `MetadataExtractor` over an upload's bytes, and `withoutLocation`, file writes that remove the location from them. |
+| [`./Uploads`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-media.md#uploads) | `imageExtractor`, the `MetadataExtractor` over an upload's bytes, `identifyMediaType` for the type a file is stored under, and `withoutLocation`, file writes that remove the location from them. |
 | [`./Renditions`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-media.md#renditions) | `imageRenditions`, the `RenditionTransform` over an effect-media backend. |
 
 ## License

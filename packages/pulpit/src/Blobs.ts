@@ -21,6 +21,11 @@
  *   and {@link fileUrl} gives no URL, so no reader is ever pointed at
  *   missing bytes. `confirmBytes` finishes it later, once the bytes are
  *   there.
+ * - **A client's word is not evidence.** The stored media type is what the
+ *   bytes are identified as, or `application/octet-stream`, unless the
+ *   family declares `trustDeclaredType`; and a direct upload
+ *   ({@link defineDirectUploads}) lands in a staging area, so a client never
+ *   writes to a key that other nodes read.
  * - **Nothing garbage-collects bytes.** They stay for as long as any
  *   version references them; purge is the only removal path,
  *   which is what {@link BlobStore.delete} is for.
@@ -133,6 +138,18 @@ export interface BlobHead {
   readonly mediaType: string;
 }
 
+/**
+ * A stored object as {@link BlobStore.head} reports it: its head, and the
+ * SHA-256 the store itself computed or verified over the bytes, when it
+ * keeps one. Never
+ * a hash a client or a caller supplied.
+ *
+ * @since 0.5.0
+ */
+export interface StoredBlob extends BlobHead {
+  readonly contentHash: Option.Option<ContentHash>;
+}
+
 // ── The seam ──────────────────────────────────────────────────────────
 
 /**
@@ -147,16 +164,120 @@ export interface BlobStore<E, R> {
   readonly put: (key: string, bytes: Uint8Array, head: BlobHead) => Effect.Effect<void, E, R>;
   /** The bytes at `key`, or none. */
   readonly get: (key: string) => Effect.Effect<Option.Option<Uint8Array>, E, R>;
-  /** The object's size and media type, or none when nothing is stored at `key`. */
-  readonly head: (key: string) => Effect.Effect<Option.Option<BlobHead>, E, R>;
+  /** The object's size, media type and own checksum, or none when nothing is stored at `key`. */
+  readonly head: (key: string) => Effect.Effect<Option.Option<StoredBlob>, E, R>;
   /** Remove the object at `key`. Purge's alone: nothing else deletes bytes. */
   readonly delete: (key: string) => Effect.Effect<void, E, R>;
   /** The URL a reader fetches `key` from, when the store serves one. */
   readonly publicUrl: (key: string) => Option.Option<string>;
-  /** A signed URL a client may upload `key`'s bytes to directly, when the store offers one. */
-  readonly signedUploadUrl: Option.Option<
-    (key: string, head: BlobHead) => Effect.Effect<string, E, R>
-  >;
+}
+
+/**
+ * Where a client sends an upload's bytes, and the id it names them by after.
+ *
+ * @since 0.5.0
+ */
+export interface StagingTicket {
+  readonly uploadId: string;
+  /** The signed address the client uploads to. */
+  readonly url: string;
+}
+
+/**
+ * One staged object: its size, the SHA-256 the store computed over it (when
+ * it does), and an opaque `revision` that changes whenever the object is
+ * written (an ETag).
+ *
+ * @since 0.5.0
+ */
+export interface StagedBlob {
+  readonly byteSize: number;
+  readonly contentHash: Option.Option<ContentHash>;
+  readonly revision: string;
+}
+
+/**
+ * The staging area a client uploads to directly, which an application
+ * supplies beside its {@link BlobStore} to use {@link defineDirectUploads}.
+ * A staged object is untrusted, never served, and never under a
+ * {@link blobKey}; see docs/seams.md for the contract.
+ *
+ * @since 0.5.0
+ */
+export interface BlobStaging<E, R> {
+  /** Mint an unguessable `uploadId` and sign an address for an upload of `head`'s size. */
+  readonly begin: (head: BlobHead) => Effect.Effect<StagingTicket, E, R>;
+  /** The staged object, or none when nothing has arrived. */
+  readonly head: (uploadId: string) => Effect.Effect<Option.Option<StagedBlob>, E, R>;
+  /** The staged bytes, only the first `maxBytes` when given, or none. */
+  readonly get: (
+    uploadId: string,
+    maxBytes?: number,
+  ) => Effect.Effect<Option.Option<Uint8Array>, E, R>;
+  /**
+   * Copy the staged object to `key` in the byte store, with
+   * `head.mediaType` as its content type, only while it is still at
+   * `revision`: `false`, copying nothing, once it has changed or gone.
+   */
+  readonly promote: (
+    staged: { readonly uploadId: string; readonly revision: string },
+    key: string,
+    head: BlobHead,
+  ) => Effect.Effect<boolean, E, R>;
+}
+
+// ── Media types ───────────────────────────────────────────────────────
+
+/** What bytes nothing vouches for are stored as: a browser downloads it, never renders it. */
+const UNIDENTIFIED = "application/octet-stream";
+
+/** A `type/subtype` with no parameters, lower-cased. */
+const MEDIA_TYPE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/;
+/** The types a browser runs as a document or a script, on the origin that serves them. */
+const ACTIVE =
+  /^(?:text\/(?:html|xml|xsl|javascript|ecmascript|x-javascript)|application\/(?:xml|javascript|ecmascript|x-javascript)|multipart\/.+|.+\+xml)$/;
+
+/**
+ * Whether a browser may run content of this type on the origin that serves
+ * it: HTML, XML (SVG and XHTML with it) and JavaScript. A type that can't be
+ * parsed counts as active.
+ *
+ * @example
+ * ```ts
+ * import { strictEqual } from "node:assert";
+ * import { isActiveMediaType } from "@thomasfosterau/pulpit/Blobs";
+ *
+ * strictEqual(isActiveMediaType("image/svg+xml"), true);
+ * strictEqual(isActiveMediaType("Text/HTML; charset=utf-8"), true);
+ * strictEqual(isActiveMediaType("image/png"), false);
+ * ```
+ *
+ * @since 0.5.0
+ */
+export const isActiveMediaType = (mediaType: string): boolean => {
+  const [essence = ""] = mediaType.split(";");
+  const normalised = essence.trim().toLowerCase();
+  return !MEDIA_TYPE.test(normalised) || ACTIVE.test(normalised);
+};
+
+/**
+ * How a family of file leaves decides the media type it stores.
+ *
+ * @since 0.5.0
+ */
+export interface MediaTypePolicy {
+  /**
+   * The type the bytes themselves say they are, or none. It may be given
+   * only the first 4,096 bytes. `@thomasfosterau/pulpit-media`'s
+   * `identifyMediaType` is one. Omitted, no type is identified.
+   */
+  readonly identify?: (bytes: Uint8Array) => Option.Option<string>;
+  /**
+   * Store the type the client claims for bytes `identify` can't name,
+   * rather than `application/octet-stream`. Only for a family whose
+   * uploaders are trusted: a claim of `text/html` is stored as one.
+   */
+  readonly trustDeclaredType?: true;
 }
 
 // ── The field spread ──────────────────────────────────────────────────
@@ -195,15 +316,24 @@ export interface FileColumns {
 /**
  * The URL a file version's bytes are read from: none while `bytesPending`
  * (anything but an explicit `false`), and none when the store serves no
- * URL, so no reader is pointed at bytes that may not be there.
+ * URL, so no reader is pointed at bytes that may not be there. None too for
+ * an active type ({@link isActiveMediaType}, SVG included), which would run
+ * on the store's origin, unless the family declares `serveActive`.
  *
  * @since 0.1.0
  */
 export const fileUrl = <E, R>(
-  file: { readonly contentHash: ContentHash; readonly bytesPending: boolean },
+  file: {
+    readonly contentHash: ContentHash;
+    readonly mediaType: string;
+    readonly bytesPending: boolean;
+  },
   blobs: Pick<BlobStore<E, R>, "publicUrl">,
+  options?: { readonly serveActive?: true },
 ): Option.Option<string> =>
-  !file.bytesPending ? blobs.publicUrl(blobKey(file.contentHash)) : Option.none();
+  file.bytesPending || (options?.serveActive !== true && isActiveMediaType(file.mediaType))
+    ? Option.none()
+    : blobs.publicUrl(blobKey(file.contentHash));
 
 // ── The commit-ordered write ──────────────────────────────────────────
 
@@ -214,6 +344,7 @@ export const fileUrl = <E, R>(
  */
 export interface Upload {
   readonly bytes: Uint8Array;
+  /** The type the client claims, stored only under {@link MediaTypePolicy.trustDeclaredType}. */
   readonly mediaType: string;
   readonly filename: string;
 }
@@ -274,9 +405,11 @@ export interface FileWriteOps<E, R> {
   ) => Effect.Effect<FileWrite, WriteFailure | NodeNotFound | StaleVersion | E, R>;
   /**
    * Finish a pending version (`version`, whose bytes `contentHash` names,
-   * as a {@link FileWrite} reports them): when the store now holds those
-   * bytes, append `bytesPending: false` over exactly that version and
-   * report `false`; otherwise write nothing and report `true`. Gated as the
+   * as a {@link FileWrite} reports them): when the store now holds bytes
+   * with that hash, append `bytesPending: false` over exactly that version
+   * and report `false`; otherwise, wrong bytes at the key included, write
+   * nothing and report `true`. Reads the object to hash it when the store
+   * reports no checksum of its own. Gated as the
    * leaf's `update` is; `StaleVersion` when the node has moved past
    * `version` (its head names other bytes).
    */
@@ -288,32 +421,63 @@ export interface FileWriteOps<E, R> {
 }
 
 /**
- * Bind a file leaf's commit-ordered writes: the version is appended (in
- * `transact`, the caller's write boundary) before any byte is written, and
- * the bytes go to the blob store only once it has returned. Each version
- * write goes through the leaf's own operations, so their gates,
- * preconditions and before hooks apply; the cache write-through and after
- * hooks are `subtypeHandlers`', which an application that caches the leaf
- * runs itself.
+ * What a family of file leaves declares for its writes: the leaf, the byte
+ * store, the caller's write boundary, and how a media type is decided.
  *
- * @since 0.1.0
+ * @since 0.5.0
  */
-export const defineFileWrites = <Resource, E, R>(definition: {
+export interface FileWritesDefinition<Resource, E, R> extends MediaTypePolicy {
   readonly leaf: SubtypeOps<Resource, E, R>;
   readonly blobs: BlobStore<E, R>;
   readonly transact: <A, E2>(effect: Effect.Effect<A, E2, R>) => Effect.Effect<A, E2, R>;
-}): FileWriteOps<E, R> => {
-  const { leaf, blobs, transact } = definition;
+}
 
-  /** The upload's columns, pending unless the store already holds its bytes. */
-  const columnsOf = Effect.fnUntraced(function* (upload: Upload) {
-    const contentHash = yield* sha256Hex(upload.bytes);
-    const stored = yield* blobs.head(blobKey(contentHash));
+/** Bytes on their way in, from memory or from staging, already hashed. */
+interface Incoming<E, R> {
+  readonly contentHash: ContentHash;
+  readonly byteSize: number;
+  readonly declaredType: string;
+  readonly filename: string;
+  /** The bytes, or at least their first {@link SAMPLE_BYTES}, to identify them by. */
+  readonly sample: Uint8Array;
+  /** Put the bytes in the store at `key`. */
+  readonly store: (key: string, head: BlobHead) => Effect.Effect<void, E | UploadNotFound, R>;
+}
+
+/** How much of a staged object is read to identify its type. */
+const SAMPLE_BYTES = 4096;
+
+/** The commit-ordered writes every source of bytes shares. */
+const commitOrdered = <Resource, E, R>(definition: FileWritesDefinition<Resource, E, R>) => {
+  const { leaf, blobs, transact, identify, trustDeclaredType } = definition;
+
+  /** The type the bytes are stored under: identified, else claimed (if trusted), else neither. */
+  const typeOf = (incoming: Incoming<E, R>) =>
+    Option.getOrElse(
+      identify === undefined ? Option.none<string>() : identify(incoming.sample),
+      () => (trustDeclaredType === true ? incoming.declaredType : UNIDENTIFIED),
+    );
+
+  /** The incoming bytes' columns, pending unless the store already holds them. */
+  const columnsOf = Effect.fnUntraced(function* (incoming: Incoming<E, R>) {
+    const { contentHash, byteSize, filename } = incoming;
+    // An object whose own checksum isn't its key's is not these bytes: the put replaces it.
+    const stored = Option.filter(yield* blobs.head(blobKey(contentHash)), (object) =>
+      Option.getOrElse(
+        Option.map(object.contentHash, (hash) => hash === contentHash),
+        () => true,
+      ),
+    );
     const columns: FileColumns = {
       contentHash,
-      byteSize: upload.bytes.byteLength,
-      mediaType: upload.mediaType,
-      filename: upload.filename,
+      byteSize,
+      // Equal bytes keep the type they were first stored under, so record an
+      // active one rather than hide it from `fileUrl`.
+      mediaType: Option.match(
+        Option.filter(stored, (object) => isActiveMediaType(object.mediaType)),
+        { onNone: () => typeOf(incoming), onSome: (object) => object.mediaType },
+      ),
+      filename,
       bytesPending: Option.isNone(stored),
     };
     return columns;
@@ -328,52 +492,114 @@ export const defineFileWrites = <Resource, E, R>(definition: {
     transact(leaf.update({ id, patch: { bytesPending: false }, expectedVersion: pending }));
 
   /**
-   * After the commit: put the bytes and confirm them. A failure of either
+   * After the commit: store the bytes and confirm them. A failure of either
    * leaves the node pending, never failing the write that committed.
    */
   const afterCommit = Effect.fnUntraced(function* (
     written: ChainWrite,
     columns: FileColumns,
-    upload: Upload,
+    incoming: Incoming<E, R>,
   ) {
-    if (!columns.bytesPending) {
-      return { ...written, contentHash: columns.contentHash, bytesPending: false };
-    }
+    const { contentHash, byteSize, mediaType } = columns;
+    if (!columns.bytesPending) return { ...written, contentHash, bytesPending: false };
     const confirmed = yield* Effect.exit(
       Effect.andThen(
-        blobs.put(blobKey(columns.contentHash), upload.bytes, {
-          byteSize: columns.byteSize,
-          mediaType: columns.mediaType,
-        }),
+        incoming.store(blobKey(contentHash), { byteSize, mediaType }),
         confirm(written.id, written.version),
       ),
     );
     if (Exit.isFailure(confirmed)) {
       yield* Effect.logWarning(`${leaf.type} ${written.id}: bytes left pending`, confirmed.cause);
-      return { ...written, contentHash: columns.contentHash, bytesPending: true };
+      return { ...written, contentHash, bytesPending: true };
     }
-    return { ...confirmed.value, contentHash: columns.contentHash, bytesPending: false };
+    return { ...confirmed.value, contentHash, bytesPending: false };
   });
+
+  const create = Effect.fnUntraced(function* (
+    input: { readonly id: Option.Option<string>; readonly state: ChainState },
+    incoming: Incoming<E, R>,
+  ) {
+    const columns = yield* columnsOf(incoming);
+    const written = yield* transact(
+      leaf.create({ id: input.id, state: { ...input.state, ...columns } }),
+    );
+    return yield* afterCommit(written, columns, incoming);
+  });
+
+  const replace = Effect.fnUntraced(function* (
+    input: Omit<ReplaceInput, "upload">,
+    incoming: Incoming<E, R>,
+  ) {
+    const { id, patch, ...precondition } = input;
+    const columns = yield* columnsOf(incoming);
+    const written = yield* transact(
+      leaf.update({ id, patch: { ...patch, ...columns }, ...precondition }),
+    );
+    return yield* afterCommit(written, columns, incoming);
+  });
+
+  return { create, replace, confirm };
+};
+
+/** An upload held in memory, hashed. */
+const inMemory = <E, R>(blobs: BlobStore<E, R>, upload: Upload) =>
+  Effect.map(sha256Hex(upload.bytes), (contentHash): Incoming<E, R> => ({
+    contentHash,
+    byteSize: upload.bytes.byteLength,
+    declaredType: upload.mediaType,
+    filename: upload.filename,
+    sample: upload.bytes,
+    store: (key, head) => blobs.put(key, upload.bytes, head),
+  }));
+
+/**
+ * Bind a file leaf's commit-ordered writes: the version is appended (in
+ * `transact`, the caller's write boundary) before any byte is written, and
+ * the bytes go to the blob store only once it has returned. Each version
+ * write goes through the leaf's own operations, so their gates,
+ * preconditions and before hooks apply; the cache write-through and after
+ * hooks are `subtypeHandlers`', which an application that caches the leaf
+ * runs itself.
+ *
+ * The media type stored is what `identify` reads from the bytes. Without
+ * one, or for bytes it can't name, it is `application/octet-stream`, unless
+ * the family declares `trustDeclaredType` ({@link MediaTypePolicy}).
+ *
+ * @since 0.1.0
+ */
+export const defineFileWrites = <Resource, E, R>(
+  definition: FileWritesDefinition<Resource, E, R>,
+): FileWriteOps<E, R> => {
+  const { leaf, blobs } = definition;
+  const writes = commitOrdered(definition);
 
   const create = Effect.fn(`${leaf.type}.files.create`)(function* (input: {
     readonly id: Option.Option<string>;
     readonly state: ChainState;
     readonly upload: Upload;
   }) {
-    const columns = yield* columnsOf(input.upload);
-    const written = yield* transact(
-      leaf.create({ id: input.id, state: { ...input.state, ...columns } }),
-    );
-    return yield* afterCommit(written, columns, input.upload);
+    return yield* writes.create(input, yield* inMemory(blobs, input.upload));
   });
 
   const replace = Effect.fn(`${leaf.type}.files.replace`)(function* (input: ReplaceInput) {
-    const { id, upload, patch, ...precondition } = input;
-    const columns = yield* columnsOf(upload);
-    const written = yield* transact(
-      leaf.update({ id, patch: { ...patch, ...columns }, ...precondition }),
-    );
-    return yield* afterCommit(written, columns, upload);
+    const { upload, ...rest } = input;
+    return yield* writes.replace(rest, yield* inMemory(blobs, upload));
+  });
+
+  /** Whether the store holds bytes that hash to `contentHash`. */
+  const holds = Effect.fnUntraced(function* (contentHash: ContentHash) {
+    const stored = yield* blobs.head(blobKey(contentHash));
+    if (Option.isNone(stored)) return false;
+    const hash = Option.isSome(stored.value.contentHash)
+      ? stored.value.contentHash
+      : yield* Effect.flatMap(
+          blobs.get(blobKey(contentHash)),
+          Option.match({
+            onNone: () => Effect.succeedNone,
+            onSome: (bytes) => Effect.asSome(sha256Hex(bytes)),
+          }),
+        );
+    return Option.contains(hash, contentHash);
   });
 
   const confirmBytes = Effect.fn(`${leaf.type}.files.confirmBytes`)(function* (input: {
@@ -381,12 +607,136 @@ export const defineFileWrites = <Resource, E, R>(definition: {
     readonly version: bigint;
     readonly contentHash: ContentHash;
   }) {
-    if (Option.isNone(yield* blobs.head(blobKey(input.contentHash)))) return true;
-    yield* confirm(input.id, input.version);
+    if (!(yield* holds(input.contentHash))) return true;
+    yield* writes.confirm(input.id, input.version);
     return false;
   });
 
   return { create, replace, confirmBytes };
+};
+
+// ── Direct uploads ────────────────────────────────────────────────────
+
+/**
+ * Nothing is staged under this upload id: the bytes haven't arrived, or
+ * the staging area has expired them.
+ *
+ * @since 0.5.0
+ */
+export class UploadNotFound extends Schema.TaggedError<
+  UploadNotFound,
+  { readonly brand: unique symbol }
+>()("UploadNotFound", { uploadId: Schema.String }) {}
+
+/**
+ * A finished direct upload: the {@link StagingTicket} id its bytes were sent
+ * under, and what the client said they are.
+ *
+ * @since 0.5.0
+ */
+export interface StagedUpload extends Omit<Upload, "bytes"> {
+  readonly uploadId: string;
+}
+
+/**
+ * The operations {@link defineDirectUploads} produces.
+ *
+ * @since 0.5.0
+ */
+export interface DirectUploadOps<E, R> {
+  /**
+   * Sign an address for a client to send bytes to. It writes no version and
+   * runs no gate, so the application decides first who may ask and how large
+   * an upload may be.
+   */
+  readonly begin: (head: BlobHead) => Effect.Effect<StagingTicket, E, R>;
+  /**
+   * The staged upload read into memory, for a pipeline that needs its bytes
+   * (`./Media`'s extractor, a location stripper): pass the result to that
+   * pipeline's own `create` or `replace`.
+   */
+  readonly read: (staged: StagedUpload) => Effect.Effect<Upload, UploadNotFound | E, R>;
+  /**
+   * {@link FileWriteOps.create} from staged bytes. They are copied within
+   * the store when it reports their checksum, and otherwise pass through
+   * memory to be hashed.
+   */
+  readonly create: (input: {
+    readonly id: Option.Option<string>;
+    readonly state: ChainState;
+    readonly staged: StagedUpload;
+  }) => Effect.Effect<FileWrite, WriteFailure | NodeAlreadyExists | UploadNotFound | E, R>;
+  /** {@link FileWriteOps.replace} from staged bytes, stored as `create` stores them. */
+  readonly replace: (
+    input: Omit<ReplaceInput, "upload"> & { readonly staged: StagedUpload },
+  ) => Effect.Effect<FileWrite, WriteFailure | NodeNotFound | StaleVersion | UploadNotFound | E, R>;
+}
+
+/**
+ * Bind a file leaf's direct uploads, for files too large to pass through the
+ * application: `begin` signs an address in the staging area, the client
+ * sends the bytes there, and `create` or `replace` then writes the version
+ * through the same commit-ordered write as {@link defineFileWrites}.
+ *
+ * The content hash is always taken from the bytes that arrived, never from
+ * the client. So bytes can't be stored under a hash they don't have, and
+ * naming a hash neither gives access to a file nor tells whether it is
+ * stored (`SEC-AUTH-ENUM-001`).
+ *
+ * @since 0.5.0
+ */
+export const defineDirectUploads = <Resource, E, R>(
+  definition: FileWritesDefinition<Resource, E, R> & { readonly staging: BlobStaging<E, R> },
+): DirectUploadOps<E, R> => {
+  const { leaf, blobs, staging } = definition;
+  const writes = commitOrdered(definition);
+
+  const read = Effect.fn(`${leaf.type}.uploads.read`)(function* (staged: StagedUpload) {
+    const { uploadId, mediaType, filename } = staged;
+    const bytes = yield* staging.get(uploadId);
+    if (Option.isNone(bytes)) return yield* new UploadNotFound({ uploadId });
+    return { bytes: bytes.value, mediaType, filename };
+  });
+
+  const incomingOf = Effect.fnUntraced(function* (staged: StagedUpload) {
+    const { uploadId } = staged;
+    const object = yield* staging.head(uploadId);
+    if (Option.isNone(object)) return yield* new UploadNotFound({ uploadId });
+    const { contentHash, byteSize, revision } = object.value;
+    // Without the store's checksum, store the very bytes that were hashed:
+    // the client's address may still be live, so the staged ones can change.
+    if (Option.isNone(contentHash)) return yield* inMemory(blobs, yield* read(staged));
+    const sample = yield* staging.get(uploadId, SAMPLE_BYTES);
+    const incoming: Incoming<E, R> = {
+      contentHash: contentHash.value,
+      byteSize,
+      declaredType: staged.mediaType,
+      filename: staged.filename,
+      sample: Option.getOrElse(sample, () => new Uint8Array()),
+      store: (key, head) =>
+        Effect.flatMap(staging.promote({ uploadId, revision }, key, head), (copied) =>
+          copied ? Effect.void : Effect.fail(new UploadNotFound({ uploadId })),
+        ),
+    };
+    return incoming;
+  });
+
+  const create = Effect.fn(`${leaf.type}.uploads.create`)(function* (input: {
+    readonly id: Option.Option<string>;
+    readonly state: ChainState;
+    readonly staged: StagedUpload;
+  }) {
+    return yield* writes.create(input, yield* incomingOf(input.staged));
+  });
+
+  const replace = Effect.fn(`${leaf.type}.uploads.replace`)(function* (
+    input: Omit<ReplaceInput, "upload"> & { readonly staged: StagedUpload },
+  ) {
+    const { staged, ...rest } = input;
+    return yield* writes.replace(rest, yield* incomingOf(staged));
+  });
+
+  return { begin: staging.begin, read, create, replace };
 };
 
 // ── The usage index ───────────────────────────────────────────────────
