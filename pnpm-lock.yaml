@@ -219,11 +219,11 @@ catalogs:
       specifier: ^0.1.1
       version: 0.1.1
     '@thomasfosterau/effect-media':
-      specifier: ^0.1.0
-      version: 0.1.0
+      specifier: ^0.2.0
+      version: 0.2.0
     '@thomasfosterau/effect-media-wasm':
-      specifier: ^0.1.0
-      version: 0.1.0
+      specifier: ^0.2.0
+      version: 0.2.0
     '@thomasfosterau/effect-orm':
       specifier: ^0.7.0
       version: 0.7.0
@@ -355,10 +355,10 @@ importers:
         version: 4.2.1(effect@4.2.1)(vitest@5.1.1)
       '@thomasfosterau/effect-media':
         specifier: 'catalog:'
-        version: 0.1.0(effect@4.2.1)
+        version: 0.2.0(effect@4.2.1)
       '@thomasfosterau/effect-media-wasm':
         specifier: 'catalog:'
-        version: 0.1.0(@thomasfosterau/effect-media@0.1.0(effect@4.2.1))(effect@4.2.1)
+        version: 0.2.0(@thomasfosterau/effect-media@0.2.0(effect@4.2.1))(effect@4.2.1)
       '@thomasfosterau/pulpit':
         specifier: workspace:*
         version: link:../pulpit
@@ -469,7 +469,7 @@ importers:
         version: 0.1.1(effect@4.2.1)
       '@thomasfosterau/effect-media':
         specifier: 'catalog:'
-        version: 0.1.0(effect@4.2.1)
+        version: 0.2.0(effect@4.2.1)
       '@thomasfosterau/effect-orm':
         specifier: 'catalog:'
         version: 0.7.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
@@ -1459,14 +1459,14 @@ packages:
     peerDependencies:
       effect: 4.2.1
 
-  '@thomasfosterau/effect-media-wasm@0.1.0':
-    resolution: {integrity: sha512-WJ5/Xp7K+v11V8x1rE/yeQ+29H4FjYIx3D31k7Sj5KxoYzwx38NYHxu+fitIdOf9O7P8eNDKWeQUcjXBeGHcXg==}
+  '@thomasfosterau/effect-media-wasm@0.2.0':
+    resolution: {integrity: sha512-R5pRfVcRm1Q5ZGGCKWAjEhLe/t9FnbCMp15z3Oz/YeAdH4M9dFsz6v0aD0qs8TqXD3bWZI2sCZxcUrwgQRhnIg==}
     peerDependencies:
-      '@thomasfosterau/effect-media': ^0.1.0
+      '@thomasfosterau/effect-media': ^0.2.0
       effect: 4.2.1
 
-  '@thomasfosterau/effect-media@0.1.0':
-    resolution: {integrity: sha512-XcWS/qtNDGz48gE+21thyeh7HuXPxO+w9t6tak1a1B8B+773CxmbieR8VM8FcX+KqY3EKHV6MLqQfaUswLGq+w==}
+  '@thomasfosterau/effect-media@0.2.0':
+    resolution: {integrity: sha512-C5GXkkY3d9ogX/xDztWvQa+ma0RiZxJSiG0J7NvKq8FFgykJp0uaRkumJ4KnMUFm6NGFw6i3jBqJ1Y4Swtqm4w==}
     peerDependencies:
       effect: 4.2.1
 
@@ -3390,17 +3390,17 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@thomasfosterau/effect-media-wasm@0.1.0(@thomasfosterau/effect-media@0.1.0(effect@4.2.1))(effect@4.2.1)':
+  '@thomasfosterau/effect-media-wasm@0.2.0(@thomasfosterau/effect-media@0.2.0(effect@4.2.1))(effect@4.2.1)':
     dependencies:
       '@jsquash/avif': 2.1.1
       '@jsquash/jpeg': 1.6.0
       '@jsquash/png': 3.1.1
       '@jsquash/resize': 2.1.1
       '@jsquash/webp': 1.5.0
-      '@thomasfosterau/effect-media': 0.1.0(effect@4.2.1)
+      '@thomasfosterau/effect-media': 0.2.0(effect@4.2.1)
       effect: 4.2.1
 
-  '@thomasfosterau/effect-media@0.1.0(effect@4.2.1)':
+  '@thomasfosterau/effect-media@0.2.0(effect@4.2.1)':
     dependencies:
       effect: 4.2.1
 
