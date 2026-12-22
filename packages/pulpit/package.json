@@ -65,6 +65,7 @@
     "./Comments": "./src/Comments.ts",
     "./Purge": "./src/Purge.ts",
     "./Erasure": "./src/Erasure.ts",
+    "./Export": "./src/Export.ts",
     "./Search": "./src/Search.ts",
     "./Budgets": "./src/Budgets.ts",
     "./Reactions": "./src/Reactions.ts",
@@ -204,6 +205,10 @@
       "./Erasure": {
         "types": "./dist/Erasure.d.ts",
         "default": "./dist/Erasure.js"
+      },
+      "./Export": {
+        "types": "./dist/Export.d.ts",
+        "default": "./dist/Export.js"
       },
       "./Search": {
         "types": "./dist/Search.d.ts",

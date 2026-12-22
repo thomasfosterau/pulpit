@@ -42,7 +42,7 @@ Every module is a namespace on the root export (`import { Content, Registry } fr
 
 | Subpath | Contents |
 | --- | --- |
-| `.` | Every module below as a namespace (`Content`, `Editorial`, `Registry`, `VersionChain`, `Leaf`, `Traits`, `Filter`, `Viewer`, `Access`, `Subtype`, `Hooks`, `Localisation`, `SubtypeHandlers`, `Publication`, `Documents`, `Edges`, `Proposals`, `Blobs`, `BlobMaintenance`, `Paths`, `Pages`, `Moderation`, `WorkingCopy`, `Comments`, `Purge`, `Search`, `Budgets`, `Reactions`, `Cache`, `Collections`, `Links`, `Tags`, `Social`, `Discovery`, `ReferenceImport`, `Notifications`). |
+| `.` | Every module below as a namespace (`Content`, `Editorial`, `Registry`, `VersionChain`, `Leaf`, `Traits`, `Filter`, `Viewer`, `Access`, `Subtype`, `Hooks`, `Localisation`, `SubtypeHandlers`, `Publication`, `Documents`, `Edges`, `Proposals`, `Blobs`, `BlobMaintenance`, `Paths`, `Pages`, `Moderation`, `WorkingCopy`, `Comments`, `Purge`, `Erasure`, `Export`, `Search`, `Budgets`, `Reactions`, `Cache`, `Collections`, `Links`, `Tags`, `Social`, `Discovery`, `ReferenceImport`, `Notifications`). |
 | **Content model** |  |
 | [`./Content`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/content-model.md#content) | The Content-axis field spreads (`visibility`, `draft`, timestamps, the tombstone), `ownerRef`, the base `content` resource. |
 | [`./Editorial`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/content-model.md#editorial) | Per-leaf status, confidence and importance vocabularies, their versioned resource fields and validation, and their Discovery metadata projection. |
@@ -88,9 +88,10 @@ Every module is a namespace on the root export (`import { Content, Registry } fr
 | **Media** |  |
 | [`./Blobs`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/media.md#blobs) | File and media leaves: the `BlobStore` seam keyed by content hash, the file field spread, the commit-ordered byte write (`defineFileWrites`, with its `bytesPending` marker), uploads straight to storage (`defineDirectUploads`) and the usage index's edge ends. |
 | [`./Media`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/media.md#media) | The media library: the media field spread (editorial fields and extracted metadata), the upload pipeline that records an extractor's metadata (`defineMediaUploads`, EXIF location kept unless a family strips it), gated renditions by width bucket and negotiated format (`defineRenditions`), and albums over `./Collections` (`defineAlbum`). |
-| **Erasure** |  |
+| **Erasure and export** |  |
 | [`./Purge`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/erasure.md#purge) | Erasure (`definePurge` over a `PurgeStore` seam): the one destructive path, which hard-deletes a node's chain and the rows kept for it, then the documents and bytes no other version references. |
 | [`./Erasure`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/erasure.md#erasure) | Account erasure (`defineAccountErasure` over an `AccountErasureStore` seam): a deleted member's nodes purged, reassigned to a tombstone account or anonymised per family, and every row naming them erased, in bounded, resumable batches. |
+| [`./Export`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/erasure.md#export) | A full export (`defineExport` over an `exportFamily` per leaf): every node the viewer may read as Markdown and lossless JSON, with its history and files, staged in resumable steps and streamed as one zip. |
 | **Discovery and search** |  |
 | [`./Search`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/discovery-and-search.md#search) | Hybrid search: reciprocal rank fusion (`fuseRankings`), a reranker seam, `hybridSearch` over `SearchBranch` seams that each apply the leaf's read scope, and the embedding pipeline (`enqueueEmbeddings`, `embedPending`, `sweepEmbeddings`) over `EmbeddingStore` and `Embedder` seams. |
 | **Testing** |  |

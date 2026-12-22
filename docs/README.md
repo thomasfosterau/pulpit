@@ -13,7 +13,7 @@ The cross-cutting prose behind the packages: each module's guide (how its export
 | [Participation](participation.md) | `./Comments`, `./Reactions`, `./Budgets`, `./Social`, `./Audience`, `./Notifications`, `./Translation`, `./Contributions`, `./ReferenceImport` | Comments, reactions, write budgets, the social graph, audiences, notifications, translation lineage, AI contribution records and reference import. |
 | [Media](media.md) | `./Blobs`, `./Media` | File leaves over the byte store, the upload pipeline, renditions and albums. |
 | [Discovery and search](discovery-and-search.md) | `./Search`, `./Discovery` | Hybrid search, the embedding pipeline, the discovery feed and sitemaps. |
-| [Erasure](erasure.md) | `./Purge`, `./Erasure` | Purging a node's history, and account erasure. |
+| [Erasure and export](erasure.md) | `./Purge`, `./Erasure`, `./Export` | Purging a node's history, account erasure, and taking everything out as one zip. |
 | [Seams](seams.md) | every seam, and `./testing` | The shape each seam's real implementation must have (with its SQL sketch) and which package fills it, and the in-memory fakes that are each seam's reference semantics. |
 
 ## The optional packages

@@ -28,6 +28,7 @@ import {
   Paths,
   Purge,
   Erasure,
+  Export,
   Moderation,
   Search,
   Reactions,
@@ -279,6 +280,12 @@ import {
   type ErasureSummary,
   type TombstoneErasure,
 } from "@thomasfosterau/pulpit/Erasure";
+import {
+  defineExport,
+  type ExportOps,
+  type StageReport,
+  type UnknownExportFamily,
+} from "@thomasfosterau/pulpit/Export";
 import {
   embedPending,
   fuseRankings,
@@ -1444,6 +1451,17 @@ export type _PurgeReportBytes = Assert<Equals<PurgeReport["bytesLeft"], Readonly
 
 // ── erasure ─────────────────────────────────────────────────
 
+export type _ExportBarrel = Assert<Equals<typeof Export.defineExport, typeof defineExport>>;
+export type _ExportStage = Assert<
+  Equals<
+    ReturnType<ExportOps<StoreFailure, Transaction>["stage"]>,
+    Effect.Effect<
+      StageReport,
+      Unauthorized | Forbidden | UnknownExportFamily | StoreFailure,
+      Transaction
+    >
+  >
+>;
 export type _ErasureBarrel = Assert<
   Equals<typeof Erasure.defineAccountErasure, typeof defineAccountErasure>
 >;

@@ -23,6 +23,7 @@
     "packages/pulpit/src/Purge.ts",
     "packages/pulpit/src/BlobMaintenance.ts",
     "packages/pulpit/src/Erasure.ts",
+    "packages/pulpit/src/Export.ts",
     "packages/pulpit/src/Search.ts",
     "packages/pulpit/src/Budgets.ts",
     "packages/pulpit/src/Reactions.ts",

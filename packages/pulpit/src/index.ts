@@ -172,6 +172,13 @@ export * as Purge from "./Purge.ts";
 export * as Erasure from "./Erasure.ts";
 
 /**
+ * The full export: every node a viewer may read, with its history and files,
+ * staged in resumable steps and streamed as one zip of Markdown and JSON
+ * (`defineExport` over an `exportFamily` per leaf).
+ */
+export * as Export from "./Export.ts";
+
+/**
  * Hybrid search: reciprocal rank fusion over ranked branches, the reranker
  * and branch seams every branch's scope runs through, and the embedding
  * pipeline as seams (`fuseRankings`, `hybridSearch`, `embedPending`).

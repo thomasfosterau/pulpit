@@ -206,6 +206,8 @@ Method contract:
 - `list(prefix, { after, limit })`, optional, returns up to `limit` keys that start with `prefix` and sort after `after`, ascending (S3's and R2's `startAfter`). It must see a write as soon as the write returns. `cachedRenditions` and `findUnreferenced` need it, and with it a purge deletes cached renditions.
 - `publicUrl(key)` is the URL a reader fetches, when the store serves one. A store that serves public addresses should send `X-Content-Type-Options: nosniff`, so a browser keeps to the stored type.
 
+`./Export` stages a job's pages in one of these too, with `list`, under `exports/`. They hold private content, so give it a private bucket, never the one behind `publicUrl`.
+
 Never sign a client upload to a `blobKey`: a client could then put other bytes under a hash that other nodes read. Direct uploads go to a [`BlobStaging`](#blobstaginge-r-the-staging-area).
 
 `E` is the store's own failure, and `R` whatever its client needs.
