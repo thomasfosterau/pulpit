@@ -707,6 +707,7 @@ export const versionChainConformance = <E, R>(
 
   // The suite's helpers live at the test runner's Promise boundary: a thrown
   // `ConformanceFailure` is how a case fails.
+  // @effect-diagnostics asyncFunction:off
   /** Run to the value, or throw the failure (so a case fails on it). */
   const value = async <A, E2>(effect: Effect.Effect<A, E2, R>): Promise<A> => {
     const exit = await harness.run(effect);

@@ -346,9 +346,10 @@ describe("version rows that reference documents", () => {
     }),
   );
 });
+const isWriteRejected = Schema.is(WriteRejected);
 const reasonOf = <A, E>(effect: Effect.Effect<A, E>) =>
   Effect.map(Effect.flip(effect), (error) =>
-    error instanceof WriteRejected ? error.reason : String(error),
+    isWriteRejected(error) ? error.reason : String(error),
   );
 const beforeWriteEvent = (action: WriteAction, locales: LocalePatch): BeforeWriteEvent => ({
   type: "posts",
