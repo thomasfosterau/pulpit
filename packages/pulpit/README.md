@@ -7,10 +7,10 @@ The kernel of a general-purpose Effect headless CMS: versioned content of any sh
 ## Install
 
 ```bash
-pnpm add @thomasfosterau/pulpit effect @thomasfosterau/effect-jsonapi @thomasfosterau/effect-auth
+pnpm add @thomasfosterau/pulpit effect @thomasfosterau/effect-jsonapi @thomasfosterau/effect-auth @thomasfosterau/effect-l10n
 ```
 
-`effect` (`^4.0.0`) and `@thomasfosterau/effect-jsonapi` (`>=0.17.0`) are required peer dependencies; the package is built against `effect@4.0.0` and `@thomasfosterau/effect-jsonapi@0.17.0`. Node.js 22 or newer is required.
+`effect` (`^4.2.0`), `@thomasfosterau/effect-jsonapi` (`>=0.20.0`), `@thomasfosterau/effect-auth` (`>=0.3.0`) and `@thomasfosterau/effect-l10n` (`>=0.1.1`) are required peer dependencies. Node.js 22 or newer is required.
 
 ## Example
 
@@ -68,7 +68,7 @@ Every module is a namespace on the root export (`import { Content, Registry } fr
 | [`./Budgets`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/participation.md#budgets) | Write budgets: a declared ceiling on an account's writes of one kind in a rolling window, spent inside the write (`budgetHook` on a chain write; `bindBudget`'s `spend` on a proposal's `submit` or a report's `file`) over a `BudgetCounter` seam, refused as a rate-limited `WriteRejected` (the wire's 429). |
 | [`./Comments`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/participation.md#comments) | The comments family: threaded comments on any node as versioned owned leaves (`defineComments`), behind the target's read gate and the moderation gate, with a configurable reply depth. |
 | [`./Reactions`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/participation.md#reactions) | Reactions (`defineReactions` over a `ReactionStore` seam): one per account per node, a kind from the family's own vocabulary, behind the target's read gate, with a grouped tally for a page of nodes. |
-| [`./Translation`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/participation.md#translation) | Translation lineage and staleness on a localised leaf (`lineageOf`, `defineTranslation`'s `pending`), the `Translator` and `TranslationCandidates` seams, the sweep that lands machine translations directly or as proposals, and `humanLineageHook`. |
+| [`./Translation`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/participation.md#translation) | Translation lineage and staleness on a localised leaf (`lineageOf`, `defineTranslation`'s `pending`), the `TranslationCandidates` seam, the sweep that translates through effect-l10n's `Translator` and lands directly or as proposals, and `humanLineageHook`. |
 | [`./Contributions`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/participation.md#contributions) | AI contribution records per version, locale, field or passage, their reviews, the IETF AI-Disclosure roll-up (`disclosure`) and PROV-O JSON-LD (`toJsonLd`), over the `ContributionStore` seam. |
 | [`./Discovery`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/discovery-and-search.md#discovery) | Discovery (`defineDiscovery`): the keyset-paged feed and sitemap enumeration of a leaf's anonymously readable, publicly serveable, live, routable nodes, the per-family metadata projection, the purge-hint after hook (`purgeHintHook`), and the site-wide newest-first public-version changelog (`defineRecentChanges`). |
 | [`./ReferenceImport`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/participation.md#reference-import) | External reference import (`defineReferenceImport` over an `ExternalIdStore` seam): upserting a reference leaf's nodes from a feed by `(authority, externalId)` identifiers, as ordinary chain writes made as a declared bot, with per-field merge modes (`overwrite`, `coalesce`, `curated-wins`), no-op detection, a pre-attached id and a per-batch summary. |

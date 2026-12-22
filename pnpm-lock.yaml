@@ -212,6 +212,9 @@ catalogs:
     '@thomasfosterau/effect-jsonapi':
       specifier: ^0.28.0
       version: 0.28.0
+    '@thomasfosterau/effect-l10n':
+      specifier: ^0.1.1
+      version: 0.1.1
     '@thomasfosterau/effect-media':
       specifier: ^0.1.0
       version: 0.1.0
@@ -313,6 +316,9 @@ importers:
       '@thomasfosterau/effect-jsonapi':
         specifier: 'catalog:'
         version: 0.28.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
+      '@thomasfosterau/effect-l10n':
+        specifier: 'catalog:'
+        version: 0.1.1(effect@4.2.1)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
@@ -445,6 +451,9 @@ importers:
       '@thomasfosterau/effect-jsonapi':
         specifier: 'catalog:'
         version: 0.28.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
+      '@thomasfosterau/effect-l10n':
+        specifier: 'catalog:'
+        version: 0.1.1(effect@4.2.1)
       '@thomasfosterau/effect-media':
         specifier: 'catalog:'
         version: 0.1.0(effect@4.2.1)
@@ -595,6 +604,12 @@ packages:
     resolution: {integrity: sha512-IRfvvwqQLabVTIw9hhIj4scOGIYPfa13QuEFv+dBWE6p47R+RR0J8jQvfDINFf0Vn80XXVjNRtZxkZpkKXLx2A==}
     engines: {node: '>=0.10.0'}
     hasBin: true
+
+  '@effect/platform-node-shared@4.1.5':
+    resolution: {integrity: sha512-JzlrYe4uKaBFTWihBRXo2pDjkUVB39kQpKdGfXdbp7Co5sKT8hbcjOmdB5pg/WOYESdGTddd3fxD4lwlZELbZQ==}
+    engines: {node: '>=22.19.0'}
+    peerDependencies:
+      effect: 4.2.1
 
   '@effect/platform-node-shared@4.2.1':
     resolution: {integrity: sha512-c2dtjIuXQZ9O5NfizsFnV5ecIDGx/AekcS8dMXT1WVAf+hreBypVyYnpWYjkKqCxaJUqBfFkByJWsm8yruzsMQ==}
@@ -1418,6 +1433,13 @@ packages:
   '@thomasfosterau/effect-jsonapi@0.28.0':
     resolution: {integrity: sha512-G68lSVWg8K6b9ID5Z061MYVskzKiD1S2+UMpEdiae/VWsbDCyY/okib/VzKYfMJefNt33ISiPhRldu4Zkc6GsQ==}
     engines: {node: '>=22'}
+    peerDependencies:
+      effect: 4.2.1
+
+  '@thomasfosterau/effect-l10n@0.1.1':
+    resolution: {integrity: sha512-TiT2sZkWV8wABCZyH2myHsZ9yoX0XuLwdV/oL14I5k5uejPTZNj+ACLpZZh4C3z4mjpJW+HFzQcVkZtS1QZfzQ==}
+    engines: {node: '>=22.18'}
+    hasBin: true
     peerDependencies:
       effect: 4.2.1
 
@@ -2826,6 +2848,15 @@ snapshots:
       repeat-string: 1.6.1
       strip-color: 0.1.0
 
+  '@effect/platform-node-shared@4.1.5(effect@4.2.1)':
+    dependencies:
+      '@types/ws': 8.18.2
+      effect: 4.2.1
+      ws: 8.23.2
+    transitivePeerDependencies:
+      - bufferutil
+      - utf-8-validate
+
   '@effect/platform-node-shared@4.2.1(effect@4.2.1)':
     dependencies:
       '@types/ws': 8.18.2
@@ -3333,6 +3364,14 @@ snapshots:
       - '@effect/platform-browser'
       - '@effect/platform-node'
       - '@thomasfosterau/effect-parse'
+
+  '@thomasfosterau/effect-l10n@0.1.1(effect@4.2.1)':
+    dependencies:
+      '@effect/platform-node-shared': 4.1.5(effect@4.2.1)
+      effect: 4.2.1
+    transitivePeerDependencies:
+      - bufferutil
+      - utf-8-validate
 
   '@thomasfosterau/effect-media-wasm@0.1.0(@thomasfosterau/effect-media@0.1.0(effect@4.2.1))(effect@4.2.1)':
     dependencies:

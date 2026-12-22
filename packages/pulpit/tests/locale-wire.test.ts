@@ -70,12 +70,22 @@ describe("acceptLanguage", () => {
 describe("localePreferences", () => {
   it.each([
     { requested: ["fr-CH", "de"], tags: ["fr-CH", "fr", "de", "en"] },
-    { requested: ["zh-Hant-TW"], tags: ["zh-Hant-TW", "zh-Hant", "zh", "en"] },
-    { requested: ["en-GB", "en"], tags: ["en-GB", "en"] },
-    { requested: ["", "de"], tags: ["de", "en"] },
+    { requested: ["zh-Hant-TW"], tags: ["zh-Hant-TW", "zh-Hant", "en"] },
+    { requested: ["zh-TW"], tags: ["zh-TW", "zh-Hant", "en"] },
+    { requested: ["en-GB", "en"], tags: ["en-GB", "en-001", "en"] },
+    { requested: ["es-mx", "pt_br"], tags: ["es-MX", "es-419", "es", "en"] },
+    { requested: ["", "de", "x"], tags: ["de", "en"] },
+    // An extension says how to format: its tag is kept, then the base tag's chain.
+    { requested: ["fr-CA-u-ca-buddhist"], tags: ["fr-CA-u-ca-buddhist", "fr-CA", "fr", "en"] },
+    { requested: ["en-t-m0-true"], tags: ["en-t-m0-true", "en"] },
     { requested: [], tags: ["en"] },
   ])("$requested → $tags", ({ requested, tags }) => {
     expect(localePreferences(requested, "en")).toEqual(tags);
+  });
+
+  it("canonicalises the default, and drops a malformed one", () => {
+    expect(localePreferences(["fr"], "en-au")).toEqual(["fr", "en-AU"]);
+    expect(localePreferences(["fr"], "")).toEqual(["fr"]);
   });
 });
 
@@ -217,6 +227,28 @@ describe("a localised leaf's get, through Accept-Language", () => {
     }),
   );
 
+  it.effect("answers a regional reader from the nearest CLDR ancestor the node carries", () =>
+    Effect.gen(function* () {
+      const { ops, handlers, request, served } = localisedPages();
+      const { id } = yield* ops.create({
+        id: Option.none(),
+        state: { colour: "red", visibility: "public" },
+        locales: {
+          en: { title: "Color" },
+          "en-001": { title: "Colour" },
+          "es-419": { title: "Hola" },
+          es: { title: "Buenas" },
+        },
+      });
+      yield* Effect.forEach(
+        ["en-AU", "en-us", "es-MX", "es-ES"],
+        (tag) => request(accepting(tag), handlers.get({ params: { id } })),
+        { concurrency: 1 },
+      );
+      expect(served).toEqual(["en-001", "en", "es-419", "es"]);
+    }),
+  );
+
   it.effect(
     "answers a node in none of the preferences, the default included, as NodeNotFound",
     () =>
@@ -334,7 +366,7 @@ describe("a localised leaf's writes, through Content-Language", () => {
     () =>
       Effect.gen(function* () {
         const { ops, handlers, request } = localisedPages();
-        const [plain, listed] = yield* Effect.gen(function* () {
+        const [plain, listed, respelt] = yield* Effect.gen(function* () {
           const plainWrite = yield* request(
             {},
             handlers.create({ payload: { title: "Hi", colour: "red" } }),
@@ -343,13 +375,19 @@ describe("a localised leaf's writes, through Content-Language", () => {
             { "content-language": " it , de" },
             handlers.create({ payload: { title: "Ciao", colour: "red" } }),
           );
+          const respeltWrite = yield* request(
+            { "content-language": "pt-br" },
+            handlers.create({ payload: { title: "Oi", colour: "red" } }),
+          );
           return [
             yield* ops.getLocalised(plainWrite.data.id, ["en"]),
             yield* ops.getLocalised(listedWrite.data.id, ["it"]),
+            yield* ops.getLocalised(respeltWrite.data.id, ["pt-BR"]),
           ] as const;
         });
         expect(plain.locale).toBe("en");
         expect(listed.locale).toBe("it");
+        expect(respelt.locale).toBe("pt-BR");
       }),
   );
 });

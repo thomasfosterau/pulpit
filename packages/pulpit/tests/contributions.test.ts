@@ -15,12 +15,12 @@
  */
 
 import { it } from "@effect/vitest";
+import * as Translator from "@thomasfosterau/effect-l10n/Translator";
 import { describe, expect } from "vite-plus/test";
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
 import * as TestClock from "effect/testing/TestClock";
 import {
   covers,
@@ -34,8 +34,7 @@ import {
 import { makeInMemoryContributionStore, makeInMemoryVersionChain } from "../src/testing.ts";
 import type { ProposalRow } from "../src/Proposals.ts";
 import { defineTranslation, recordAcceptedTranslation } from "../src/Translation.ts";
-import { defineVersionChain, type ChainState } from "../src/VersionChain.ts";
-import { showValue } from "./fixtures.ts";
+import { defineVersionChain } from "../src/VersionChain.ts";
 
 const agent: AgentRef = { ref: "model:claude", model: "claude-test", provider: "anthropic" };
 
@@ -257,20 +256,22 @@ describe("the translation sweep", () => {
         targets: ["en", "fr", "de"],
         chain: port,
         candidates: { nodes: () => Effect.succeed(["n-1"]) },
-        translator: {
-          translate: ({ to, values }) =>
-            Effect.succeed(
-              R.map(values, (value): ChainState[string] => `${to}:${showValue(value)}`),
-            ),
-        },
         landing: {
           kind: "direct",
           update: chain.update,
           actorId: Option.some("u-bot"),
-          contributions: { record: contributions.record, agent },
+          contributions: { record: contributions.record, agentOf: () => agent },
         },
       });
-      yield* translation.sweep({ after: Option.none(), limit: 10 });
+      yield* translation.sweep({ after: Option.none(), limit: 10 }).pipe(
+        Effect.provideService(Translator.Translator, {
+          translate: ({ targetLocale, text }) =>
+            Effect.succeed({
+              text: `${targetLocale}:${text}`,
+              agent: { provider: "anthropic", model: "claude-test" },
+            }),
+        }),
+      );
       expect(
         Arr.map(store.contributions(), ({ version, scope, activity }) => ({
           version,

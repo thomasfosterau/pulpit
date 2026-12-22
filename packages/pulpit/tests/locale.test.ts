@@ -723,6 +723,14 @@ describe("a localised leaf's writes", () => {
       expect(yield* rejected(ops.update({ id, patch: {}, locales: { "": { title: "x" } } }))).toBe(
         "WriteRejected",
       );
+      // One spelling of a tag: a store matches it exactly.
+      const refusals = yield* Effect.forEach(
+        ["en-au", "pt_BR", "x-klingon", "fr--"],
+        (tag) => rejected(ops.update({ id, patch: {}, locales: { [tag]: { title: "x" } } })),
+        { concurrency: 1 },
+      );
+      expect(Arr.dedupe(refusals)).toEqual(["WriteRejected"]);
+      yield* ops.update({ id, patch: {}, locales: { "en-au": null } });
       // A carry-forward key is no write, and dropping a locale names no column.
       yield* ops.update({ id, patch: { title: undefined }, locales: { fr: null } });
     }),
