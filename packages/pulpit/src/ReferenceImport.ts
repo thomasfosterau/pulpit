@@ -232,8 +232,8 @@ export class ReferenceImportDeclarationError extends Schema.TaggedError<
  *
  * @since 0.2.0
  */
-export interface ReferenceImportDefinition<Row extends LeafRow, Resource, Following, E, R> {
-  readonly leaf: SubtypeDefinition<Row, Resource, Following, E, R>;
+export interface ReferenceImportDefinition<Row extends LeafRow, Resource, E, R> {
+  readonly leaf: SubtypeDefinition<Row, Resource, E, R>;
   readonly ids: ExternalIdStore<E, R>;
   readonly authorities: ReadonlyArray<string>;
   /** The bot account every import write is made as; it must hold the leaf's corpus-write rung. */
@@ -462,8 +462,8 @@ const conflict = (externalId: string, reason: ImportConflictReason): Outcome => 
  *
  * @since 0.2.0
  */
-export const defineReferenceImport = <Row extends LeafRow, Resource, Following, E, R>(
-  definition: ReferenceImportDefinition<Row, Resource, Following, E, R>,
+export const defineReferenceImport = <Row extends LeafRow, Resource, E, R>(
+  definition: ReferenceImportDefinition<Row, Resource, E, R>,
 ): ReferenceImportOps<E, R> => {
   const { leaf, ids, actor, fields } = definition;
   const { type } = leaf;
@@ -488,11 +488,11 @@ export const defineReferenceImport = <Row extends LeafRow, Resource, Following, 
     }
   });
 
-  const asActor: SubtypeOps<Resource, E, R, Following> = defineSubtype({
+  const asActor: SubtypeOps<Resource, E, R> = defineSubtype({
     ...leaf,
     viewer: Effect.succeedSome(actor),
   });
-  const asViewer: SubtypeOps<Resource, E, R, Following> = defineSubtype(leaf);
+  const asViewer: SubtypeOps<Resource, E, R> = defineSubtype(leaf);
 
   const declared = (authority: string): Effect.Effect<void, UnknownAuthority> =>
     HashSet.has(authorities, authority)

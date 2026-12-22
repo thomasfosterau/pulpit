@@ -275,9 +275,9 @@ export interface PostColumns {
  *
  * @since 0.1.0
  */
-export interface PostTypeBinding<Resource, E, R, Following = never> {
+export interface PostTypeBinding<Resource, E, R> {
   readonly ops: Pick<
-    SubtypeOps<Resource, E, R, Following>,
+    SubtypeOps<Resource, E, R>,
     | "type"
     | "get"
     | "getMany"
@@ -305,7 +305,7 @@ export interface PostTypeBinding<Resource, E, R, Following = never> {
    * `400 rest_invalid_param` for the type.
    */
   readonly search?: (
-    request: SearchRequest<Following>,
+    request: SearchRequest,
   ) => Effect.Effect<ReadonlyArray<{ readonly id: string }>, E, R>;
 }
 
@@ -318,9 +318,9 @@ export interface PostTypeBinding<Resource, E, R, Following = never> {
  *
  * @since 0.1.0
  */
-export interface SearchRequest<Following = never> {
+export interface SearchRequest {
   readonly query: string;
-  readonly where: ListFilter<Following>;
+  readonly where: ListFilter;
   readonly includeDeleted: boolean;
   readonly limit: number;
 }
@@ -358,7 +358,7 @@ export interface LocalisedItem {
  *
  * @since 0.1.0
  */
-export interface LocalisedReads<R, Following = never> {
+export interface LocalisedReads<R> {
   readonly defaultLocale: string;
   /**
    * The item in the first of `locales` it carries, or none when the read
@@ -373,7 +373,7 @@ export interface LocalisedReads<R, Following = never> {
    * carries (`SubtypeOps.listLocalised`), and the count of nodes.
    */
   readonly list: (
-    request: ListRequest<Following> & { readonly locales: ReadonlyArray<string> },
+    request: ListRequest & { readonly locales: ReadonlyArray<string> },
   ) => Effect.Effect<
     { readonly rows: ReadonlyArray<LocalisedItem>; readonly total: number },
     unknown,
@@ -388,16 +388,16 @@ export interface LocalisedReads<R, Following = never> {
  *
  * @since 0.1.0
  */
-export interface BoundPostType<R, Following = never> {
+export interface BoundPostType<R> {
   /** The kernel leaf's type, used in its purge tags. */
   readonly type: string;
   readonly columns: PostColumns;
   /** The ranked search, none for a leaf that binds none; its ids are best first. */
   readonly search: Option.Option<
-    (request: SearchRequest<Following>) => Effect.Effect<ReadonlyArray<string>, unknown, R>
+    (request: SearchRequest) => Effect.Effect<ReadonlyArray<string>, unknown, R>
   >;
   /** The `?lang=` reads, none for a leaf with no `defaultLocale`. */
-  readonly localised: Option.Option<LocalisedReads<R, Following>>;
+  readonly localised: Option.Option<LocalisedReads<R>>;
   /** The item, or none when the read gate hides it or it is missing (`SEC-AUTH-ENUM-001`). */
   readonly get: (id: string) => Effect.Effect<Option.Option<ShownItem>, unknown, R>;
   readonly getMany: (
@@ -405,7 +405,7 @@ export interface BoundPostType<R, Following = never> {
   ) => Effect.Effect<HashMap.HashMap<string, ShownItem>, unknown, R>;
   /** One page and its total; fails `InvalidListOrder` for an order the leaf doesn't sort by. */
   readonly list: (
-    request: ListRequest<Following>,
+    request: ListRequest,
   ) => Effect.Effect<
     { readonly rows: ReadonlyArray<ShownItem>; readonly total: number },
     unknown,
@@ -490,9 +490,9 @@ const isConfirmed = (item: ShownItem): boolean => item.fields.media?.bytesPendin
  *
  * @since 0.1.0
  */
-export const bind = <Resource, E, R, Following = never>(
-  binding: PostTypeBinding<Resource, E, R, Following>,
-): BoundPostType<R, Following> => {
+export const bind = <Resource, E, R>(
+  binding: PostTypeBinding<Resource, E, R>,
+): BoundPostType<R> => {
   const shown = (resource: Resource): ShownItem => ({
     fields: binding.fields(resource),
     serveable: binding.serveable(resource),
@@ -500,8 +500,8 @@ export const bind = <Resource, E, R, Following = never>(
   });
   // A pending file is missing to every reader until its bytes are confirmed.
   const confirmed = Option.match(Option.fromUndefinedOr(binding.columns.bytesPending), {
-    onNone: (): ListFilter<Following> => always,
-    onSome: (column): ListFilter<Following> => eq(column, false),
+    onNone: (): ListFilter => always,
+    onSome: (column): ListFilter => eq(column, false),
   });
   return {
     type: binding.ops.type,
@@ -526,7 +526,7 @@ export const bind = <Resource, E, R, Following = never>(
     owners: binding.ops.owners,
     search: Option.map(
       Option.fromNullishOr(binding.search),
-      (search) => (request: SearchRequest<Following>) =>
+      (search) => (request: SearchRequest) =>
         Effect.map(search(request), (hits) => hits.map(({ id }) => id)),
     ),
     scheduled: (ids) =>
@@ -539,7 +539,7 @@ export const bind = <Resource, E, R, Following = never>(
       }),
     localised: Option.map(
       Option.fromNullishOr(binding.defaultLocale),
-      (defaultLocale): LocalisedReads<R, Following> => ({
+      (defaultLocale): LocalisedReads<R> => ({
         defaultLocale,
         get: (id, locales) =>
           binding.ops.getLocalised(id, locales).pipe(
@@ -637,7 +637,7 @@ export interface AssignmentEnd {
  *
  * @since 0.1.0
  */
-export interface TaxonomyBinding<Term, Edge, E, R, Following = never> {
+export interface TaxonomyBinding<Term, Edge, E, R> {
   readonly terms: Pick<SubtypeOps<Term, E, R>, "type" | "get" | "getMany" | "list">;
   readonly columns: TermColumns;
   readonly fields: (term: Term) => TermFields;
@@ -646,7 +646,7 @@ export interface TaxonomyBinding<Term, Edge, E, R, Following = never> {
   /** A term's public URL. */
   readonly link: (fields: TermFields) => string;
   readonly assignments: Pick<
-    EdgeOps<unknown, Edge, E, R, Following>,
+    EdgeOps<unknown, Edge, E, R>,
     "list" | "memberFilter" | "nonMemberFilter" | "countBy"
   >;
   readonly ends: { readonly post: AssignmentEnd; readonly term: AssignmentEnd };
@@ -672,7 +672,7 @@ export interface ShownTerm {
  *
  * @since 0.1.0
  */
-export interface BoundTaxonomy<R, Following = never> {
+export interface BoundTaxonomy<R> {
   /** The kernel leaf's type, used in its purge tags. */
   readonly type: string;
   readonly columns: TermColumns;
@@ -686,13 +686,9 @@ export interface BoundTaxonomy<R, Following = never> {
   /** One page of terms, with its total by default or `more` with `total: false`; fails `InvalidListOrder` for an order the leaf doesn't sort by. */
   readonly list: (request: ListRequest) => Effect.Effect<Page<ShownTerm>, unknown, R>;
   /** The items holding a readable assignment to one of `termIds`, as a filter over the item leaf. */
-  readonly members: (
-    termIds: ReadonlyArray<string>,
-  ) => Effect.Effect<ListFilter<Following>, unknown, R>;
+  readonly members: (termIds: ReadonlyArray<string>) => Effect.Effect<ListFilter, unknown, R>;
   /** The items holding no readable assignment to any of `termIds`: the complement of `members`. */
-  readonly nonMembers: (
-    termIds: ReadonlyArray<string>,
-  ) => Effect.Effect<ListFilter<Following>, unknown, R>;
+  readonly nonMembers: (termIds: ReadonlyArray<string>) => Effect.Effect<ListFilter, unknown, R>;
   /** The readable assignments of each of `termIds`: its `count`. */
   readonly counts: (
     termIds: ReadonlyArray<string>,
@@ -712,9 +708,9 @@ export interface BoundTaxonomy<R, Following = never> {
  *
  * @since 0.1.0
  */
-export const bindTaxonomy = <Term, Edge, E, R, Following = never>(
-  binding: TaxonomyBinding<Term, Edge, E, R, Following>,
-): BoundTaxonomy<R, Following> => {
+export const bindTaxonomy = <Term, Edge, E, R>(
+  binding: TaxonomyBinding<Term, Edge, E, R>,
+): BoundTaxonomy<R> => {
   const shown = (term: Term): ShownTerm => ({
     fields: binding.fields(term),
     serveable: binding.serveable(term),
@@ -845,7 +841,7 @@ export interface WordPressCaching {
  *
  * @since 0.1.0
  */
-export interface WordPressConfig<R, Following = never> {
+export interface WordPressConfig<R> {
   readonly site: Site;
   /** The REST prefix (`/wp-json`, the default). */
   readonly prefix?: string;
@@ -864,9 +860,9 @@ export interface WordPressConfig<R, Following = never> {
   /** An item's public URL. */
   readonly link: (type: PostType, fields: PostFields) => string;
   /** The leaves bound to each post type; an unbound type has no route. */
-  readonly types: { readonly [Type in PostType]?: BoundPostType<R, Following> };
+  readonly types: { readonly [Type in PostType]?: BoundPostType<R> };
   /** The leaves bound to each taxonomy (phase 2); an unbound taxonomy has no route. */
-  readonly taxonomies?: { readonly [Tax in Taxonomy]?: BoundTaxonomy<R, Following> };
+  readonly taxonomies?: { readonly [Tax in Taxonomy]?: BoundTaxonomy<R> };
   readonly authors: AuthorSeam<R>;
 }
 
@@ -1465,7 +1461,7 @@ const statusOf = (type: PostType, item: ShownItem, now: Date): PostStatus => {
 };
 
 /** The filter one `status` value selects: the same facts {@link statusOf} reads. */
-const statusFilter = (type: PostType, columns: PostColumns, status: string): ListFilter<never> => {
+const statusFilter = (type: PostType, columns: PostColumns, status: string): ListFilter => {
   const live = ne("action", "delete");
   const draftColumn = columnOf(columns, "draft");
   const visibilityColumn = columnOf(columns, "visibility");
@@ -1477,30 +1473,27 @@ const statusFilter = (type: PostType, columns: PostColumns, status: string): Lis
     onNone: () => always,
     onSome: (column) => eq(column, false),
   });
-  const shown = and<never>(live, isPublic, notDraft);
+  const shown = and(live, isPublic, notDraft);
   const attachment = type === "attachment";
   return Match.value(status).pipe(
-    Match.when("publish", () => (attachment ? never : and<never>(shown, published(columns.date)))),
-    Match.when("future", () =>
-      attachment ? never : and<never>(shown, notPublished(columns.date)),
-    ),
+    Match.when("publish", () => (attachment ? never : and(shown, published(columns.date)))),
+    Match.when("future", () => (attachment ? never : and(shown, notPublished(columns.date)))),
     Match.when("inherit", () => (attachment ? shown : never)),
     Match.when("draft", () =>
       Option.match(draftColumn, {
         onNone: () => never,
-        onSome: (column) => and<never>(live, eq(column, true)),
+        onSome: (column) => and(live, eq(column, true)),
       }),
     ),
     Match.when("private", () =>
       Option.match(visibilityColumn, {
         onNone: () => never,
-        onSome: (column) =>
-          and<never>(live, notDraft, anyOf(column, ["private", "followers", "group"])),
+        onSome: (column) => and(live, notDraft, anyOf(column, ["private", "followers", "group"])),
       }),
     ),
     Match.when("trash", () => eq("action", "delete")),
     Match.when("any", () =>
-      or<never>(
+      or(
         ...["publish", "future", "inherit", "draft", "private"].map((value) =>
           statusFilter(type, columns, value),
         ),
@@ -1613,10 +1606,10 @@ type LinkEntry = readonly [rel: string, links: Schema.Json];
 
 // ── The API ───────────────────────────────────────────────────────────
 
-const whenSome = <A>(value: Option.Option<A>, filter: (value: A) => ListFilter<never>) =>
+const whenSome = <A>(value: Option.Option<A>, filter: (value: A) => ListFilter) =>
   Option.match(value, { onNone: () => always, onSome: filter });
 
-const unless = (values: ReadonlyArray<string>, filter: () => ListFilter<never>) =>
+const unless = (values: ReadonlyArray<string>, filter: () => ListFilter) =>
   Arr.isReadonlyArrayNonEmpty(values) ? filter() : always;
 
 /**
@@ -1625,7 +1618,7 @@ const unless = (values: ReadonlyArray<string>, filter: () => ListFilter<never>) 
  * row stays; a bare `noneOf` drops it, as SQL's `NULL <> ALL(…)` does.
  */
 const excluding = (column: string, values: ReadonlyArray<string>) =>
-  or<never>(isNull(column), noneOf(column, values));
+  or(isNull(column), noneOf(column, values));
 
 const mediaFields = (mediaOf: MediaFields) => ({
   alt_text: mediaOf.altText,
@@ -1757,7 +1750,7 @@ const boundNodeTags = (
 const termWires = (related: Related, taxonomy: Taxonomy, itemId: string) =>
   Arr.getSomes(termIdsOf(related, taxonomy, itemId).map((id) => HashMap.get(related.wire, id)));
 
-const whenGiven = <A>(value: Option.Option<A>, filter: (value: A) => ListFilter<never>) =>
+const whenGiven = <A>(value: Option.Option<A>, filter: (value: A) => ListFilter) =>
   Option.match(value, { onNone: () => always, onSome: filter });
 
 /**
@@ -1804,9 +1797,7 @@ const whenGiven = <A>(value: Option.Option<A>, filter: (value: A) => ListFilter<
  *
  * @since 0.1.0
  */
-export const defineWordPress = <R, Following = never>(
-  config: WordPressConfig<R, Following>,
-): WordPressApi<R> => {
+export const defineWordPress = <R>(config: WordPressConfig<R>): WordPressApi<R> => {
   const prefix = (config.prefix ?? "/wp-json").replace(/\/+$/, "");
   const { site, ids, authors, policy } = config;
   const root = `${site.url}${prefix}`;
@@ -1814,7 +1805,7 @@ export const defineWordPress = <R, Following = never>(
   const restUrl = (route: string) => `${root}${route}`;
   const idPattern = ids.mode === "integer" ? "(?P<id>[\\d]+)" : "(?P<id>[^/]+)";
 
-  const bound = (type: PostType): Option.Option<BoundPostType<R, Following>> =>
+  const bound = (type: PostType): Option.Option<BoundPostType<R>> =>
     Option.fromNullishOr(config.types[type]);
 
   const cacheTags = (
@@ -1831,9 +1822,7 @@ export const defineWordPress = <R, Following = never>(
       : Effect.succeed(response);
 
   /** The bound taxonomies applying to `type`, in route order. */
-  const taxonomiesOf = (
-    type: PostType,
-  ): ReadonlyArray<readonly [Taxonomy, BoundTaxonomy<R, Following>]> =>
+  const taxonomiesOf = (type: PostType): ReadonlyArray<readonly [Taxonomy, BoundTaxonomy<R>]> =>
     Arr.getSomes(
       TAXONOMIES.map(([, taxonomy]) =>
         Option.filter(
@@ -1865,7 +1854,7 @@ export const defineWordPress = <R, Following = never>(
       Arr.zip(params.terms, decoded),
       ([[taxonomy, mode], termIds]) =>
         Option.match(Option.fromNullishOr(config.taxonomies?.[taxonomy]), {
-          onNone: () => Effect.succeed<ListFilter<Following>>(mode === "include" ? never : always),
+          onNone: () => Effect.succeed<ListFilter>(mode === "include" ? never : always),
           onSome: (binding) =>
             internal(mode === "include" ? binding.members(termIds) : binding.nonMembers(termIds)),
         }),
@@ -2478,7 +2467,7 @@ export const defineWordPress = <R, Following = never>(
    */
   const withSchedules = Effect.fnUntraced(function* (
     type: PostType,
-    binding: BoundPostType<R, Following>,
+    binding: BoundPostType<R>,
     items: ReadonlyArray<ShownItem>,
   ) {
     // An attachment has no `future`: it is `inherit` once it is not a draft.
@@ -2503,14 +2492,14 @@ export const defineWordPress = <R, Following = never>(
   });
 
   /** The `?lang=` bound of a type: its localised reads, or `lang` is not supported for it. */
-  const localisedOf = (binding: BoundPostType<R, Following>) =>
+  const localisedOf = (binding: BoundPostType<R>) =>
     Effect.fromOption(binding.localised).pipe(
       Effect.mapError(() => invalidParams({ lang: "lang is not supported for this post type." })),
     );
 
   /** One item in `tag`'s fallback order: the requested tag, its CLDR ancestors, then the leaf's default. */
   const localisedItem = Effect.fnUntraced(function* (
-    binding: BoundPostType<R, Following>,
+    binding: BoundPostType<R>,
     id: string,
     tag: string,
   ) {
@@ -2524,7 +2513,7 @@ export const defineWordPress = <R, Following = never>(
 
   const getItem = Effect.fnUntraced(function* (
     type: PostType,
-    binding: BoundPostType<R, Following>,
+    binding: BoundPostType<R>,
     rawId: string,
     query: Query,
   ) {
@@ -2578,7 +2567,7 @@ export const defineWordPress = <R, Following = never>(
 
   const listItems = Effect.fnUntraced(function* (
     type: PostType,
-    binding: BoundPostType<R, Following>,
+    binding: BoundPostType<R>,
     query: Query,
   ) {
     const { columns } = binding;
@@ -2623,13 +2612,10 @@ export const defineWordPress = <R, Following = never>(
     ]);
 
     /** A filter over a bound column; collectionParams refused a parameter whose column is absent. */
-    const onColumn = (
-      key: keyof PostColumns,
-      filter: (column: string) => ListFilter<never>,
-    ): ListFilter<never> =>
+    const onColumn = (key: keyof PostColumns, filter: (column: string) => ListFilter): ListFilter =>
       Option.match(columnOf(columns, key), { onNone: () => never, onSome: filter });
-    const where = and<Following>(
-      or<never>(...params.statuses.map((status) => statusFilter(type, columns, status))),
+    const where = and(
+      or(...params.statuses.map((status) => statusFilter(type, columns, status))),
       whenGiven(params.include, () => anyOf("id", include)),
       unless(exclude, () => noneOf("id", exclude)),
       whenGiven(params.slug, (slugs) => anyOf(columns.slug, slugs)),
@@ -2785,10 +2771,7 @@ export const defineWordPress = <R, Following = never>(
   // ── Terms ───────────────────────────────────────────────────────────
 
   /** The readable parents of `terms` (one `getMany`), so a hidden parent is `0`. */
-  const readableParents = (
-    binding: BoundTaxonomy<R, Following>,
-    terms: ReadonlyArray<ShownTerm>,
-  ) => {
+  const readableParents = (binding: BoundTaxonomy<R>, terms: ReadonlyArray<ShownTerm>) => {
     const parentIds = Arr.dedupe(Arr.getSomes(terms.map(({ fields }) => fields.parent)));
     return Arr.isReadonlyArrayNonEmpty(parentIds)
       ? internal(binding.getMany(parentIds))
@@ -2798,7 +2781,7 @@ export const defineWordPress = <R, Following = never>(
   /** Terms on the wire: their ids and readable parents encoded in one batch. */
   const termBodies = Effect.fnUntraced(function* (
     taxonomy: Taxonomy,
-    binding: BoundTaxonomy<R, Following>,
+    binding: BoundTaxonomy<R>,
     terms: ReadonlyArray<ShownTerm>,
     counts: HashMap.HashMap<string, number>,
     context: "view" | "embed",
@@ -2838,7 +2821,7 @@ export const defineWordPress = <R, Following = never>(
 
   const getTerm = Effect.fnUntraced(function* (
     taxonomy: Taxonomy,
-    binding: BoundTaxonomy<R, Following>,
+    binding: BoundTaxonomy<R>,
     rawId: string,
     query: Query,
   ) {
@@ -2862,10 +2845,7 @@ export const defineWordPress = <R, Following = never>(
   });
 
   /** The item `post=` names, read through the post types the taxonomy applies to; a hidden one is unknown. */
-  const termsOfPost = Effect.fnUntraced(function* (
-    binding: BoundTaxonomy<R, Following>,
-    postId: string,
-  ) {
+  const termsOfPost = Effect.fnUntraced(function* (binding: BoundTaxonomy<R>, postId: string) {
     const found = yield* Effect.forEach(
       Arr.getSomes(binding.postTypes.map(bound)),
       (postBinding) => internal(postBinding.get(postId)),
@@ -2888,7 +2868,7 @@ export const defineWordPress = <R, Following = never>(
    * A larger match is `400 rest_invalid_param` rather than a short answer.
    */
   const everyTerm = Effect.fnUntraced(function* (
-    binding: BoundTaxonomy<R, Following>,
+    binding: BoundTaxonomy<R>,
     params: TermParams,
     request: ListRequest,
   ) {
@@ -2917,7 +2897,7 @@ export const defineWordPress = <R, Following = never>(
   });
 
   /** One page of terms, an undeclared order answering `400 rest_invalid_param`. */
-  const termPage = (binding: BoundTaxonomy<R, Following>, request: ListRequest) =>
+  const termPage = (binding: BoundTaxonomy<R>, request: ListRequest) =>
     binding.list(request).pipe(
       Effect.catchIf(Schema.is(InvalidListOrder), () =>
         Effect.fail(invalidParams({ orderby: "orderby is not sortable for this taxonomy." })),
@@ -2948,7 +2928,7 @@ export const defineWordPress = <R, Following = never>(
 
   const listTerms = Effect.fnUntraced(function* (
     taxonomy: Taxonomy,
-    binding: BoundTaxonomy<R, Following>,
+    binding: BoundTaxonomy<R>,
     query: Query,
   ) {
     const { columns } = binding;
@@ -2983,7 +2963,7 @@ export const defineWordPress = <R, Following = never>(
           }),
         )
       : Option.none<ReadonlyArray<string>>();
-    const where = and<never>(
+    const where = and(
       whenSome(params.include, () => anyOf("id", include)),
       Arr.isReadonlyArrayNonEmpty(exclude) ? noneOf("id", exclude) : always,
       whenSome(params.slug, (slugs) => anyOf(columns.slug, slugs)),

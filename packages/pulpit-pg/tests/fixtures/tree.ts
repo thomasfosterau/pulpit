@@ -25,6 +25,7 @@ import { makeProposalTable } from "@thomasfosterau/pulpit-pg/Proposals";
 import { makeReactionTable } from "@thomasfosterau/pulpit-pg/Reactions";
 import { makeReportTable } from "@thomasfosterau/pulpit-pg/Reports";
 import { makeRelationshipTable } from "@thomasfosterau/pulpit-pg/Social";
+import { tableRelation, type FilterRelations } from "@thomasfosterau/pulpit-pg/Filter";
 import * as Schema from "effect/Schema";
 
 /** A `timestamp with time zone` decoded as a `Date`, as the kernel reads one. */
@@ -257,3 +258,9 @@ export const fixtureDatabase = Database.make(
 
 /** The suites' database client. */
 export class Db extends Client.Service<Db>()("pulpit-pg/test/Db", [fixtureDatabase]) {}
+
+/** The follower and membership sets the read-scope tests name, over the two tables above. */
+export const seamRelations: FilterRelations = {
+  follows: tableRelation(follows, "ownerId"),
+  groupMembers: tableRelation(groupMembers, "groupId"),
+};

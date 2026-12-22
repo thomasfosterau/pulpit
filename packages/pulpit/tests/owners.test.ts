@@ -10,7 +10,7 @@ import * as P from "effect/Predicate";
 import * as TestClock from "effect/testing/TestClock";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import { MAX_SET_VALUES } from "../src/Filter.ts";
+import { MAX_SET_VALUES, always } from "../src/Filter.ts";
 import { byCodePoint } from "../src/internal/list-order.ts";
 import {
   defineSubtype,
@@ -137,7 +137,7 @@ describe("SubtypeOps.owners", () => {
                   limit: MAX_PAGE_LIMIT,
                   offset: 0,
                   includeDeleted,
-                  where: { kind: "always" },
+                  where: always,
                 }),
               ],
               { concurrency: 1 },

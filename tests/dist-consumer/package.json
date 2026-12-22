@@ -7,6 +7,7 @@
   "dependencies": {
     "@thomasfosterau/effect-auth": "catalog:",
     "@thomasfosterau/effect-domain": "catalog:",
+    "@thomasfosterau/effect-ext": "catalog:",
     "@thomasfosterau/effect-jsonapi": "catalog:",
     "@thomasfosterau/effect-l10n": "catalog:",
     "@thomasfosterau/effect-media": "catalog:",

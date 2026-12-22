@@ -123,8 +123,10 @@ import {
   LOCALE_COLUMN,
   ne,
   never,
+  noMembers,
   or,
   type ListFilter,
+  type MemberSet,
 } from "./Filter.ts";
 import { byCodePoint } from "./internal/list-order.ts";
 import { knownViewer, knownViewerOf, readScopeDelegated } from "./internal/delegated-access.ts";
@@ -292,8 +294,8 @@ export const viewerFromGuards = <Id, User extends ViewerAccount, Rung extends st
 /**
  * The follower seam — the `followers` visibility state's one external fact.
  * `isFollower` answers one row's question from approved follows only;
- * `following` answers a list's, as whatever the list filter's `in` node takes
- * (a subquery in SQL). A pending follow request answers false and is absent
+ * `following` answers a list's, as the set `./Filter`'s `isIn` tests (a
+ * subquery in SQL). A pending follow request answers false and is absent
  * from the set, so it opens no row (`PUB-009`).
  *
  * It is also the **audience seam**: the optional `isMember` /
@@ -305,14 +307,14 @@ export const viewerFromGuards = <Id, User extends ViewerAccount, Rung extends st
  *
  * @since 0.1.0
  */
-export interface FollowerSeam<Following, E, R> {
+export interface FollowerSeam<E, R> {
   /** Whether `followerId` has an approved follow of `ownerId`: the single-row question. */
   readonly isFollower: (followerId: string, ownerId: string) => Effect.Effect<boolean, E, R>;
   /**
-   * The owners `followerId` has approved follows of, as the list filter's
-   * `in` set (a subquery in SQL, never a materialised array).
+   * The owners `followerId` has approved follows of, for `./Filter`'s `isIn`
+   * (a subquery in SQL, never a materialised array).
    */
-  readonly following: (followerId: string) => Following;
+  readonly following: (followerId: string) => MemberSet;
   /**
    * Whether `accountId` is a member of `groupId`: the single-row question a
    * `group` row asks. Absent, no account is.
@@ -321,27 +323,24 @@ export interface FollowerSeam<Following, E, R> {
    */
   readonly isMember?: (accountId: string, groupId: string) => Effect.Effect<boolean, E, R>;
   /**
-   * The groups `accountId` is a member of, as the list filter's `in` set (a
+   * The groups `accountId` is a member of, for `./Filter`'s `isIn` (a
    * subquery in SQL: `select group_id from memberships where account_id =
    * $viewer`). Absent, a list shows no `group` row by membership.
    *
    * @since 0.2.0
    */
-  readonly groups?: (accountId: string) => Following;
+  readonly groups?: (accountId: string) => MemberSet;
 }
 
 /**
- * The fail-closed follower seam: nobody follows anybody. `nobody` is the
- * matches-nothing value of the `in` node (SQL: `(select null::uuid where false)`).
+ * The fail-closed follower seam: nobody follows anybody.
  *
  * @since 0.1.0
  */
-export const nobodyFollows = <Following>(
-  nobody: Following,
-): FollowerSeam<Following, never, never> => ({
+export const nobodyFollows: FollowerSeam<never, never> = {
   isFollower: () => Effect.succeed(false),
-  following: () => nobody,
-});
+  following: () => noMembers,
+};
 
 /**
  * Adapt a follower seam to fail closed and continue: relationship failures
@@ -351,9 +350,7 @@ export const nobodyFollows = <Following>(
  *
  * @since 0.4.0
  */
-export const followersOrNobody = <Following, E, R>(
-  seam: FollowerSeam<Following, E, R>,
-): FollowerSeam<Following, never, R> => {
+export const followersOrNobody = <E, R>(seam: FollowerSeam<E, R>): FollowerSeam<never, R> => {
   const isMember = seam.isMember;
   const orFalse = (effect: Effect.Effect<boolean, E, R>, message: string) =>
     Effect.orElseSucceed(
@@ -376,9 +373,7 @@ export const followersOrNobody = <Following, E, R>(
   return seam.groups === undefined ? withMember : { ...withMember, groups: seam.groups };
 };
 
-const memoizedFollowers = <Following, E, R>(
-  seam: FollowerSeam<Following, E, R>,
-): FollowerSeam<Following, E, R> => {
+const memoizedFollowers = <E, R>(seam: FollowerSeam<E, R>): FollowerSeam<E, R> => {
   const answers = MutableHashMap.empty<string, MutableHashMap.MutableHashMap<string, boolean>>();
   return {
     ...seam,
@@ -481,28 +476,25 @@ export class SubtypeDeclarationError extends Schema.TaggedError<
  *
  * @since 0.1.0
  */
-export type ReadScope<Following> =
+export type ReadScope =
   | { readonly kind: "all" }
   | { readonly kind: "public" }
   | {
       readonly kind: "member";
       readonly userId: string;
-      readonly following: Following;
+      readonly following: MemberSet;
       /**
-       * The groups the account belongs to, as the list filter's `in` set;
+       * The groups the account belongs to, for `./Filter`'s `isIn`;
        * absent when the seam has no `groups`, and then no `group` row lists
        * by membership.
        *
        * @since 0.2.0
        */
-      readonly groups?: Following;
+      readonly groups?: MemberSet;
     };
 
 /** A signed-in account's member scope; `groups` only when the seam answers it, so its absence is the key's. */
-const memberScope = <Following>(
-  userId: string,
-  seam: FollowerSeam<Following, unknown, unknown>,
-): ReadScope<Following> => {
+const memberScope = (userId: string, seam: FollowerSeam<unknown, unknown>): ReadScope => {
   const following = seam.following(userId);
   if (seam.groups === undefined) return { kind: "member", userId, following };
   return { kind: "member", userId, following, groups: seam.groups(userId) };
@@ -517,11 +509,11 @@ const memberScope = <Following>(
  *
  * @since 0.1.0
  */
-export const readScopeFor = <Following>(
+export const readScopeFor = (
   viewer: Viewer,
   policy: AccessPolicy,
-  followers: FollowerSeam<Following, unknown, unknown>,
-): ReadScope<Following> => {
+  followers: FollowerSeam<unknown, unknown>,
+): ReadScope => {
   const scope = readScopeDelegated(viewer, policy);
   return scope.kind === "member" ? memberScope(scope.userId, followers) : { kind: scope.kind };
 };
@@ -582,7 +574,7 @@ export interface OwnedFacts {
 export const canViewOwned = <E, R>(
   viewer: Viewer,
   policy: AccessPolicy,
-  followers: FollowerSeam<unknown, E, R>,
+  followers: FollowerSeam<E, R>,
   row: OwnedFacts,
 ): Effect.Effect<boolean, E, R> =>
   canViewOwnedRow(viewer, policy, followers, {
@@ -696,13 +688,13 @@ export const ownedAccess = (
  *
  * @since 0.1.0
  */
-export const ownedListFilter = <Following>(
+export const ownedListFilter = (
   access: Extract<LeafAccess, { kind: "owned" }>,
   viewColumns: HashSet.HashSet<string>,
-  scope: ReadScope<Following>,
-): ListFilter<Following> => {
+  scope: ReadScope,
+): ListFilter => {
   if (!declaresColumns(access, viewColumns)) return never;
-  const published = (filter: ListFilter<Following>): ListFilter<Following> =>
+  const published = (filter: ListFilter): ListFilter =>
     and(
       filter,
       ...Option.toArray(Option.map(access.draftColumn, (draft) => eq(draft, false))),
@@ -712,7 +704,7 @@ export const ownedListFilter = <Following>(
     );
   return Match.value(scope).pipe(
     Match.discriminatorsExhaustive("kind")({
-      all: (): ListFilter<Following> => always,
+      all: (): ListFilter => always,
       public: () => published(eq(access.visibilityColumn, "public")),
       member: (member) =>
         or(
@@ -742,11 +734,11 @@ export const ownedListFilter = <Following>(
  *
  * @since 0.1.0
  */
-export const softDeleteFilter = <Following>(
+export const softDeleteFilter = (
   viewer: Viewer,
   policy: AccessPolicy,
   includeDeleted: boolean,
-): ListFilter<Following> =>
+): ListFilter =>
   includeDeleted && Option.exists(knownViewer(viewer), policy.canViewDeleted)
     ? always
     : ne("action", "delete");
@@ -770,23 +762,23 @@ export const softDeleteFilter = <Following>(
  *
  * @since 0.1.0
  */
-export const referencePrivacyFilter = <Following>(
+export const referencePrivacyFilter = (
   viewer: Viewer,
   policy: AccessPolicy,
   viewColumns: HashSet.HashSet<string>,
   followersArm: Option.Option<{
     readonly access: Extract<LeafAccess, { kind: "reference" }>;
-    readonly followers: FollowerSeam<Following, unknown, unknown>;
+    readonly followers: FollowerSeam<unknown, unknown>;
   }> = Option.none(),
-): ListFilter<Following> =>
+): ListFilter =>
   Option.match(followersArm, {
-    onNone: () => referenceListFilter<Following>({}, viewColumns, publicOrAll(viewer, policy)),
+    onNone: () => referenceListFilter({}, viewColumns, publicOrAll(viewer, policy)),
     onSome: (arm) =>
       referenceListFilter(arm.access, viewColumns, readScopeFor(viewer, policy, arm.followers)),
   });
 
 /** A read scope without the follower set: a member reads as the anonymous do. */
-const publicOrAll = <Following>(viewer: Viewer, policy: AccessPolicy): ReadScope<Following> =>
+const publicOrAll = (viewer: Viewer, policy: AccessPolicy): ReadScope =>
   readScopeDelegated(viewer, policy).kind === "all" ? { kind: "all" } : { kind: "public" };
 
 // ── The write gates ───────────────────────────────────────────────────
@@ -1066,9 +1058,9 @@ export interface ListOrder {
  *
  * @since 0.1.0
  */
-export interface DistinctQuery<Following> {
+export interface DistinctQuery {
   readonly column: string;
-  readonly where: ListFilter<Following>;
+  readonly where: ListFilter;
   readonly limit: number;
   readonly offset: number;
   /** Omit the exact distinct total and report `more` instead. */
@@ -1096,8 +1088,8 @@ export interface DistinctQuery<Following> {
  *
  * @since 0.2.0
  */
-export interface LocalisedListQuery<Following> {
-  readonly where: ListFilter<Following>;
+export interface LocalisedListQuery {
+  readonly where: ListFilter;
   readonly orderBy: ReadonlyArray<ListOrder>;
   readonly limit: number;
   readonly offset: number;
@@ -1114,7 +1106,7 @@ export interface LocalisedListQuery<Following> {
  *
  * @since 0.1.0
  */
-export interface LeafStore<Row extends LeafRow, Following, E, R> {
+export interface LeafStore<Row extends LeafRow, E, R> {
   /** The view's column names; an owned declaration naming a column outside this set reads nothing (`get`, `getMany` or `list`). */
   readonly columns: HashSet.HashSet<string>;
   /** One row of the current-version view by id, or none. Applies no visibility policy. */
@@ -1131,7 +1123,7 @@ export interface LeafStore<Row extends LeafRow, Following, E, R> {
    * order never changes which rows match `where`, nor the default `total`.
    */
   readonly list: (query: {
-    readonly where: ListFilter<Following>;
+    readonly where: ListFilter;
     readonly orderBy: ReadonlyArray<ListOrder>;
     readonly limit: number;
     readonly offset: number;
@@ -1146,7 +1138,7 @@ export interface LeafStore<Row extends LeafRow, Following, E, R> {
    *
    * @since 0.2.0
    */
-  readonly listLocalised: (query: LocalisedListQuery<Following>) => Effect.Effect<Page<Row>, E, R>;
+  readonly listLocalised: (query: LocalisedListQuery) => Effect.Effect<Page<Row>, E, R>;
   /**
    * The distinct values of `column` among the view rows matching `where`
    *: `SELECT DISTINCT <column> … WHERE <where> AND <column> IS
@@ -1155,7 +1147,7 @@ export interface LeafStore<Row extends LeafRow, Following, E, R> {
    * `total: false`. Only string values are distinct values; a `NULL` or
    * non-string one is none. Applies no visibility policy.
    */
-  readonly distinct: (query: DistinctQuery<Following>) => Effect.Effect<Page<string>, E, R>;
+  readonly distinct: (query: DistinctQuery) => Effect.Effect<Page<string>, E, R>;
   /** The owner of an owned node (`core.node_owner`), or none. */
   readonly ownerOf: (id: string) => Effect.Effect<Option.Option<string>, E, R>;
   /** Record a freshly created owned node's owner. */
@@ -1229,8 +1221,8 @@ export interface PublicationStore<E, R> {
  *
  * @since 0.1.0
  */
-export interface LiveView<Row extends LeafRow, Following, E, R> extends Pick<
-  LeafStore<Row, Following, E, R>,
+export interface LiveView<Row extends LeafRow, E, R> extends Pick<
+  LeafStore<Row, E, R>,
   "get" | "getMany"
 > {
   /**
@@ -1239,7 +1231,7 @@ export interface LiveView<Row extends LeafRow, Following, E, R> extends Pick<
    * reads, its head or its live version, or not at all.
    */
   readonly distinct: (
-    query: DistinctQuery<Following> & { readonly headFor: ListFilter<Following> },
+    query: DistinctQuery & { readonly headFor: ListFilter },
   ) => Effect.Effect<Page<string>, E, R>;
   /**
    * The page under `where`, ordered as `LeafStore.list` orders, over one
@@ -1249,8 +1241,8 @@ export interface LiveView<Row extends LeafRow, Following, E, R> extends Pick<
    * none.
    */
   readonly list: (
-    query: Parameters<LeafStore<Row, Following, E, R>["list"]>[0] & {
-      readonly headFor: ListFilter<Following>;
+    query: Parameters<LeafStore<Row, E, R>["list"]>[0] & {
+      readonly headFor: ListFilter;
     },
   ) => Effect.Effect<Page<Row>, E, R>;
   /**
@@ -1261,7 +1253,7 @@ export interface LiveView<Row extends LeafRow, Following, E, R> extends Pick<
    * @since 0.2.0
    */
   readonly listLocalised: (
-    query: LocalisedListQuery<Following> & { readonly headFor: ListFilter<Following> },
+    query: LocalisedListQuery & { readonly headFor: ListFilter },
   ) => Effect.Effect<Page<Row>, E, R>;
 }
 
@@ -1271,8 +1263,8 @@ export interface LiveView<Row extends LeafRow, Following, E, R> extends Pick<
  *
  * @since 0.1.0
  */
-export interface PublicationDeclaration<Row extends LeafRow, Following, E, R> {
-  readonly live: LiveView<Row, Following, E, R>;
+export interface PublicationDeclaration<Row extends LeafRow, E, R> {
+  readonly live: LiveView<Row, E, R>;
   readonly facts: PublicationStore<E, R>;
   /**
    * The node id this request holds a preview grant for (a signed, expiring
@@ -1717,7 +1709,7 @@ const sortableColumns = (
  *
  * @since 0.1.0
  */
-export interface SubtypeDefinition<Row extends LeafRow, Resource, Following, E, R> {
+export interface SubtypeDefinition<Row extends LeafRow, Resource, E, R> {
   /** The leaf's JSON:API wire type — names spans and tags `NodeNotFound`. */
   readonly type: string;
   /** How the leaf is gated: `reference` corpus material or `owned` per-member rows. */
@@ -1725,13 +1717,13 @@ export interface SubtypeDefinition<Row extends LeafRow, Resource, Following, E, 
   /** The leaf's version chain, which every write appends through and every history read reads. */
   readonly chain: VersionChain<E, R>;
   /** The current-version view the reads and lists go through, plus the owner stamp. */
-  readonly leaves: LeafStore<Row, Following, E, R>;
+  readonly leaves: LeafStore<Row, E, R>;
   /** The request's viewer (effect-auth's session context). */
   readonly viewer: Effect.Effect<Viewer, never, R>;
   /** The application's role axes. */
   readonly policy: AccessPolicy;
   /** The follower seam; {@link nobodyFollows} when the runtime provides none. */
-  readonly followers: FollowerSeam<Following, E, R>;
+  readonly followers: FollowerSeam<E, R>;
   /** Shape a view row into the resource (sync; links resolved by the caller's mapper). */
   readonly toResource: (row: Row) => Resource;
   /**
@@ -1792,7 +1784,7 @@ export interface SubtypeDefinition<Row extends LeafRow, Resource, Following, E, 
    * hidden from them, which is what `draft` means on such a leaf).
    * Without it, head and live are one.
    */
-  readonly publication?: PublicationDeclaration<Row, Following, E, R>;
+  readonly publication?: PublicationDeclaration<Row, E, R>;
 }
 
 /**
@@ -1800,7 +1792,7 @@ export interface SubtypeDefinition<Row extends LeafRow, Resource, Following, E, 
  *
  * @since 0.1.0
  */
-export interface ListRequest<Following = never> {
+export interface ListRequest {
   readonly limit: number;
   readonly offset: number;
   /** Omit the exact total and report `more` instead; omitted reads the total. */
@@ -1808,10 +1800,10 @@ export interface ListRequest<Following = never> {
   readonly includeDeleted: boolean;
   /**
    * The family's own extra predicate (a `?filter[published]=`), or `always`.
-   * It may read the follower seam's `Following`, as an edge family's
-   * `memberFilter` does, when the leaf's `SubtypeOps` carries it.
+   * It may test a `MemberSet`, as an edge family's `memberFilter` does, when
+   * the leaf's store is given the relation the set names.
    */
-  readonly where: ListFilter<Following>;
+  readonly where: ListFilter;
   /**
    * The order, its keys in turn, closed by `id` ascending with `NULL`s last
    * in both directions (see {@link ListOrder}); absent, empty or `null` (as
@@ -1893,7 +1885,7 @@ export interface CreateRequest extends VersionWriteMetadata {
  *
  * @since 0.1.0
  */
-export interface SubtypeOps<Resource, E, R, Following = never> {
+export interface SubtypeOps<Resource, E, R> {
   /** The leaf's wire type, as declared. */
   readonly type: string;
   /** The access declaration the operations gate by. */
@@ -2052,9 +2044,7 @@ export interface SubtypeOps<Resource, E, R, Following = never> {
    * order never changes which rows are listed, nor the total
    * (`SEC-AUTH-ENUM-001`).
    */
-  readonly list: (
-    request: ListRequest<Following>,
-  ) => Effect.Effect<Page<Resource>, InvalidListOrder | E, R>;
+  readonly list: (request: ListRequest) => Effect.Effect<Page<Resource>, InvalidListOrder | E, R>;
   /**
    * {@link SubtypeOps.list} for a localised leaf, falling back per node
    *: one item per node the viewer may list, in the first of
@@ -2072,7 +2062,7 @@ export interface SubtypeOps<Resource, E, R, Following = never> {
    * @since 0.2.0
    */
   readonly listLocalised: (
-    request: ListRequest<Following> & { readonly locales: ReadonlyArray<string> },
+    request: ListRequest & { readonly locales: ReadonlyArray<string> },
   ) => Effect.Effect<Page<LocalisedResource<Resource>>, InvalidListOrder | E, R>;
   /**
    * Gated like a write (`READ-009`): the history exposes every state,
@@ -2133,9 +2123,9 @@ const actor = (account: ViewerAccount) => Option.some(account.id);
  *
  * @since 0.1.0
  */
-export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
-  definition: SubtypeDefinition<Row, Resource, Following, E, R>,
-): SubtypeOps<Resource, E, R, Following> => {
+export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
+  definition: SubtypeDefinition<Row, Resource, E, R>,
+): SubtypeOps<Resource, E, R> => {
   const { type, access, leaves, policy, followers, toResource } = definition;
   const hooks = definition.hooks ?? Effect.succeed(noHooks<Resource, E, R>());
   const editorial = Option.fromUndefinedOr(definition.editorial);
@@ -2254,7 +2244,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
   const rowVisible = (
     viewer: Viewer,
     row: Row,
-    audience: FollowerSeam<Following, E, R> = followers,
+    audience: FollowerSeam<E, R> = followers,
   ): Effect.Effect<boolean, E, R> => {
     if (access.kind === "reference") {
       return canViewReferenceRow(access, leaves.columns, viewer, policy, audience, row);
@@ -2267,7 +2257,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
   const visible = (
     viewer: Viewer,
     row: Row,
-    audience: FollowerSeam<Following, E, R> = followers,
+    audience: FollowerSeam<E, R> = followers,
   ): Effect.Effect<boolean, E, R> =>
     row.action === "delete" && !Option.exists(knownViewer(viewer), policy.canViewDeleted)
       ? Effect.succeed(false)
@@ -2306,7 +2296,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
   const visibleRow = Effect.fnUntraced(function* (
     viewer: Viewer,
     id: string,
-    audience: FollowerSeam<Following, E, R> = followers,
+    audience: FollowerSeam<E, R> = followers,
   ) {
     const head = yield* leaves.get(id);
     const row = Option.isSome(head) ? yield* chosenRow(viewer, head.value) : Option.none();
@@ -2384,7 +2374,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
     if (access.kind !== "owned") return emptyPage<string>(request);
     const viewer = yield* knownViewerOf(definition.viewer);
     const among = request.among === undefined ? always : anyOf(access.ownerColumn, request.among);
-    const query: DistinctQuery<Following> = {
+    const query: DistinctQuery = {
       column: access.ownerColumn,
       where: searchScopeFilter({ access, columns: leaves.columns, policy, followers }, viewer, {
         includeDeleted: request.includeDeleted,
@@ -2418,7 +2408,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
     // One read of the requested locales' rows, from the version the gate chose.
     const wanted = Arr.dedupe(locales);
     const query = {
-      where: and<Following>(eq("id", id), localeIn(wanted)),
+      where: and(eq("id", id), localeIn(wanted)),
       orderBy: [],
       limit: Math.max(1, Math.min(wanted.length, MAX_PAGE_LIMIT)),
       offset: 0,
@@ -2474,12 +2464,12 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
   });
 
   /** The heads a viewer below the head-reading rungs reads (see {@link ownHeadsOf}). */
-  const ownHeads = (viewer: Viewer): ListFilter<Following> => ownHeadsOf(access, viewer);
+  const ownHeads = (viewer: Viewer): ListFilter => ownHeadsOf(access, viewer);
 
   const readLocalised = Effect.fnUntraced(function* (
     viewer: Viewer,
-    query: LocalisedListQuery<Following>,
-    headFor: ListFilter<Following>,
+    query: LocalisedListQuery,
+    headFor: ListFilter,
   ) {
     return yield* Option.match(publication, {
       onNone: () => leaves.listLocalised(query),
@@ -2506,7 +2496,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
     const viewer = yield* knownViewerOf(definition.viewer);
     const previewIds = yield* Effect.filter(unique, (id) => previewing(id));
     const audience = memoizedFollowers(followers);
-    const query: LocalisedListQuery<Following> = {
+    const query: LocalisedListQuery = {
       where: anyOf("id", unique),
       orderBy: [],
       limit: Math.min(unique.length, MAX_PAGE_LIMIT),
@@ -2529,7 +2519,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
     return HashMap.fromIterable(found);
   });
 
-  const list = Effect.fn(`${type}.list`)(function* (request: ListRequest<Following>) {
+  const list = Effect.fn(`${type}.list`)(function* (request: ListRequest) {
     const orderBy = yield* checkedOrder(type, isSortable, request.orderBy ?? []);
     const viewer = yield* knownViewerOf(definition.viewer);
     const where = searchScopeFilter(
@@ -2555,15 +2545,15 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
   });
 
   const listLocalised = Effect.fn(`${type}.listLocalised`)(function* (
-    request: ListRequest<Following> & { readonly locales: ReadonlyArray<string> },
+    request: ListRequest & { readonly locales: ReadonlyArray<string> },
   ) {
     const orderBy = yield* checkedOrder(type, isSortable, request.orderBy ?? []);
     if (Option.isNone(localeLevel)) return emptyPage<LocalisedResource<Resource>>(request);
     const viewer = yield* knownViewerOf(definition.viewer);
     const locales = Arr.dedupe(request.locales);
-    const query: LocalisedListQuery<Following> = {
+    const query: LocalisedListQuery = {
       // `list`'s own scope, narrowed to the requested locales' rows.
-      where: and<Following>(
+      where: and(
         searchScopeFilter({ access, columns: leaves.columns, policy, followers }, viewer, request),
         localeIn(locales),
       ),
@@ -2906,26 +2896,22 @@ export const defineSearchProjection = (declaration: {
  *
  * @since 0.1.0
  */
-export const searchScopeFilter = <Following>(
+export const searchScopeFilter = (
   leaf: {
     readonly access: LeafAccess;
     readonly columns: HashSet.HashSet<string>;
     readonly policy: AccessPolicy;
-    readonly followers: FollowerSeam<Following, unknown, unknown>;
+    readonly followers: FollowerSeam<unknown, unknown>;
   },
   viewer: Viewer,
-  request: Pick<ListRequest<Following>, "includeDeleted" | "where">,
-): ListFilter<Following> => {
+  request: Pick<ListRequest, "includeDeleted" | "where">,
+): ListFilter => {
   const { access, columns, policy, followers } = leaf;
   const privacy =
     access.kind === "owned"
       ? ownedListFilter(access, columns, readScopeFor(viewer, policy, followers))
       : referencePrivacyFilter(viewer, policy, columns, Option.some({ access, followers }));
-  return and<Following>(
-    softDeleteFilter(viewer, policy, request.includeDeleted),
-    privacy,
-    request.where,
-  );
+  return and(softDeleteFilter(viewer, policy, request.includeDeleted), privacy, request.where);
 };
 
 /** Whether the viewer's rung reads every head: the view-private rung, or a reference leaf's corpus writers. */
@@ -2938,10 +2924,10 @@ const readsEveryHead = (access: LeafAccess, policy: AccessPolicy, viewer: Viewer
   );
 
 /** The heads a viewer below the head-reading rungs reads: their own, on an owned leaf. */
-const ownHeadsOf = <Following>(access: LeafAccess, viewer: Viewer): ListFilter<Following> =>
+const ownHeadsOf = (access: LeafAccess, viewer: Viewer): ListFilter =>
   access.kind === "owned"
     ? Option.match(knownViewer(viewer), {
-        onNone: (): ListFilter<Following> => never,
+        onNone: (): ListFilter => never,
         onSome: (account) => eq(access.ownerColumn, account.id),
       })
     : never;
@@ -2962,7 +2948,7 @@ const ownHeadsOf = <Following>(access: LeafAccess, viewer: Viewer): ListFilter<F
  * ```ts
  * import { deepStrictEqual } from "node:assert";
  * import * as Option from "effect/Option";
- * import { never } from "@thomasfosterau/pulpit/Filter";
+ * import { eq, never } from "@thomasfosterau/pulpit/Filter";
  * import { ownedAccess, searchHeadFor, type AccessPolicy } from "@thomasfosterau/pulpit/Subtype";
  *
  * const policy: AccessPolicy = {
@@ -2975,16 +2961,16 @@ const ownHeadsOf = <Following>(access: LeafAccess, viewer: Viewer): ListFilter<F
  * deepStrictEqual(searchHeadFor(leaf, Option.none()), never);
  * deepStrictEqual(
  *   searchHeadFor(leaf, Option.some({ id: "u-1", role: "member" })),
- *   { kind: "eq", column: "ownerId", value: "u-1" },
+ *   eq("ownerId", "u-1"),
  * );
  * ```
  *
  * @since 0.2.0
  */
-export const searchHeadFor = <Following>(
+export const searchHeadFor = (
   leaf: { readonly access: LeafAccess; readonly policy: AccessPolicy },
   viewer: Viewer,
-): ListFilter<Following> =>
+): ListFilter =>
   readsEveryHead(leaf.access, leaf.policy, viewer) ? always : ownHeadsOf(leaf.access, viewer);
 
 /**

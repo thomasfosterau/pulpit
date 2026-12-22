@@ -29,7 +29,6 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
-import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as P from "effect/Predicate";
@@ -68,6 +67,10 @@ import {
   notPublished,
   or,
   published,
+  memberValues,
+  noMembers,
+  membersWhere,
+  relationshipOf,
 } from "../src/Filter.ts";
 import { renameColumns } from "../src/internal/filter-columns.ts";
 import {
@@ -92,7 +95,6 @@ import {
   makeInMemoryMembershipStore,
   makeInMemoryNodes,
   type InMemoryEdgeStore,
-  type InMemoryFollowing as Following,
   type InMemoryNodes,
 } from "../src/testing.ts";
 import {
@@ -148,11 +150,10 @@ const answerOf = <E extends { readonly _tag: string }>(
   );
 
 /** `follower` follows `member`; nobody else follows anybody. */
-const follows: FollowerSeam<Following, never, never> = {
+const follows: FollowerSeam<never, never> = {
   isFollower: (followerId, ownerId) =>
     Effect.succeed(followerId === follower.id && ownerId === member.id),
-  following: (followerId) =>
-    followerId === follower.id ? HashSet.make(member.id) : HashSet.empty(),
+  following: (followerId) => (followerId === follower.id ? memberValues([member.id]) : noMembers),
 };
 
 const viewers: ReadonlyArray<readonly [string, Viewer]> = [
@@ -187,7 +188,7 @@ const ownedEnd = (column: string, nodes: InMemoryNodes): EdgeEnd<never, never> =
   nodes,
 });
 
-type Definition = EdgeDefinition<EdgeValues, EdgeRow, EdgeRow, Following, never, never>;
+type Definition = EdgeDefinition<EdgeValues, EdgeRow, EdgeRow, never, never>;
 
 /**
  * The in-memory store, recording what the operations ask of it: each list's
@@ -684,7 +685,6 @@ const joinedRow = (alias: string, column: string, row: LeafRow): FilterRow => ({
 
 const evaluationContext = {
   now: NOW,
-  contains: (set: Following, value: ColumnValue) => P.isString(value) && HashSet.has(set, value),
 };
 
 /** For one end and one viewer: each row's [id, listed, readable] — the two readings side by side. */
@@ -692,7 +692,7 @@ const readings = (
   end: EdgeEnd<never, never>,
   viewer: Viewer,
   rows: ReadonlyArray<LeafRow>,
-  followers: FollowerSeam<Following, never, never> = follows,
+  followers: FollowerSeam<never, never> = follows,
   policy: AccessPolicy = gardeneriaPolicy,
 ) =>
   Effect.forEach(
@@ -827,7 +827,7 @@ describe("EDGE-001: the endpoint filter never disagrees with the endpoint predic
   describe("a reference end whose leaf declares a followers column", () => {
     /** The seam's questions, recorded: a non-string column value must never reach it. */
     const asked: Array<string> = [];
-    const recording: FollowerSeam<Following, never, never> = {
+    const recording: FollowerSeam<never, never> = {
       isFollower: (followerId, ownerId) =>
         Effect.sync(() => {
           asked.push(ownerId);
@@ -1115,14 +1115,13 @@ describe("EDGE-001: the endpoint filter never disagrees with the endpoint predic
     const accounts = strings.map((id): ViewerAccount => ({ id, role: "user" }));
     /** A seam under which each of them follows all of those ids, recording what it is asked. */
     const asked: Array<string> = [];
-    const fans: FollowerSeam<Following, never, never> = {
+    const fans: FollowerSeam<never, never> = {
       isFollower: (followerId, ownerId) =>
         Effect.sync(() => {
           asked.push(ownerId);
           return strings.includes(followerId) && strings.includes(ownerId);
         }),
-      following: (followerId) =>
-        strings.includes(followerId) ? HashSet.fromIterable(strings) : HashSet.empty(),
+      following: (followerId) => (strings.includes(followerId) ? memberValues(strings) : noMembers),
     };
     const unowned = Arr.flatMap([null, ABSENT, 42] as const, (ownerId) =>
       Arr.flatMap(["public", "followers", "private"], (visibility) =>
@@ -1435,7 +1434,7 @@ describe("EDGE-001: an edge is readable only if every end is", () => {
 describe("EDGE-001: a tombstoned end hides its edges below the view-deleted rung, and a restore brings them back", () => {
   it.effect("over the subtype factory's own stores", () =>
     Effect.gen(function* () {
-      const noFollowers = nobodyFollows<Following>(HashSet.empty());
+      const noFollowers = nobodyFollows;
       let viewer: Viewer = anonymous;
       const currentViewer = Effect.sync(() => viewer);
       const actAs = <A, E>(who: Viewer, effect: Effect.Effect<A, E>) =>
@@ -2040,40 +2039,47 @@ describe("a create racing another writer for the unique key", () => {
   );
 });
 /** `./Edges`' `qualify`: what `endpointFilter` applies to each end's leaf filter. */
-const qualify = (alias: string, filter: ListFilter<Following>) =>
+const qualify = (alias: string, filter: ListFilter) =>
   renameColumns(filter, (column) => endpointColumn(alias, column));
 
 describe("qualifying a filter with an end's alias renames every node's column", () => {
   /** Every column a filter names, depth first. */
-  const columnsOf = (filter: ListFilter<Following>): ReadonlyArray<string> =>
-    filter.kind === "and" || filter.kind === "or"
+  const columnsOf = (filter: ListFilter): ReadonlyArray<string> =>
+    "filters" in filter
       ? Arr.flatMap(filter.filters, columnsOf)
-      : "column" in filter
-        ? [filter.column]
-        : [];
+      : "field" in filter
+        ? [filter.field]
+        : P.isTagged(filter, "Not")
+          ? columnsOf(filter.filter)
+          : P.isTagged(filter, "Exists")
+            ? Option.toArray(
+                Option.map(relationshipOf(filter.relationship), ({ column }) => column),
+              )
+            : [];
 
-  const everyKind = and<Following>(
+  const everyKind = and(
     eq("a", 1),
     ne("b", 1),
-    isIn("c", HashSet.make("x")),
-    or<Following>(gt("d", 1), gte("e", 1), lt("f", 1), lte("g", 1)),
+    isIn("c", memberValues(["x"])),
+    or(gt("d", 1), gte("e", 1), lt("f", 1), lte("g", 1)),
     anyOf("h", ["x"]),
     noneOf("i", ["x"]),
     published("j"),
     notPublished("k"),
     isNull("l"),
+    isIn("m", membersWhere("follows", eq("unqualified", "x"))),
   );
 
   it("renames the column of every node kind, the comparison and set arms included", () => {
-    const columns = columnsOf(everyKind);
-    expect(columns).toEqual(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]);
-    expect(columnsOf(qualify("end", everyKind))).toEqual(
+    const columns = Arr.dedupe(columnsOf(everyKind));
+    expect(columns).toEqual(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m"]);
+    expect(Arr.dedupe(columnsOf(qualify("end", everyKind)))).toEqual(
       Arr.map(columns, (column) => endpointColumn("end", column)),
     );
   });
 
   it("an anyOf / noneOf / comparison reads the aliased column of the joined row, not the bare one", () => {
-    const filters: ReadonlyArray<ListFilter<Following>> = [
+    const filters: ReadonlyArray<ListFilter> = [
       anyOf("slug", ["a"]),
       noneOf("slug", ["b"]),
       gte("rank", 2),
@@ -2164,7 +2170,6 @@ describe("memberFilter and countBy: membership and counts never disagree with ED
               const listed = postRows.filter((post) =>
                 evaluate(filter, post, {
                   now: NOW,
-                  contains: (set: Following, value) => P.isString(value) && HashSet.has(set, value),
                 }),
               );
               // The per-edge reading: a post is a member when some edge to a
@@ -2201,7 +2206,6 @@ describe("memberFilter and countBy: membership and counts never disagree with ED
             .filter((post) =>
               evaluate(filter, post, {
                 now: NOW,
-                contains: (set: Following, value) => P.isString(value) && HashSet.has(set, value),
               }),
             )
             .map((post) => post.id);
@@ -2246,9 +2250,7 @@ describe("memberFilter and countBy: membership and counts never disagree with ED
         };
         const posts = makeInMemoryNodes(["ownerId", "visibility", "draft"]);
         Arr.forEach(postRows, posts.put);
-        const over = (
-          ends: EdgeDefinition<EdgeValues, EdgeRow, EdgeRow, Following, never, never>["ends"],
-        ) =>
+        const over = (ends: EdgeDefinition<EdgeValues, EdgeRow, EdgeRow, never, never>["ends"]) =>
           defineEdgeOps({
             type: "links",
             ends,
@@ -2411,7 +2413,6 @@ const plainTaxonomy = (policy: AccessPolicy = gardeneriaPolicy) => {
 describe("nonMemberFilter: the complement of memberFilter under EDGE-001", () => {
   const context = {
     now: NOW,
-    contains: (set: Following, value: ColumnValue) => P.isString(value) && HashSet.has(set, value),
   };
 
   const policies = [
@@ -2506,9 +2507,7 @@ describe("nonMemberFilter: the complement of memberFilter under EDGE-001", () =>
         };
         const posts = makeInMemoryNodes(["ownerId", "visibility", "draft"]);
         Arr.forEach(postRows, posts.put);
-        const over = (
-          ends: EdgeDefinition<EdgeValues, EdgeRow, EdgeRow, Following, never, never>["ends"],
-        ) =>
+        const over = (ends: EdgeDefinition<EdgeValues, EdgeRow, EdgeRow, never, never>["ends"]) =>
           defineEdgeOps({
             type: "links",
             ends,
@@ -2659,7 +2658,7 @@ describe("memberFilter through the member leaf's own list", () => {
           toResource: (row: EdgeRow) => row,
           writeGate: () => Effect.void,
         });
-        const followingPage = (where: ListFilter<Following>) =>
+        const followingPage = (where: ListFilter) =>
           Effect.map(
             posts.list({ limit: 100, offset: 0, includeDeleted: false, where }),
             (listed) => Arr.sort(listed.rows, Order.String),
@@ -2728,11 +2727,11 @@ const isLive = (row: LeafRow) => row.action !== "delete";
 
 describe("EDGE-001: a `group` end reads to its group's members, filter and predicate alike", () => {
   /** `follower` is a member of `g-1`; nobody belongs to anything else. */
-  const audience: FollowerSeam<Following, never, never> = {
+  const audience: FollowerSeam<never, never> = {
     ...follows,
     isMember: (accountId, groupId) =>
       Effect.succeed(accountId === follower.id && groupId === "g-1"),
-    groups: (accountId) => (accountId === follower.id ? HashSet.make("g-1") : HashSet.empty()),
+    groups: (accountId) => (accountId === follower.id ? memberValues(["g-1"]) : noMembers),
   };
   const groupIds: ReadonlyArray<ColumnValue | typeof ABSENT> = ["g-1", "g-2", null, 7, ABSENT];
   const ownedRows = Arr.flatMap(actions, (action) =>
@@ -2865,7 +2864,7 @@ describe("EDGE-001: a `group` end reads to its group's members, filter and predi
 
 describe("EDGE-001: a pending group invitation opens no `group` end", () => {
   const memberships = makeInMemoryMembershipStore();
-  const seam: FollowerSeam<Following, never, never> = { ...follows, ...audienceSeam(memberships) };
+  const seam: FollowerSeam<never, never> = { ...follows, ...audienceSeam(memberships) };
   const end: EdgeEnd<never, never> = {
     column: "entryId",
     type: "entries",

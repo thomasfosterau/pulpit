@@ -27,6 +27,7 @@ catalog:
   "@thomasfosterau/effect-orm-pg": ^0.6.0
   "@thomasfosterau/effect-orm-domain": ^0.6.0
   "@thomasfosterau/effect-domain": ^0.2.0
+  "@thomasfosterau/effect-ext": ^0.13.0
   "@thomasfosterau/effect-jsonapi": ^0.28.0
   "@thomasfosterau/effect-auth": ^0.13.0
   "@thomasfosterau/effect-l10n": ^0.1.1

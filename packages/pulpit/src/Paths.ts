@@ -186,7 +186,6 @@ export interface RoutableConfig<E, R> {
  *   makeInMemoryLeafStore,
  *   makeInMemoryPathStore,
  * } from "@thomasfosterau/pulpit/testing";
- * import * as HashSet from "effect/HashSet";
  *
  * const chain = makeInMemoryVersionChain("pages");
  * const pages = routable(
@@ -202,7 +201,7 @@ export interface RoutableConfig<E, R> {
  *       canModerate: () => true,
  *       canWriteCorpus: () => true,
  *     },
- *     followers: nobodyFollows(HashSet.empty<string>()),
+ *     followers: nobodyFollows,
  *     toResource: (row) => ({ id: row.id, slug: row["slug"] }),
  *   }),
  *   { column: "slug", paths: makeInMemoryPathStore(), chain },

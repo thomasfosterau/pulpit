@@ -209,6 +209,9 @@ catalogs:
     '@thomasfosterau/effect-domain':
       specifier: ^0.2.0
       version: 0.2.0
+    '@thomasfosterau/effect-ext':
+      specifier: ^0.13.0
+      version: 0.13.0
     '@thomasfosterau/effect-jsonapi':
       specifier: ^0.28.0
       version: 0.28.0
@@ -300,6 +303,10 @@ importers:
         version: 1.8.0(@types/node@26.6.11)(@typescript/typescript6@6.0.2)(@vitest/coverage-istanbul@5.1.1)(@vitest/ui@5.1.1)(esbuild@0.28.2)(yaml@2.9.1)
 
   packages/pulpit:
+    dependencies:
+      '@thomasfosterau/effect-ext':
+        specifier: 'catalog:'
+        version: 0.13.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
     devDependencies:
       '@effect/docgen':
         specifier: 'catalog:'
@@ -451,6 +458,9 @@ importers:
       '@thomasfosterau/effect-domain':
         specifier: 'catalog:'
         version: 0.2.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
+      '@thomasfosterau/effect-ext':
+        specifier: 'catalog:'
+        version: 0.13.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
       '@thomasfosterau/effect-jsonapi':
         specifier: 'catalog:'
         version: 0.28.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)

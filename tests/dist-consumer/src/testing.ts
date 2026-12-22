@@ -3,7 +3,7 @@
  * through its EMITTED declarations (`paths` in tsconfig.json points the name
  * at `dist/*.d.ts`), as `consumer.ts` is for the other subpaths. Each fake is
  * asserted to satisfy the seam it fakes (`Satisfies`, one-way), and each
- * factory's return type, test hook and `Following` parameter is asserted
+ * factory's return type, test hook and filter parameter is asserted
  * EXACTLY (`Equals`, two-way), because a one-way check passes `any`: a
  * declaration that degraded to `any` or drifted from its seam fails here.
  * Never executed; type-checked only.
@@ -11,7 +11,6 @@
 
 import * as Effect from "effect/Effect";
 import type * as HashMap from "effect/HashMap";
-import type * as HashSet from "effect/HashSet";
 import type * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";
 import type { CacheEvictionFailed } from "@thomasfosterau/pulpit/Cache";
@@ -42,7 +41,6 @@ import {
   type InMemoryDocumentStore,
   type InMemoryEdgeStore,
   type InMemoryEdgeStoreOptions,
-  type InMemoryFollowing,
   type InMemoryLeafStore,
   type InMemoryLeafStoreOptions,
   type InMemoryNodes,
@@ -60,11 +58,10 @@ type Equals<A, B> =
 /** Whether `A` is assignable to `B`: a fake satisfies its seam. */
 type Satisfies<A, B> = [A] extends [B] ? true : false;
 
-// ── the follower set and seam ────────────────────────────────────────────
+// ── the follower seam ────────────────────────────────────────────
 
-export type _Following = Assert<Equals<InMemoryFollowing, HashSet.HashSet<string>>>;
 export type _Followers = Assert<
-  Equals<ReturnType<typeof makeInMemoryFollowers>, FollowerSeam<InMemoryFollowing, never, never>>
+  Equals<ReturnType<typeof makeInMemoryFollowers>, FollowerSeam<never, never>>
 >;
 
 // ── the version chain ────────────────────────────────────────────────────
@@ -101,12 +98,10 @@ export type _Leaf = Assert<
 export type _LeafReturn = Assert<
   Equals<ReturnType<typeof makeInMemoryLeafStore>, InMemoryLeafStore>
 >;
-export type _LeafSeam = Assert<
-  Satisfies<InMemoryLeafStore, LeafStore<LeafRow, InMemoryFollowing, never, never>>
->;
-/** The `Following` parameter exactly: `Satisfies` would pass `LeafStore<LeafRow, any, …>`. */
-export type _LeafFollowing = Assert<
-  Equals<Parameters<InMemoryLeafStore["list"]>[0]["where"], ListFilter<InMemoryFollowing>>
+export type _LeafSeam = Assert<Satisfies<InMemoryLeafStore, LeafStore<LeafRow, never, never>>>;
+/** The filter exactly: `Satisfies` would pass an `any`. */
+export type _LeafWhere = Assert<
+  Equals<Parameters<InMemoryLeafStore["list"]>[0]["where"], ListFilter>
 >;
 /** The order arrives checked, so the fake's `orderBy` is required. */
 export type _LeafOrder = Assert<
@@ -170,14 +165,12 @@ export type _Edges = Assert<
 export type _EdgesReturn = Assert<
   Equals<ReturnType<typeof makeInMemoryEdgeStore>, InMemoryEdgeStore>
 >;
-export type _EdgesSeam = Assert<
-  Satisfies<InMemoryEdgeStore, EdgeStore<EdgeRow, InMemoryFollowing, never, never>>
->;
+export type _EdgesSeam = Assert<Satisfies<InMemoryEdgeStore, EdgeStore<EdgeRow, never, never>>>;
 export type _EdgeRows = Assert<
   Equals<ReturnType<InMemoryEdgeStore["rows"]>, ReadonlyArray<EdgeRow>>
 >;
-export type _EdgeFollowing = Assert<
-  Equals<Parameters<InMemoryEdgeStore["list"]>[0]["where"], ListFilter<InMemoryFollowing>>
+export type _EdgeWhere = Assert<
+  Equals<Parameters<InMemoryEdgeStore["list"]>[0]["where"], ListFilter>
 >;
 export type _EdgeRace = Assert<
   Equals<InMemoryEdgeStore["raceNextInsert"], (winner: EdgeValues) => void>

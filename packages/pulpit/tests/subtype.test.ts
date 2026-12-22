@@ -60,7 +60,19 @@ import * as Semaphore from "effect/Semaphore";
 import * as TestClock from "effect/testing/TestClock";
 import { FlatQuery, Group, Resource } from "@thomasfosterau/effect-jsonapi";
 import type { Visibility } from "../src/Content.ts";
-import { always, and, eq, evaluate, isIn, ne, never, or, type ListFilter } from "../src/Filter.ts";
+import {
+  always,
+  and,
+  eq,
+  evaluate,
+  isIn,
+  ne,
+  never,
+  or,
+  type ListFilter,
+  noMembers,
+  memberValues,
+} from "../src/Filter.ts";
 import {
   canViewOwned,
   defineSubtype,
@@ -122,7 +134,6 @@ import {
   makeInMemoryLeafStore,
   makeInMemoryPublication,
   makeInMemoryResourceCache,
-  type InMemoryFollowing as Following,
 } from "../src/testing.ts";
 import {
   ABSENT,
@@ -162,7 +173,7 @@ const anonymous: Viewer = Option.none();
 
 /** `follower` follows `member`; nobody else follows anybody. */
 const follows = makeInMemoryFollowers([[follower.id, [member.id]]]);
-const nobody = nobodyFollows<Following>(HashSet.empty());
+const nobody = nobodyFollows;
 const viewRow = (
   visibility: Visibility,
   viewer: Viewer,
@@ -220,7 +231,7 @@ describe("canViewOwned (the owned-material read predicate)", () => {
     Effect.gen(function* () {
       const everyoneFollows = {
         isFollower: () => Effect.succeed(true),
-        following: () => HashSet.empty<string>(),
+        following: () => noMembers,
       };
       expect(yield* viewRow("private", as(otherMember), { followers: everyoneFollows })).toBe(
         false,
@@ -255,7 +266,7 @@ describe("readScopeFor", () => {
     expect(readScopeFor(as(follower), gardeneriaPolicy, follows)).toEqual({
       kind: "member",
       userId: follower.id,
-      following: HashSet.make(member.id),
+      following: memberValues([member.id]),
     });
     expect(readScopeFor(as(moderator), gardeneriaPolicy, follows)).toEqual({ kind: "all" });
     // The rung is the policy's: website's admin-only axis puts a moderator in `member`.
@@ -271,8 +282,8 @@ describe("readScopeFor", () => {
       ).toEqual({
         kind: "member",
         userId: follower.id,
-        following: HashSet.make(member.id),
-        groups: HashSet.make("g-1"),
+        following: memberValues([member.id]),
+        groups: memberValues(["g-1"]),
       });
     }),
   );
@@ -337,7 +348,6 @@ describe("ownedListFilter ≡ canViewOwned", () => {
         row.id,
         evaluate(filter, row, {
           now: NOW,
-          contains: (set: Following, value) => P.isString(value) && HashSet.has(set, value),
         }),
       ]);
       const seen = yield* Effect.forEach(
@@ -389,7 +399,7 @@ describe("ownedListFilter ≡ canViewOwned", () => {
   });
 });
 const inline = (showDeleted: boolean, showPrivate: boolean) =>
-  and<never>(
+  and(
     showDeleted ? always : ne("action", "delete"),
     showPrivate ? always : eq("visibility", "public"),
   );
@@ -400,7 +410,7 @@ describe("the reference list predicates", () => {
   const view = viewOf("visibility");
   const reader: ViewerAccount = { id: "u1", role: "user" };
   const filters = (viewer: Viewer, includeDeleted: boolean, columns = view) =>
-    and<never>(
+    and(
       softDeleteFilter(viewer, websitePolicy, includeDeleted),
       referencePrivacyFilter(viewer, websitePolicy, columns),
     );
@@ -551,7 +561,7 @@ describe("the write gates", () => {
 
 // ── The factory end to end ────────────────────────────────────────────
 
-const ownedPosts = (audience: FollowerSeam<Following, never, never> = follows) => {
+const ownedPosts = (audience: FollowerSeam<never, never> = follows) => {
   const chain = makeInMemoryVersionChain("posts");
   const leaves = makeInMemoryLeafStore(chain, {
     columns: ["title", "visibility", "draft"],
@@ -695,7 +705,7 @@ describe("defineSubtype — an owned leaf", () => {
   it.effect("getMany memoises follower lookups per viewer and owner within one read", () =>
     Effect.gen(function* () {
       const lookups: Array<readonly [string, string]> = [];
-      const audience: FollowerSeam<Following, never, never> = {
+      const audience: FollowerSeam<never, never> = {
         ...follows,
         isFollower: (followerId, ownerId) =>
           Effect.suspend(() => {
@@ -1164,7 +1174,7 @@ class RelationshipDown extends Schema.TaggedError<
 const outageLeaf = (
   access: LeafAccess,
   columns: ReadonlyArray<string>,
-  followers: FollowerSeam<Following, RelationshipDown, never>,
+  followers: FollowerSeam<RelationshipDown, never>,
 ) => {
   const chain = makeInMemoryVersionChain("posts");
   const leaves = makeInMemoryLeafStore(chain, { columns, now: NOW });
@@ -1196,7 +1206,7 @@ describe("defineSubtype — relationship seam failures", () => {
       const error = new RelationshipDown();
       const leaf = outageLeaf(ownedAccess({ draft: true }), ["title", "visibility", "draft"], {
         isFollower: () => Effect.fail(error),
-        following: () => HashSet.empty(),
+        following: () => noMembers,
       });
       const { id } = yield* leaf.create({
         title: "A post",
@@ -1217,7 +1227,7 @@ describe("defineSubtype — relationship seam failures", () => {
         {
           ...follows,
           isMember: () => Effect.fail(error),
-          groups: () => HashSet.make("g-1"),
+          groups: () => memberValues(["g-1"]),
         },
       );
       const { id } = yield* leaf.create({
@@ -1236,16 +1246,16 @@ describe("defineSubtype — relationship seam failures", () => {
       const error = new RelationshipDown();
       const seam = followersOrNobody({
         isFollower: () => Effect.fail(error),
-        following: () => HashSet.make("owner"),
+        following: () => memberValues(["owner"]),
         isMember: () => Effect.fail(error),
-        groups: () => HashSet.make("group"),
+        groups: () => memberValues(["group"]),
       });
       expect(yield* seam.isFollower("fan", "owner")).toBe(false);
       const isMember = seam.isMember;
       assert.isDefined(isMember);
       expect(yield* isMember("fan", "group")).toBe(false);
-      expect(seam.following("fan")).toEqual(HashSet.make("owner"));
-      expect(seam.groups?.("fan")).toEqual(HashSet.make("group"));
+      expect(seam.following("fan")).toEqual(memberValues(["owner"]));
+      expect(seam.groups?.("fan")).toEqual(memberValues(["group"]));
     }),
   );
 });
@@ -1428,7 +1438,7 @@ describe("defineSubtype — list ordering", () => {
    */
   const ranked = (
     seeds: ReadonlyArray<OrderSeed>,
-    leaf: Pick<SubtypeDefinition<LeafRow, LeafRow, never, never, never>, "sortable"> = {},
+    leaf: Pick<SubtypeDefinition<LeafRow, LeafRow, never, never>, "sortable"> = {},
   ) =>
     Effect.gen(function* () {
       const chain = makeInMemoryVersionChain("taxa");
@@ -1879,7 +1889,7 @@ describe("defineSubtype — list ordering", () => {
         const open = yield* post("public");
         const hidden = yield* post("private");
         const theirs = yield* post("public", otherMember);
-        const listed = (who: Viewer, orderBy: Keys, where: ListFilter<never> = always) =>
+        const listed = (who: Viewer, orderBy: Keys, where: ListFilter = always) =>
           Effect.map(
             actAs(who, ops.list({ limit: 50, offset: 0, includeDeleted: false, where, orderBy })),
             ({ rows, total }) => ({ ids: byText(rows.map((row) => row.id)), total }),
@@ -1972,7 +1982,7 @@ const seededLeaf = (
   columns: ReadonlyArray<string>,
   policy: AccessPolicy,
   seeds: ReadonlyArray<Seed>,
-  followers: FollowerSeam<Following, never, never> = follows,
+  followers: FollowerSeam<never, never> = follows,
 ) => {
   const chain = makeInMemoryVersionChain("leaves");
   const leaves = makeInMemoryLeafStore(chain, { columns, now: NOW });
@@ -2419,7 +2429,7 @@ describe("defineSubtype — get / getMany never serve a row list hides (SEC-AUTH
     it.effect("asks the follower seam only about a string", () =>
       Effect.gen(function* () {
         const asked: Array<unknown> = [];
-        const recording: FollowerSeam<Following, never, never> = {
+        const recording: FollowerSeam<never, never> = {
           isFollower: (followerId, ownerId) =>
             Effect.sync(() => {
               asked.push(ownerId);
@@ -2478,7 +2488,7 @@ describe("defineSubtype — a `group` row reads to its group's members", () => {
   beforeAll(() =>
     memberships.add({ groupId: "g-1", accountId: follower.id, role: "member", at: NOW }),
   );
-  const audience: FollowerSeam<Following, never, never> = {
+  const audience: FollowerSeam<never, never> = {
     ...follows,
     ...audienceSeam(memberships),
   };
@@ -2667,7 +2677,7 @@ describe("defineSubtype — a `group` row reads to its group's members", () => {
     ).toEqual(
       or(
         eq("visibility", "public"),
-        and(eq("visibility", "group"), isIn("groupId", HashSet.make("g-1"))),
+        and(eq("visibility", "group"), isIn("groupId", memberValues(["g-1"]))),
       ),
     );
     expect(scope.kind).toBe("member");
@@ -2709,7 +2719,7 @@ describe("defineSubtype — a pending group invitation reads nothing a `group` r
     () =>
       Effect.gen(function* () {
         const memberships = makeInMemoryMembershipStore();
-        const seam: FollowerSeam<Following, never, never> = {
+        const seam: FollowerSeam<never, never> = {
           ...follows,
           ...audienceSeam(memberships),
         };
@@ -2747,13 +2757,13 @@ describe("defineSubtype — an owner column holding no string is no owner", () =
   /** A seam under which each of them follows all of those ids, recording what it is asked. */
   const strings = [nullId.id, undefinedId.id, fortyTwo.id];
   const asked: Array<string> = [];
-  const fans: FollowerSeam<Following, never, never> = {
+  const fans: FollowerSeam<never, never> = {
     isFollower: (followerId, ownerId) =>
       Effect.sync(() => {
         asked.push(ownerId);
         return strings.includes(followerId) && strings.includes(ownerId);
       }),
-    following: (followerId) => HashSet.fromIterable(strings.includes(followerId) ? strings : []),
+    following: (followerId) => memberValues(strings.includes(followerId) ? strings : []),
   };
 
   const owners: ReadonlyArray<Seeded> = [null, ABSENT, 42];
@@ -2818,7 +2828,7 @@ describe("defineSubtype — an owner column holding no string is no owner", () =
     const publicRows = referenceSeeds
       .filter((seed) => seed.state["visibility"] === "public")
       .map(labelOf);
-    const seams: ReadonlyArray<readonly [string, FollowerSeam<Following, never, never>]> = [
+    const seams: ReadonlyArray<readonly [string, FollowerSeam<never, never>]> = [
       ["each follows the coerced ids", fans],
       ["nobody follows anybody", nobody],
     ];
@@ -3790,7 +3800,7 @@ describe("lifecycle hooks — before and after every write", () => {
     });
     const viewer: Viewer = as(member);
     const lifecycle = { before: options.before ?? [], after: options.after ?? [] };
-    const ops = defineSubtype<LeafRow, Post, Following, never, never>({
+    const ops = defineSubtype<LeafRow, Post, never, never>({
       type: "posts",
       access: ownedAccess({ draft: true }),
       chain,
@@ -3965,7 +3975,7 @@ describe("lifecycle hooks — before and after every write", () => {
       const seen: Array<Seen> = [];
       const chain = makeInMemoryVersionChain("pages");
       const leaves = makeInMemoryLeafStore(chain, { columns: ["title"], now: NOW });
-      const ops = defineSubtype<LeafRow, unknown, Following, never, never>({
+      const ops = defineSubtype<LeafRow, unknown, never, never>({
         type: "pages",
         access: { kind: "reference" },
         chain,
@@ -4023,7 +4033,7 @@ describe("lifecycle hooks — before and after every write", () => {
         const chain = makeInMemoryVersionChain("pages");
         const snapshots: Array<bigint> = [];
         const leaves = makeInMemoryLeafStore(chain, { columns: ["title"], now: NOW });
-        const ops = defineSubtype<LeafRow, unknown, Following, never, never>({
+        const ops = defineSubtype<LeafRow, unknown, never, never>({
           type: "pages",
           access: { kind: "reference" },
           chain: {
@@ -4133,7 +4143,7 @@ describe("the head version on the wire", () => {
         expect((yield* actAs(anonymous, ops.get(created.id))).meta).toEqual({ version: "1" });
         const { rows } = yield* actAs(
           anonymous,
-          ops.list({ limit: 10, offset: 0, includeDeleted: false, where: { kind: "always" } }),
+          ops.list({ limit: 10, offset: 0, includeDeleted: false, where: always }),
         );
         expect(rows.map((row) => row.meta)).toEqual([{ version: "1" }]);
       }),
@@ -4182,7 +4192,7 @@ describe("the head version on the wire", () => {
         );
         const { rows, total } = yield* actAs(
           as(otherMember),
-          ops.list({ limit: 10, offset: 0, includeDeleted: false, where: { kind: "always" } }),
+          ops.list({ limit: 10, offset: 0, includeDeleted: false, where: always }),
         );
         expect([rows, total]).toEqual([[], 0]);
       }),
@@ -5225,7 +5235,7 @@ describe("defineSubtype — the live pointer", () => {
       const heads = makeInMemoryLeafStore(chain, { columns: ["title", "visibility", "draft"] });
       const publication = makeInMemoryPublication({ chain, leaves: heads });
       const shown: Array<string> = [];
-      const ops = defineSubtype<LeafRow, LeafRow, Following, never, never>({
+      const ops = defineSubtype<LeafRow, LeafRow, never, never>({
         type: "posts",
         access: ownedAccess({ draft: true }),
         chain,

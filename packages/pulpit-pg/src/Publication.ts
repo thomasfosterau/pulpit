@@ -53,7 +53,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
-import { renderWhere, type FilterColumns, type FilterSet } from "./Filter.ts";
+import { renderWhere, type FilterColumns, type FilterRelations } from "./Filter.ts";
 import type { SearchBranchOptions } from "./Search.ts";
 import {
   loose,
@@ -72,6 +72,7 @@ import {
   ownedRows,
   ownedSelection,
   readsOver,
+  relating,
   searchOver,
   sourceOf,
   storeOver,
@@ -88,8 +89,8 @@ import {
  */
 export interface PublishGated<E, I> {
   readonly facts: PublicationStore<E, I>;
-  readonly live: LiveView<LeafRow, FilterSet, E, I>;
-  readonly leaves: LeafStore<LeafRow, FilterSet, E, I>;
+  readonly live: LiveView<LeafRow, E, I>;
+  readonly leaves: LeafStore<LeafRow, E, I>;
   /**
    * The leaf's `SearchBranch`, one value for every viewer: each request
    * ranks the rows `live.list` reads for its `headFor` (per
@@ -99,7 +100,7 @@ export interface PublishGated<E, I> {
    * viewer)` as `headFor`, so a reader's search never scores a head's
    * unpublished text and an owner's finds their own.
    */
-  readonly searchBranch: (options: SearchBranchOptions) => SearchBranch<FilterSet, E, I>;
+  readonly searchBranch: (options: SearchBranchOptions) => SearchBranch<E, I>;
 }
 
 /**
@@ -149,12 +150,14 @@ const PUBLISHED_AT = "publishedAt";
  * // from effect-orm-pg and effect-orm-domain, the ports from this package, the leaf's operations
  * // from the kernel's `defineSubtype`.
  * import { deepStrictEqual } from "node:assert";
- * import { Client, Database, Expr } from "@thomasfosterau/effect-orm";
+ * import { Client, Database } from "@thomasfosterau/effect-orm";
  * import { Column, PgSchema } from "@thomasfosterau/effect-orm-pg";
  * import { VersionTree } from "@thomasfosterau/effect-orm-domain";
+ * import { tableRelation } from "@thomasfosterau/pulpit-pg/Filter";
  * import { makeLeafStores, makeNodeOwnerTable } from "@thomasfosterau/pulpit-pg/LeafStore";
  * import { makePublications } from "@thomasfosterau/pulpit-pg/Publication";
  * import { makeVersionChains } from "@thomasfosterau/pulpit-pg/VersionChain";
+ * import { eq, membersWhere } from "@thomasfosterau/pulpit/Filter";
  * import { defineSubtype, ownedAccess, type LeafRow } from "@thomasfosterau/pulpit/Subtype";
  * import * as Effect from "effect/Effect";
  * import * as Option from "effect/Option";
@@ -173,18 +176,26 @@ const PUBLISHED_AT = "publishedAt";
  * const tables = VersionTree.tables(tree, { schema: core, root: { pointers: ["live"] } });
  * const views = VersionTree.views(tree, tables, { schema: core, pointers: { live: ["post"] } });
  * const owners = makeNodeOwnerTable({ schema: core, identity: tables.root.identity });
- * const app = Database.make("app", core, VersionTree.group(tables, views), owners);
+ * const follows = core.table("follows", {
+ *   followerId: Column.text().named("follower_id"),
+ *   ownerId: Column.text().named("owner_id"),
+ * });
+ * const app = Database.make("app", core, VersionTree.group(tables, views), owners, follows);
  * class Db extends Client.Service<Db>()("app/Db", [app]) {}
+ *
+ * // The sets a list's filter may read by name.
+ * const relations = { follows: tableRelation(follows, "ownerId") };
  *
  * // 2. The ports: the chain, the stores, and the gated leaf's publication.
  * const chains = makeVersionChains({ tree, tables, client: Db });
- * const stores = makeLeafStores({ tree, tables, views, owners: owners.table, client: Db });
+ * const stores = makeLeafStores({ tree, tables, views, owners: owners.table, relations, client: Db });
  * const gated = makePublications({
  *   views,
  *   pointer: "live",
  *   log: tables.pointers.live,
  *   live: views.pointers.live.leaves,
  *   owners: owners.table,
+ *   relations,
  *   client: Db,
  * });
  *
@@ -204,7 +215,7 @@ const PUBLISHED_AT = "publishedAt";
  *   },
  *   followers: {
  *     isFollower: () => Effect.succeed(false),
- *     following: (id: string) => Expr.sql`select owner_id from core.follows where follower_id = ${id}`,
+ *     following: (id: string) => membersWhere("follows", eq("followerId", id)),
  *   },
  *   toResource: (row: LeafRow) => ({ id: row.id, title: row["title"] }),
  * });
@@ -231,9 +242,10 @@ export const makePublications = <Leaf extends string, I>(config: {
     readonly live: { readonly [leaf: string]: Table.AnyTable };
   };
   readonly owners: NodeOwnerTable;
+  readonly relations?: FilterRelations;
   readonly client: ClientKey<I>;
 }): Publications<Leaf, StoreError, I> => {
-  const { log, owners, client } = config;
+  const { log, owners, relations, client } = config;
 
   const gatedOf = (leaf: string, liveView: Table.AnyTable): PublishGated<StoreError, I> => {
     const headView = Option.getOrElse(R.get(config.views.leaves, leaf), () => {
@@ -266,10 +278,11 @@ export const makePublications = <Leaf extends string, I>(config: {
           message: `makePublications: leaf "${leaf}"'s pointer view has no ${pointerAt} column; is "${config.pointer}" its pointer?`,
         });
       });
-      const heads =
-        (name: string): Source =>
-        (db) =>
-          ownedRows(db, leaf, head, owners, headSelection(db, head), name);
+      const heads = (name: string): Source =>
+        relating(
+          (db) => ownedRows(db, leaf, head, owners, headSelection(db, head), name),
+          relations,
+        );
       /** The live rows: the pointed row, `draft = false`, the fact's `at` as `publishedAt`. */
       const lives =
         (name: string): Source =>
@@ -301,33 +314,33 @@ export const makePublications = <Leaf extends string, I>(config: {
      */
     const chosenOver =
       (over: ReturnType<typeof sourcesOver>, name: string) =>
-      (headFor: ListFilter<FilterSet>): Source =>
-      (db) => {
-        const head = over.heads(`${name}_head`)(db);
-        const live = over.lives(`${name}_live`)(db);
-        const match = shared.heads(`${name}_match`)(db);
-        const matching = (id: AnyExpr) =>
-          loose(db)
-            .select({ one: sql`1`.as(Schema.Int) })
-            .from(match.relation)
-            .where(
-              sql`${match.id} = ${id} AND ${renderWhere(headFor, match.columns)}`.as(
-                Schema.Boolean,
-              ),
-            );
-        const relation = loose(db)
-          .select(head.columns)
-          .from(head.relation)
-          .where(exists(matching(head.id)))
-          .unionAll(
+      (headFor: ListFilter): Source =>
+        relating((db) => {
+          const head = over.heads(`${name}_head`)(db);
+          const live = over.lives(`${name}_live`)(db);
+          const match = shared.heads(`${name}_match`)(db);
+          const matching = (id: AnyExpr) =>
             loose(db)
-              .select(live.columns)
-              .from(live.relation)
-              .where(notExists(matching(live.id))),
-          )
-          .as(name);
-        return sourceOf(relation, R.keys(head.columns), leaf);
-      };
+              .select({ one: sql`1`.as(Schema.Int) })
+              .from(match.relation)
+              .where(
+                sql`${match.id} = ${id} AND ${renderWhere(headFor, match.columns, match.relations)}`.as(
+                  Schema.Boolean,
+                ),
+              );
+          const relation = loose(db)
+            .select(head.columns)
+            .from(head.relation)
+            .where(exists(matching(head.id)))
+            .unionAll(
+              loose(db)
+                .select(live.columns)
+                .from(live.relation)
+                .where(notExists(matching(live.id))),
+            )
+            .as(name);
+          return sourceOf(relation, R.keys(head.columns), leaf);
+        }, relations);
     const chosen = chosenOver(shared, `${leaf}_chosen`);
 
     const reads = readsOver(leaf, client);

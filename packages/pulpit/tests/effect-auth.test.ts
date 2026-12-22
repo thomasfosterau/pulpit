@@ -40,13 +40,14 @@ import {
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Eq from "effect/Equal";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Result from "effect/Result";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import { ne, never } from "../src/Filter.ts";
+import { ne, never, noMembers, eq, membersWhere, type MemberSet } from "../src/Filter.ts";
 import { referenceRowOf } from "../src/internal/delegated-access.ts";
 import { canViewReferenceRow } from "../src/internal/reference-columns.ts";
 import { isPubliclyServeable } from "../src/Publication.ts";
@@ -110,23 +111,29 @@ const accounts: ReadonlyArray<readonly [string, Viewer]> = [
   ["an empty-id moderator", Option.some({ id: "", role: "moderator" })],
 ];
 
-/** One follower seam, handed to both sides: effect-auth's `IsFollower` service IS a `FollowerSeam`. */
-const seamFor = (follows: boolean): FollowerSeam<OwnedAccess.FollowingSet, never, never> => {
-  const following = OwnedAccess.subquery(`following(${String(follows)})`);
-  return {
-    isFollower: (_followerId, ownerId) => Effect.succeed(follows && ownerId === OWNER),
-    following: () => following,
-  };
-};
+/** One follower seam, read by both sides: effect-auth's `IsFollower` service differs only in how it spells a set. */
+const seamFor = (follows: boolean): FollowerSeam<never, never> => ({
+  isFollower: (_followerId, ownerId) => Effect.succeed(follows && ownerId === OWNER),
+  following: () => membersWhere("follows", eq("follows", follows)),
+});
+
+/** effect-auth's spelling of a kernel set: an adapter's query value, or its `nobody` for no members. */
+const authSet = (set: MemberSet): OwnedAccess.FollowingSet =>
+  Eq.equals(set, noMembers) ? OwnedAccess.nobody : OwnedAccess.subquery(set);
+
+const isFollowerOf = (seam: FollowerSeam<never, never>): OwnedAccess.IsFollower["Service"] => ({
+  isFollower: seam.isFollower,
+  following: (followerId) => authSet(seam.following(followerId)),
+});
 
 const run = <A>(
   effect: Effect.Effect<A, never, CurrentViewer | OwnedAccess.IsFollower>,
   viewer: Viewer,
-  seam: FollowerSeam<OwnedAccess.FollowingSet, never, never>,
+  seam: FollowerSeam<never, never>,
 ) =>
   effect.pipe(
     Effect.provideService(CurrentViewer, viewer),
-    Effect.provideService(OwnedAccess.IsFollower, seam),
+    Effect.provideService(OwnedAccess.IsFollower, isFollowerOf(seam)),
   );
 
 describe("canViewOwned ≡ OwnedAccess.canView", () => {
@@ -167,11 +174,13 @@ describe("canViewOwned ≡ OwnedAccess.canView", () => {
  * carries one, `OwnedAccess.nobody` without an `IsMember` service: the same
  * set of rows, so the parity compares them as equal.
  */
-const asAuthScope = <Following>(
-  scope: ReadScope<Following>,
-): ReadScope<Following | typeof OwnedAccess.nobody> =>
-  scope.kind === "member" && scope.groups === undefined
-    ? { ...scope, groups: OwnedAccess.nobody }
+const asAuthScope = (scope: ReadScope) =>
+  scope.kind === "member"
+    ? {
+        ...scope,
+        following: authSet(scope.following),
+        groups: authSet(scope.groups ?? noMembers),
+      }
     : scope;
 
 describe("readScopeFor ≡ OwnedAccess.readScope", () => {
@@ -197,7 +206,7 @@ describe("readScopeFor ≡ OwnedAccess.readScope", () => {
         asAuthScope(
           readScopeFor(viewer, policy, {
             isFollower: () => Effect.succeed(false),
-            following: () => OwnedAccess.nobody,
+            following: () => noMembers,
           }),
         ),
       );
@@ -301,8 +310,8 @@ describe("accessPolicyFromGuards ≡ the guard kit's decideRole", () => {
  */
 const GROUP = "g-club";
 const audienceFor = (follows: boolean, member: boolean) => {
-  const following = OwnedAccess.subquery(`following(${String(follows)})`);
-  const groups = OwnedAccess.subquery(`groups(${String(member)})`);
+  const following = membersWhere("follows", eq("follows", follows));
+  const groups = membersWhere("memberships", eq("member", member));
   const isFollower = (_followerId: string, ownerId: string) =>
     Effect.succeed(follows && ownerId === OWNER);
   const isMember = (_accountId: string, groupId: string) =>
@@ -313,9 +322,9 @@ const audienceFor = (follows: boolean, member: boolean) => {
       following: () => following,
       isMember,
       groups: () => groups,
-    } satisfies FollowerSeam<OwnedAccess.FollowingSet, never, never>,
-    follower: { isFollower, following: () => following },
-    member: { isMember, groupsOf: () => groups },
+    } satisfies FollowerSeam<never, never>,
+    follower: { isFollower, following: () => authSet(following) },
+    member: { isMember, groupsOf: () => authSet(groups) },
   };
 };
 
@@ -402,7 +411,7 @@ describe("readScopeFor ≡ OwnedAccess.readScope ≡ ReferenceAccess.readScope, 
         const audience = audienceFor(true, true);
         const kernel = readScopeFor(viewer, policy, audience.kernel);
         const auth = yield* runWithAudience(owned.readScope, viewer, audience);
-        expect(kernel).toEqual(auth);
+        expect(asAuthScope(kernel)).toEqual(auth);
         expect(yield* runWithAudience(reference.readScope, viewer, audience)).toEqual(auth);
       }),
   );
@@ -499,9 +508,9 @@ const ownedRowFacts = (ownerId: string, visibility: "followers" | "private") => 
 });
 
 describe("an empty id names nobody", () => {
-  const seam: FollowerSeam<OwnedAccess.FollowingSet, never, never> = {
+  const seam: FollowerSeam<never, never> = {
     isFollower: () => Effect.succeed(true),
-    following: () => OwnedAccess.nobody,
+    following: () => noMembers,
   };
   const emptyId: Viewer = Option.some({ id: "", role: "user" });
   const emptyModerator: Viewer = Option.some({ id: "", role: "moderator" });

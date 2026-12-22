@@ -225,6 +225,9 @@
     },
     "access": "public"
   },
+  "dependencies": {
+    "@thomasfosterau/effect-ext": "catalog:"
+  },
   "devDependencies": {
     "@effect/docgen": "catalog:",
     "@effect/language-service": "catalog:",

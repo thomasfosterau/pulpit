@@ -19,6 +19,8 @@ import {
   locale,
   lt,
   lte,
+  membersWhere,
+  memberValues,
   MAX_SET_VALUES,
   ne,
   never,
@@ -29,21 +31,17 @@ import {
   type ListFilter,
 } from "@thomasfosterau/pulpit/Filter";
 import { Compiler, postgres } from "@thomasfosterau/effect-orm/Dialect";
-import { Expr, Table } from "@thomasfosterau/effect-orm";
-import { unbound } from "@thomasfosterau/effect-orm/Query";
+import { type Expr, Table } from "@thomasfosterau/effect-orm";
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
-import { distinctKey, renderListFilter, renderListOrder, type FilterSet } from "../src/Filter.ts";
-import { follows, tables, views } from "./fixtures/tree.ts";
+import { distinctKey, renderListFilter, renderListOrder } from "../src/Filter.ts";
+import { seamRelations, tables, views } from "./fixtures/tree.ts";
 
 const columns = Table.getColumns(tables.levels.posts.version);
 const all = { ...columns, id: tables.root.identity.id };
-const following = unbound
-  .select({ id: follows.ownerId })
-  .from(follows)
-  .where(Expr.eq(follows.followerId, "u-1"));
+const following = membersWhere("follows", eq("followerId", "u-1"));
 
 /** An expression's SQL (without the fixture's schema qualifier) and parameters. */
 const compiled = (expr: Expr.AnyExpr) => {
@@ -52,9 +50,17 @@ const compiled = (expr: Expr.AnyExpr) => {
   return { sql: sql.replaceAll('"pulpit_test".', ""), params };
 };
 
+/** A hand-built comparison: the constructors fold an unusable value themselves. */
+const compare = (field: string, op: "eq" | "gt" | "lt", value: number | Date): ListFilter => ({
+  _tag: "Compare",
+  field,
+  op,
+  value,
+});
+
 /** The rendered predicate's SQL and parameters, or `undefined` for no predicate. */
-const text = (filter: ListFilter<FilterSet>) =>
-  Option.map(renderListFilter(filter, all), compiled).pipe(Option.getOrUndefined);
+const text = (filter: ListFilter) =>
+  Option.map(renderListFilter(filter, all, seamRelations), compiled).pipe(Option.getOrUndefined);
 
 describe("renderListFilter — the contract table", () => {
   it("always is no predicate, never is false", () => {
@@ -73,11 +79,11 @@ describe("renderListFilter — the contract table", () => {
 
   it("in / notIn embed the seam's subquery, never an array", () => {
     expect(text(isIn("groupId", following))).toEqual({
-      sql: '"posts_version"."group_id" IN (SELECT "follows"."owner_id" AS "c0" FROM "follows" WHERE "follows"."follower_id" = $1)',
+      sql: '"posts_version"."group_id" IN (SELECT "follows"."owner_id" AS "c0" FROM "follows" WHERE ("follows"."owner_id" IS NOT NULL AND ("follows"."follower_id")::text = $1))',
       params: ["u-1"],
     });
     expect(text(isNotIn("groupId", following))?.sql).toBe(
-      '("posts_version"."group_id" IS NULL OR "posts_version"."group_id" NOT IN (SELECT "follows"."owner_id" AS "c0" FROM "follows" WHERE "follows"."follower_id" = $1))',
+      '("posts_version"."group_id" IS NULL OR "posts_version"."group_id" NOT IN (SELECT "follows"."owner_id" AS "c0" FROM "follows" WHERE ("follows"."owner_id" IS NOT NULL AND ("follows"."follower_id")::text = $1)))',
     );
   });
 
@@ -100,37 +106,82 @@ describe("renderListFilter — the contract table", () => {
     );
   });
 
-  it("a NaN or invalid Date comparand is never; the constructors already fold one", () => {
-    const nan = { kind: "gt", column: "score", value: Number.NaN } as const;
+  it("a NaN or invalid Date comparand is never, negated or not", () => {
     const invalidDate = DateTime.toDate(DateTime.makeUnsafe(0));
     invalidDate.setTime(Number.NaN);
-    const invalid = { kind: "lt", column: "publishedAt", value: invalidDate } as const;
-    expect(text(nan)?.sql).toBe("false");
-    expect(text(invalid)?.sql).toBe("false");
-    expect(text({ kind: "eq", column: "score", value: Number.NaN })?.sql).toBe("false");
-    expect(text({ kind: "ne", column: "score", value: Number.NaN })?.sql).toBe("false");
+    const unusable = [
+      compare("score", "gt", Number.NaN),
+      compare("score", "eq", Number.NaN),
+      compare("publishedAt", "lt", invalidDate),
+      { _tag: "In", field: "score", values: [1, Number.NaN] },
+    ] satisfies ReadonlyArray<ListFilter>;
+    expect(Arr.map(unusable, (filter) => text(filter)?.sql)).toEqual(
+      Arr.map(unusable, () => "false"),
+    );
+    expect(Arr.map(unusable, (filter) => text({ _tag: "Not", filter })?.sql)).toEqual(
+      Arr.map(unusable, () => "false"),
+    );
   });
 
-  it("anyOf / noneOf: a set; empty, oversized or NaN-holding sets fail closed", () => {
+  it("anyOf / noneOf: a set; empty and oversized ones fail closed", () => {
     expect(text(anyOf("visibility", ["public", "followers"]))?.sql).toBe(
       '("posts_version"."visibility")::text IN ($1, $2)',
     );
     expect(text(noneOf("visibility", ["private"]))?.sql).toBe(
-      '("posts_version"."visibility")::text NOT IN ($1)',
+      '("posts_version"."visibility" IS NOT NULL AND ("posts_version"."visibility" IS NULL OR ("posts_version"."visibility")::text NOT IN ($1)))',
     );
-    const many = Arr.makeBy(MAX_SET_VALUES + 1, (i) => `v${i}`);
-    expect(text({ kind: "anyOf", column: "visibility", values: many })?.sql).toBe("false");
-    expect(text({ kind: "noneOf", column: "visibility", values: many })?.sql).toBe("false");
-    expect(text({ kind: "anyOf", column: "visibility", values: [] })?.sql).toBe("false");
-    expect(text({ kind: "noneOf", column: "visibility", values: [] })?.sql).toBe("true");
-    expect(text({ kind: "anyOf", column: "score", values: [1, Number.NaN] })?.sql).toBe("false");
+    const many: ListFilter = {
+      _tag: "In",
+      field: "visibility",
+      values: Arr.makeBy(MAX_SET_VALUES + 1, (i) => `v${i}`),
+    };
+    expect(text(many)?.sql).toBe("false");
+    expect(text({ _tag: "Not", filter: many })?.sql).toBe("false");
+    const none: ListFilter = { _tag: "In", field: "visibility", values: [] };
+    expect(text(none)?.sql).toBe("false");
+    expect(text({ _tag: "Not", filter: none })?.sql).toBe("true");
+  });
+
+  it("a text test reads the code-point form, and only a string column's", () => {
+    const contains: ListFilter = { _tag: "Text", field: "visibility", op: "contains", value: "%" };
+    expect(text(contains)).toEqual({
+      sql: 'strpos(("posts_version"."visibility")::text COLLATE "C", $1::text) > 0',
+      params: ["%"],
+    });
+    expect(text({ _tag: "Not", filter: contains })?.sql).toBe(
+      '("posts_version"."visibility" IS NULL OR NOT (strpos(("posts_version"."visibility")::text COLLATE "C", $1::text) > 0))',
+    );
+    const onNumber: ListFilter = { ...contains, field: "rank" };
+    // It admits no value of one; its negation still admits a NULL, as every negated leaf does.
+    expect(text(onNumber)?.sql).toBe('("posts_version"."rank" IS NOT NULL AND false)');
+    expect(text({ _tag: "Not", filter: onNumber })?.sql).toBe(
+      '("posts_version"."rank" IS NULL OR false)',
+    );
+  });
+
+  it("a negation is pushed to the leaves, each admitting NULL", () => {
+    expect(text({ _tag: "Not", filter: and(eq("rank", 1), gt("score", 2)) })?.sql).toBe(
+      '(("posts_version"."rank" IS NULL OR "posts_version"."rank" <> $1) OR ("posts_version"."score" IS NULL OR "posts_version"."score" <= $2))',
+    );
+    expect(text({ _tag: "Not", filter: always })?.sql).toBe("false");
+  });
+
+  it("a set over an unknown relation, or one it cannot answer, admits no row either way", () => {
+    const unknown = membersWhere("nowhere", always);
+    expect(text(isIn("groupId", unknown))?.sql).toBe("false");
+    expect(text(isNotIn("groupId", unknown))?.sql).toBe("false");
+    const unanswerable = membersWhere("follows", eq("missing", "u-1"));
+    expect(text(isIn("groupId", unanswerable))?.sql).toContain("IS NOT NULL AND false))");
+    // The set is too large rather than too small, so NOT IN hides rows and never shows one.
+    expect(text(isNotIn("groupId", unanswerable))?.sql).toContain("IS NOT NULL AND true))");
+    expect(text(isIn("groupId", memberValues(["g-1"])))?.sql).toBe(
+      '("posts_version"."group_id")::text IN ($1)',
+    );
   });
 
   it("isNull, published and notPublished (the database's clock, parenthesised)", () => {
     expect(text(isNull("groupId"))?.sql).toBe('"posts_version"."group_id" IS NULL');
-    expect(text(published("publishedAt"))?.sql).toBe(
-      '("posts_version"."published_at" IS NOT NULL AND "posts_version"."published_at" <= now())',
-    );
+    expect(text(published("publishedAt"))?.sql).toBe('"posts_version"."published_at" <= now()');
     expect(text(notPublished("publishedAt"))?.sql).toBe(
       '("posts_version"."published_at" IS NULL OR "posts_version"."published_at" > now())',
     );
@@ -138,26 +189,27 @@ describe("renderListFilter — the contract table", () => {
 
   it("locale over a view without a locale column, or an empty set, is never", () => {
     expect(text(locale(["en"]))?.sql).toBe("false");
-    expect(text({ kind: "locale", column: "visibility", locales: [] })?.sql).toBe("false");
-    expect(text({ kind: "locale", column: "visibility", locales: ["en"] })?.sql).toBe(
-      '"posts_version"."visibility" IN ($1)',
-    );
+    const localised = { ...all, locale: columns.visibility };
+    const render = (filter: ListFilter) =>
+      Option.map(renderListFilter(filter, localised), compiled).pipe(Option.getOrUndefined)?.sql;
+    expect(render(locale([]))).toBe("false");
+    expect(render(locale(["en"]))).toBe('("posts_version"."visibility")::text IN ($1)');
   });
 
   it("and / or combine, and a hand-built empty or always part keeps its identity", () => {
     expect(text(and(eq("rank", 1), or(isNull("groupId"), eq("draft", false))))?.sql).toBe(
       '("posts_version"."rank" = $1 AND ("posts_version"."group_id" IS NULL OR "posts_version"."draft" = $2))',
     );
-    expect(text({ kind: "and", filters: [] })?.sql).toBe("true");
-    expect(text({ kind: "or", filters: [] })?.sql).toBe("false");
-    expect(text({ kind: "and", filters: [always, eq("rank", 1)] })?.sql).toBe(
+    expect(text({ _tag: "And", filters: [] })?.sql).toBe("true");
+    expect(text({ _tag: "Or", filters: [] })?.sql).toBe("false");
+    expect(text({ _tag: "And", filters: [always, eq("rank", 1)] })?.sql).toBe(
       '(true AND "posts_version"."rank" = $1)',
     );
   });
 
   it("a node over a column the view lacks fails closed", () => {
     expect(text(eq("missing", "x"))?.sql).toBe("false");
-    expect(text(noneOf("missing", ["x"]))?.sql).toBe("false");
+    expect(text(noneOf("missing", ["x"]))?.sql).toBe("(false AND false)");
     expect(text(isNull("missing"))?.sql).toBe("false");
   });
 });

@@ -137,7 +137,7 @@ export type ReshareTarget<Target> =
  *
  * @since 0.2.0
  */
-export interface ReshareDefinition<Sharer, Target, Following, E, R> {
+export interface ReshareDefinition<Sharer, Target, E, R> {
   /** The family's name, traced as `${type}.<operation>`. */
   readonly type: string;
   /** The sharing leaf: its `get` and `getMany` gate the sharing node. */
@@ -145,7 +145,7 @@ export interface ReshareDefinition<Sharer, Target, Following, E, R> {
   /** The target leaf: its `getMany` gates the target, so a hidden one is the placeholder. */
   readonly target: Pick<SubtypeOps<Target, E, R>, "getMany">;
   /** The reshare edge table (the family `./Edges` declares over it). */
-  readonly edges: Pick<EdgeStore<EdgeRow, Following, E, R>, "list">;
+  readonly edges: Pick<EdgeStore<EdgeRow, E, R>, "list">;
   /** The edge column holding the sharing node's id (its end with `maxEdges: 1`). */
   readonly sharerColumn: string;
   /** The edge column holding the target node's id. */
@@ -191,8 +191,8 @@ const unavailable: ReshareTarget<never> = { _tag: "Unavailable" };
  *
  * @since 0.2.0
  */
-export const defineReshares = <Sharer, Target, Following, E, R>(
-  definition: ReshareDefinition<Sharer, Target, Following, E, R>,
+export const defineReshares = <Sharer, Target, E, R>(
+  definition: ReshareDefinition<Sharer, Target, E, R>,
 ): ReshareOps<Target, E, R> => {
   const { type, sharer, target, edges, sharerColumn, targetColumn } = definition;
 

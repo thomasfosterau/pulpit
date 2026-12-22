@@ -387,7 +387,7 @@ export const reviewQueueFilter = (
   viewer: Viewer,
   policy: AccessPolicy,
   column: string = "moderationState",
-): ListFilter<never> => (Option.exists(viewer, policy.canModerate) ? eq(column, "pending") : never);
+): ListFilter => (Option.exists(viewer, policy.canModerate) ? eq(column, "pending") : never);
 
 // ── Threshold grading ─────────────────────────────────────────────────
 
@@ -631,7 +631,7 @@ export interface ReportStore<E, R> {
    * reads `reporterId`, `targetId`, `targetType` and `status`.
    */
   readonly list: (query: {
-    readonly where: ListFilter<never>;
+    readonly where: ListFilter;
     readonly limit: number;
     readonly offset: number;
     readonly total?: boolean;
@@ -813,8 +813,8 @@ export const defineReports = <Resource, E, R>(definition: {
   }) {
     const viewer = yield* knownViewerOf(definition.viewer);
     const scope = Option.match(viewer, {
-      onNone: (): ListFilter<never> => never,
-      onSome: (account): ListFilter<never> =>
+      onNone: (): ListFilter => never,
+      onSome: (account): ListFilter =>
         policy.canModerate(account) ? always : eq("reporterId", account.id),
     });
     return yield* reports.list(plainRowQuery(type, scope, request));

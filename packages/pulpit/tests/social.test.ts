@@ -17,8 +17,7 @@ import * as Exit from "effect/Exit";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
-import { always, evaluate, type FilterRow } from "../src/Filter.ts";
+import { always, evaluate, type FilterRow, noMembers } from "../src/Filter.ts";
 import {
   defineSocial,
   socialFollowers,
@@ -30,9 +29,7 @@ import {
   makeInMemoryVersionChain,
   makeInMemoryLeafStore,
   makeInMemorySocialStore,
-  type InMemoryFollowing,
 } from "../src/testing.ts";
-import type { ColumnValue } from "../src/VersionChain.ts";
 import { gardeneriaPolicy, member, NOW, otherMember } from "./fixtures.ts";
 
 const tagOf = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
@@ -223,7 +220,7 @@ describe("defineSocial — follows, mutes and blocks", () => {
         status: "pending",
       });
       expect(yield* followers.isFollower("u-a", "u-b")).toBe(false);
-      expect(HashSet.size(followers.following("u-a"))).toBe(0);
+      expect(followers.following("u-a")).toEqual(noMembers);
       expect(ids((yield* as("u-b", social.followRequests(page))).rows)).toEqual(["u-a"]);
       expect(yield* as("u-b", social.approveFollow("u-a"))).toEqual({ changed: true });
       expect(yield* followers.isFollower("u-a", "u-b")).toBe(true);
@@ -265,7 +262,7 @@ describe("defineSocial — follows, mutes and blocks", () => {
       // The block commits after the follow began but before its write: the
       // write itself refuses (there is no separate check for the block to slip past).
       const inner = makeInMemorySocialStore();
-      const racing: SocialStore<InMemoryFollowing, never, never> = {
+      const racing: SocialStore<never, never> = {
         ...inner,
         addFollow: (relationship) =>
           Effect.andThen(
@@ -310,7 +307,7 @@ describe("interactionAllowed relationship reads", () => {
       const inner = makeInMemorySocialStore();
       const batches: Array<ReadonlyArray<RelationshipKey>> = [];
       let singles = 0;
-      const store: SocialStore<InMemoryFollowing, never, never> = {
+      const store: SocialStore<never, never> = {
         ...inner,
         has: (kind, from, to) =>
           Effect.suspend(() => {
@@ -345,7 +342,7 @@ describe("interactionAllowed relationship reads", () => {
       const inner = makeInMemorySocialStore();
       const { anyOf: _omitted, ...base } = inner;
       let singles = 0;
-      const store: SocialStore<InMemoryFollowing, never, never> = {
+      const store: SocialStore<never, never> = {
         ...base,
         has: (kind, from, to) =>
           Effect.suspend(() => {
@@ -367,8 +364,6 @@ describe("interactionAllowed relationship reads", () => {
 describe("the silenced-authors read filter (opt-in)", () => {
   const context = {
     now: NOW,
-    contains: (set: InMemoryFollowing, value: ColumnValue) =>
-      P.isString(value) && HashSet.has(set, value),
   };
   const rows: ReadonlyArray<FilterRow> = [
     { id: "1", authorId: "u-b" },
@@ -396,7 +391,7 @@ describe("the silenced-authors read filter (opt-in)", () => {
   it.effect("is always for the anonymous", () =>
     Effect.gen(function* () {
       const { social } = setup();
-      expect(yield* social.silencedFilter("authorId")).toEqual({ kind: "always" });
+      expect(yield* social.silencedFilter("authorId")).toEqual(always);
     }),
   );
 });

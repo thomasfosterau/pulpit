@@ -17,8 +17,9 @@
  * or simulate a state a real database reaches only through a race or a
  * missing row.
  *
- * The follower seam's `in` set is a `HashSet` of account ids
- * ({@link InMemoryFollowing}) throughout, where a SQL store's is a subquery.
+ * A `MemberSet` here (a follower seam's, a membership store's, an edge
+ * store's) holds the ids themselves, where a SQL store's names a relation, so
+ * one of more than `MAX_SET_VALUES` ids fails closed.
  *
  * @example
  * ```ts
@@ -88,7 +89,7 @@ import {
 import {
   evaluate,
   LOCALE_COLUMN,
-  never as neverFilter,
+  memberValues,
   type EvaluationContext,
   type FilterRow,
   type ListFilter,
@@ -154,7 +155,6 @@ import {
   VersionConflict,
   VersionNotFound,
   type ChainState,
-  type ColumnValue,
   type LocaleStates,
   type Precondition,
   type VersionChange,
@@ -167,45 +167,12 @@ import {
 
 // ── The clock and the follower set ────────────────────────────────────
 
-/**
- * The follower seam's `in` set in every fake here: the ids of the accounts a
- * viewer follows. A SQL store's is a subquery; the in-memory list filters
- * test membership in this set instead.
- *
- * @since 0.1.0
- */
-export type InMemoryFollowing = HashSet.HashSet<string>;
-
 /** The instant a fake's `published` / `notPublished` compare against: the fixed `now`, else the Effect `Clock`'s. */
 const instantOf = (now: Option.Option<Date>): Effect.Effect<Date> =>
   Option.match(now, {
     onNone: () => nowDate,
     onSome: Effect.succeed,
   });
-
-/** The list filter's evaluation context at `now`, over an {@link InMemoryFollowing} set. */
-const contextAt = (now: Date): EvaluationContext<InMemoryFollowing> => ({
-  now,
-  contains: (set, value: ColumnValue) => P.isString(value) && HashSet.has(set, value),
-});
-
-/**
- * `filter` as a view over `columns` reads it: a node over a column the view
- * lacks is `never`, as the SQL renderer renders it (fail closed), so an
- * `isNull`, `notIn` or `notPublished` over such a column admits no row.
- */
-const overColumns = <Following>(
-  filter: ListFilter<Following>,
-  columns: HashSet.HashSet<string>,
-): ListFilter<Following> => {
-  if (filter.kind === "and" || filter.kind === "or") {
-    return {
-      kind: filter.kind,
-      filters: Arr.map(filter.filters, (part) => overColumns(part, columns)),
-    };
-  }
-  return "column" in filter && !HashSet.has(columns, filter.column) ? neverFilter : filter;
-};
 
 /**
  * A node's rows in a localised view: one per locale its version
@@ -242,21 +209,22 @@ const pageOf = <A>(
 };
 
 /**
- * The distinct string values of `column` among the rows matching `where` at
- * `now`, in code-point order, paged: `LeafStore.distinct`'s contract.
+ * The distinct string values of `column` among the rows matching `where`
+ * in `context`, in code-point order, paged: `LeafStore.distinct`'s contract.
  */
 const distinctPage = (
   columns: HashSet.HashSet<string>,
   rows: ReadonlyArray<LeafRow>,
-  query: DistinctQuery<InMemoryFollowing>,
-  now: Date,
+  query: DistinctQuery,
+  context: EvaluationContext,
 ): Page<string> => {
-  const where = overColumns(query.where, columns);
   const values = Arr.sort(
     Arr.dedupe(
       Arr.flatMap(rows, (row) => {
         const value = row[query.column];
-        return evaluate(where, row, contextAt(now)) && P.isString(value) ? [value] : [];
+        return evaluate(query.where, row, { ...context, columns }) && P.isString(value)
+          ? [value]
+          : [];
       }),
     ),
     byCodePoint,
@@ -264,22 +232,21 @@ const distinctPage = (
   return pageOf(values, query, query.total);
 };
 
-/** A view page: the rows matching `where` at `now`, in the list order contract's order. */
+/** A view page: the rows matching `where` in `context`, in the list order contract's order. */
 const viewPage = (
   columns: HashSet.HashSet<string>,
   rows: ReadonlyArray<LeafRow>,
   query: {
-    readonly where: ListFilter<InMemoryFollowing>;
+    readonly where: ListFilter;
     readonly orderBy: ReadonlyArray<ListOrder>;
     readonly limit: number;
     readonly offset: number;
     readonly total?: boolean;
   },
-  now: Date,
+  context: EvaluationContext,
 ) => {
-  const where = overColumns(query.where, columns);
   const matching = Arr.sort(
-    rows.filter((row) => evaluate(where, row, contextAt(now))),
+    rows.filter((row) => evaluate(query.where, row, { ...context, columns })),
     rowOrder(query.orderBy),
   );
   return pageOf(matching, query, query.total);
@@ -295,17 +262,15 @@ const viewPage = (
 const fallbackPage = (
   columns: HashSet.HashSet<string>,
   rows: ReadonlyArray<LeafRow>,
-  query: LocalisedListQuery<InMemoryFollowing>,
-  now: Date,
+  query: LocalisedListQuery,
+  context: EvaluationContext,
 ): Page<LeafRow> => {
   const rank = (row: LeafRow): number => {
     const tag = row[LOCALE_COLUMN];
     return P.isString(tag) ? query.locales.indexOf(tag) : -1;
   };
   const chosen = Arr.reduce(
-    rows.filter(
-      (row) => rank(row) >= 0 && evaluate(overColumns(query.where, columns), row, contextAt(now)),
-    ),
+    rows.filter((row) => rank(row) >= 0 && evaluate(query.where, row, { ...context, columns })),
     HashMap.empty<string, LeafRow>(),
     (best, row) =>
       Option.match(HashMap.get(best, row.id), {
@@ -313,14 +278,14 @@ const fallbackPage = (
         onSome: (held) => (rank(row) < rank(held) ? HashMap.set(best, row.id, row) : best),
       }),
   );
-  return viewPage(columns, HashMap.toValues(chosen), query, now);
+  return viewPage(columns, HashMap.toValues(chosen), query, context);
 };
 
 /**
  * An in-memory {@link FollowerSeam} over an explicit table of who follows
  * whom: each entry is a follower's id and the ids of the accounts it
  * follows. `isFollower` answers from the table and `following` returns the
- * follower's row as an {@link InMemoryFollowing} set (empty for an account the
+ * follower's row as a literal `MemberSet` (empty for an account the
  * table doesn't name), the in-memory reading of effect-auth's `IsFollower`
  * (docs/seams.md → the follower seam). In memory only; not for production.
  *
@@ -328,13 +293,13 @@ const fallbackPage = (
  */
 export const makeInMemoryFollowers = (
   table: Iterable<readonly [follower: string, followed: ReadonlyArray<string>]>,
-): FollowerSeam<InMemoryFollowing, never, never> => {
+): FollowerSeam<never, never> => {
   const follows = HashMap.fromIterable(table);
   const followedBy = (followerId: string): ReadonlyArray<string> =>
     Option.getOrElse(HashMap.get(follows, followerId), Arr.empty);
   return {
     isFollower: (followerId, ownerId) => Effect.succeed(followedBy(followerId).includes(ownerId)),
-    following: (followerId) => HashSet.fromIterable(followedBy(followerId)),
+    following: (followerId) => memberValues(followedBy(followerId)),
   };
 };
 
@@ -1339,7 +1304,7 @@ export const versionChainConformance = <E, R>(
  *
  * @since 0.1.0
  */
-export interface InMemoryLeafStore extends LeafStore<LeafRow, InMemoryFollowing, never, never> {
+export interface InMemoryLeafStore extends LeafStore<LeafRow, never, never> {
   /** Every owner stamp, node id → owner id — what the owner-stamp assertions read. */
   readonly owners: () => HashMap.HashMap<string, string>;
   /** Simulate an ownerless owned node: drop `id`'s owner stamp (the apps' `core.node_owner` row). */
@@ -1362,6 +1327,13 @@ export interface InMemoryLeafStoreOptions {
   readonly localised?: boolean;
   /** The instant `published` / `notPublished` compare against; the Effect `Clock`'s at each `list` when absent. */
   readonly now?: Date;
+  /**
+   * The relations a filter's `membersWhere` sets are read over, by name; one
+   * absent admits no row.
+   *
+   * @since 0.5.0
+   */
+  readonly relations?: EvaluationContext["relations"];
 }
 
 /**
@@ -1386,6 +1358,7 @@ export const makeInMemoryLeafStore = (
   options: InMemoryLeafStoreOptions,
 ): InMemoryLeafStore => {
   const fixedNow = Option.fromNullishOr(options.now);
+  const { relations = {} } = options;
   let owners = HashMap.empty<string, string>();
   /** The permanent columns a node's create wrote, which its later rows do not repeat. */
   const stableOf = (id: string): ChainState =>
@@ -1436,11 +1409,17 @@ export const makeInMemoryLeafStore = (
     get: (id) => Effect.sync(() => Arr.findFirst(view(), (row) => row.id === id)),
     getMany: (ids) => Effect.sync(() => view().filter((row) => ids.includes(row.id))),
     list: (query) =>
-      Effect.map(instantOf(fixedNow), (now) => viewPage(columns, listed(), query, now)),
+      Effect.map(instantOf(fixedNow), (now) =>
+        viewPage(columns, listed(), query, { now, relations }),
+      ),
     listLocalised: (query) =>
-      Effect.map(instantOf(fixedNow), (now) => fallbackPage(columns, listed(), query, now)),
+      Effect.map(instantOf(fixedNow), (now) =>
+        fallbackPage(columns, listed(), query, { now, relations }),
+      ),
     distinct: (query) =>
-      Effect.map(instantOf(fixedNow), (now) => distinctPage(columns, listed(), query, now)),
+      Effect.map(instantOf(fixedNow), (now) =>
+        distinctPage(columns, listed(), query, { now, relations }),
+      ),
     ownerOf: (id) => Effect.sync(() => HashMap.get(owners, id)),
     stampOwner: (id, ownerId) =>
       Effect.sync(() => {
@@ -1718,7 +1697,7 @@ export const makeInMemoryNodes = (columns: ReadonlyArray<string>): InMemoryNodes
  *
  * @since 0.1.0
  */
-export interface InMemoryEdgeStore extends EdgeStore<EdgeRow, InMemoryFollowing, never, never> {
+export interface InMemoryEdgeStore extends EdgeStore<EdgeRow, never, never> {
   /** Every stored edge, hidden ones included, in insertion order. */
   readonly rows: () => ReadonlyArray<EdgeRow>;
   /**
@@ -1817,12 +1796,12 @@ export const makeInMemoryEdgeStore = (options: InMemoryEdgeStoreOptions): InMemo
     );
 
   /** The stored edges whose join satisfies `where`, in the list's total order. */
-  const matching = (where: ListFilter<InMemoryFollowing>) =>
+  const matching = (where: ListFilter) =>
     Effect.flatMap(instantOf(fixedNow), (now) =>
       Effect.filter(Arr.sort(stored, byCreation), (row) =>
         Effect.map(
           joined(row),
-          Option.exists((present) => evaluate(where, present, contextAt(now))),
+          Option.exists((present) => evaluate(where, present, { now })),
         ),
       ),
     );
@@ -1868,7 +1847,7 @@ export const makeInMemoryEdgeStore = (options: InMemoryEdgeStoreOptions): InMemo
     // satisfy `where`. A non-string member id is never in the set.
     members: ({ column, otherColumn, ids, where }) =>
       Effect.map(matching(where), (rows) =>
-        HashSet.fromIterable(
+        memberValues(
           Arr.flatMap(rows, (row) => {
             const member = row[column];
             const other = row[otherColumn];
@@ -1918,10 +1897,7 @@ const plainRowTable = <Row extends PlainRow>(options: {
     Order.flip(Order.mapInput(Order.String, (row: Row) => row.id)),
   );
   // No plain-row column is a publication stamp, so `now` is never read.
-  const context: EvaluationContext<never> = {
-    now: dateAt(0),
-    contains: () => false,
-  };
+  const context: EvaluationContext = { now: dateAt(0) };
   const find = (id: string) => Arr.findFirst(rows, (row) => row.id === id);
   return {
     rows: () => rows,
@@ -1968,7 +1944,7 @@ const plainRowTable = <Row extends PlainRow>(options: {
         });
         return touched.length;
       }),
-    matching: (where: ListFilter<never>) =>
+    matching: (where: ListFilter) =>
       Arr.sort(
         Arr.filter(rows, (row) => evaluate(where, options.filterRow(row), context)),
         newestFirst,
@@ -2267,9 +2243,9 @@ export interface InMemoryPublication {
   /** The publication log. */
   readonly facts: PublicationStore<never, never>;
   /** The live-version view. */
-  readonly live: LiveView<LeafRow, InMemoryFollowing, never, never>;
+  readonly live: LiveView<LeafRow, never, never>;
   /** The leaf's current-version view, with `draft` computed from the log. */
-  readonly leaves: LeafStore<LeafRow, InMemoryFollowing, never, never>;
+  readonly leaves: LeafStore<LeafRow, never, never>;
   /** Every fact, in record order. */
   readonly recorded: () => ReadonlyArray<PublicationFact>;
 }
@@ -2332,14 +2308,12 @@ export const makeInMemoryPublication = (options: {
   const heads = () =>
     options.leaves.getMany(Arr.dedupe(Arr.map(options.chain.rows(), (row) => row.id)));
   /** The rows a live list reads: per node, its head for `headFor`, else its live row, else none. */
-  const chosen = (headFor: ListFilter<InMemoryFollowing>, now: Date) =>
+  const chosen = (headFor: ListFilter, now: Date) =>
     Effect.map(heads(), (rows) =>
       Arr.flatMap(
         Arr.getSomes(
           Arr.map(rows, (head) =>
-            evaluate(headFor, head, contextAt(now))
-              ? Option.some(headOf(head, now))
-              : liveOf(head, now),
+            evaluate(headFor, head, { now }) ? Option.some(headOf(head, now)) : liveOf(head, now),
           ),
         ),
         listed,
@@ -2372,7 +2346,7 @@ export const makeInMemoryPublication = (options: {
         }),
       ),
   };
-  const live: LiveView<LeafRow, InMemoryFollowing, never, never> = {
+  const live: LiveView<LeafRow, never, never> = {
     get: (id) =>
       atNow((now) =>
         Effect.map(options.leaves.get(id), (head) =>
@@ -2388,23 +2362,23 @@ export const makeInMemoryPublication = (options: {
     list: (query) =>
       atNow((now) =>
         Effect.map(chosen(query.headFor, now), (rows) =>
-          viewPage(options.leaves.columns, rows, query, now),
+          viewPage(options.leaves.columns, rows, query, { now }),
         ),
       ),
     listLocalised: (query) =>
       atNow((now) =>
         Effect.map(chosen(query.headFor, now), (rows) =>
-          fallbackPage(options.leaves.columns, rows, query, now),
+          fallbackPage(options.leaves.columns, rows, query, { now }),
         ),
       ),
     distinct: (query) =>
       atNow((now) =>
         Effect.map(chosen(query.headFor, now), (rows) =>
-          distinctPage(options.leaves.columns, rows, query, now),
+          distinctPage(options.leaves.columns, rows, query, { now }),
         ),
       ),
   };
-  const leaves: LeafStore<LeafRow, InMemoryFollowing, never, never> = {
+  const leaves: LeafStore<LeafRow, never, never> = {
     ...options.leaves,
     get: (id) =>
       atNow((now) =>
@@ -2421,7 +2395,7 @@ export const makeInMemoryPublication = (options: {
             options.leaves.columns,
             Arr.flatMap(rows, (row) => listed(headOf(row, now))),
             query,
-            now,
+            { now },
           ),
         ),
       ),
@@ -2432,7 +2406,7 @@ export const makeInMemoryPublication = (options: {
             options.leaves.columns,
             Arr.flatMap(rows, (row) => listed(headOf(row, now))),
             query,
-            now,
+            { now },
           ),
         ),
       ),
@@ -2443,7 +2417,7 @@ export const makeInMemoryPublication = (options: {
             options.leaves.columns,
             Arr.flatMap(rows, (row) => listed(headOf(row, now))),
             query,
-            now,
+            { now },
           ),
         ),
       ),
@@ -2715,7 +2689,7 @@ const scoredOrder: Order.Order<ScoredRow> = Order.combine(
 
 /**
  * An in-memory {@link SearchBranch} over `rows`: each row the scope admits
- * (evaluated at `now` over {@link InMemoryFollowing}) and `score` gives a
+ * (evaluated at `now`) and `score` gives a
  * score for the query is a hit, best score first, ties by id, at most
  * `request.limit`. The reference semantics of the branch contract: it
  * applies the scope it is handed in the same pass that ranks.
@@ -2729,8 +2703,8 @@ export const makeInMemorySearchBranch = (options: {
   /** The row's score for `query`, or none when it doesn't match. */
   readonly score: (row: FilterRow, query: string) => Option.Option<number>;
   readonly now: Date;
-}): SearchBranch<InMemoryFollowing, never, never> => {
-  const branch: SearchBranch<InMemoryFollowing, never, never> = {
+}): SearchBranch<never, never> => {
+  const branch: SearchBranch<never, never> = {
     name: options.name,
     search: (request) =>
       Effect.sync(() =>
@@ -2739,7 +2713,7 @@ export const makeInMemorySearchBranch = (options: {
             Arr.getSomes(
               Arr.map(
                 Arr.filter(options.rows(), (row) =>
-                  evaluate(request.scope, row, contextAt(options.now)),
+                  evaluate(request.scope, row, { now: options.now }),
                 ),
                 (row) => Option.map(options.score(row, request.query), (score) => ({ row, score })),
               ),
@@ -2763,12 +2737,12 @@ export const makeInMemorySearchBranch = (options: {
  * @since 0.1.0
  */
 export const scopeCheckedBranch = <E, R>(
-  branch: SearchBranch<InMemoryFollowing, E, R>,
+  branch: SearchBranch<E, R>,
   options: {
     readonly rows: () => ReadonlyArray<FilterRow & { readonly id: string }>;
     readonly now: Date;
   },
-): SearchBranch<InMemoryFollowing, E | SearchScopeLeak, R> => ({
+): SearchBranch<E | SearchScopeLeak, R> => ({
   ...branch,
   search: (request) =>
     Effect.flatMap(branch.search(request), (hits) => {
@@ -2777,7 +2751,7 @@ export const scopeCheckedBranch = <E, R>(
         hits,
         (hit) =>
           !Option.exists(HashMap.get(byId, hit.id), (row) =>
-            evaluate(request.scope, row, contextAt(options.now)),
+            evaluate(request.scope, row, { now: options.now }),
           ),
       );
       return Option.match(leak, {
@@ -3114,7 +3088,7 @@ export const makeInMemoryCollectionStore = (): InMemoryCollectionStore => {
  *
  * @since 0.1.0
  */
-export interface InMemorySocialStore extends SocialStore<InMemoryFollowing, never, never> {
+export interface InMemorySocialStore extends SocialStore<never, never> {
   readonly anyOf: (relationships: ReadonlyArray<RelationshipKey>) => Effect.Effect<boolean>;
   /** Every stored relationship. */
   readonly rows: () => ReadonlyArray<Relationship>;
@@ -3126,7 +3100,7 @@ const relationshipIs = (kind: string, from: string, to: string) => (row: Relatio
 /**
  * An in-memory {@link SocialStore}, keyed `(kind, from, to)` as the real
  * table is; `followingOf` reads approved follows only and, with `silencedBy`,
- * returns {@link InMemoryFollowing} sets, where SQL's are subqueries.
+ * returns literal `MemberSet`s, where SQL's name a relation.
  * `addFollow`, `approveFollow` and `addBlock` each run as one synchronous
  * step, so they are atomic against each other as the seam requires. Pending
  * `follow_request` rows grant no follower access. In memory only; not for
@@ -3137,7 +3111,7 @@ const relationshipIs = (kind: string, from: string, to: string) => (row: Relatio
 export const makeInMemorySocialStore = (): InMemorySocialStore => {
   let rows: ReadonlyArray<Relationship> = [];
   const toIds = (from: string, kinds: ReadonlyArray<string>) =>
-    HashSet.fromIterable(
+    memberValues(
       Arr.map(
         Arr.filter(rows, (row) => row.from === from && kinds.includes(row.kind)),
         (row) => row.to,
@@ -3266,7 +3240,7 @@ export const makeInMemorySocialStore = (): InMemorySocialStore => {
  *
  * @since 0.2.0
  */
-export interface InMemoryMembershipStore extends MembershipStore<InMemoryFollowing, never, never> {
+export interface InMemoryMembershipStore extends MembershipStore<never, never> {
   /** Every stored active membership, in insertion order. */
   readonly rows: () => ReadonlyArray<Membership>;
   /** Every pending invitation, in insertion order. */
@@ -3288,20 +3262,20 @@ const matches =
  * An in-memory {@link MembershipStore}: the seam's contract (docs/seams.md
  * → the membership store) over an array of active memberships and one of
  * pending invitations, sharing the key `(groupId, accountId)`:
- * every membership read sees the active rows alone. `groupsOf` returns {@link InMemoryFollowing}, the
- * set the list filter's `in` node takes in memory. In memory only; not for
+ * every membership read sees the active rows alone. `groupsOf` returns
+ * the ids as a literal `MemberSet`. In memory only; not for
  * production.
  *
  * @example
  * ```ts
- * import { strictEqual } from "node:assert";
+ * import { deepStrictEqual } from "node:assert";
  * import * as Effect from "effect/Effect";
- * import * as HashSet from "effect/HashSet";
+ * import { memberValues } from "@thomasfosterau/pulpit/Filter";
  * import { makeInMemoryMembershipStore } from "@thomasfosterau/pulpit/testing";
  *
  * const store = makeInMemoryMembershipStore();
  * Effect.runSync(store.add({ groupId: "g-1", accountId: "u-1", role: "admin", at: new Date(0) }));
- * strictEqual(HashSet.has(store.groupsOf("u-1"), "g-1"), true);
+ * deepStrictEqual(store.groupsOf("u-1"), memberValues(["g-1"]));
  * ```
  *
  * @since 0.2.0
@@ -3364,7 +3338,7 @@ export const makeInMemoryMembershipStore = (): InMemoryMembershipStore => {
       ),
     isMember: (accountId, groupId) => Effect.sync(() => rows.some(matches(groupId, accountId))),
     groupsOf: (accountId) =>
-      HashSet.fromIterable(
+      memberValues(
         Arr.map(
           Arr.filter(rows, (row) => row.accountId === accountId),
           (row) => row.groupId,

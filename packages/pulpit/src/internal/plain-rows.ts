@@ -31,7 +31,7 @@ export const signedIn = <R>(
   );
 
 interface PlainRowQuery {
-  readonly where: ListFilter<never>;
+  readonly where: ListFilter;
   readonly limit: number;
   readonly offset: number;
   readonly total?: boolean;
@@ -44,7 +44,7 @@ interface PlainRowQuery {
  */
 export const plainRowQuery = <Status extends string>(
   type: string,
-  scope: ListFilter<never>,
+  scope: ListFilter,
   request: {
     readonly targetId: Option.Option<string>;
     readonly status: Option.Option<Status>;
@@ -53,7 +53,7 @@ export const plainRowQuery = <Status extends string>(
     readonly total?: boolean;
   },
 ): PlainRowQuery => ({
-  where: and<never>(
+  where: and(
     eq("targetType", type),
     scope,
     Option.match(request.targetId, { onNone: () => always, onSome: (id) => eq("targetId", id) }),

@@ -114,7 +114,6 @@ export interface LocalisedRoutesConfig {
  * ```ts
  * import { strictEqual } from "node:assert";
  * import * as Effect from "effect/Effect";
- * import * as HashSet from "effect/HashSet";
  * import * as Option from "effect/Option";
  * import { resolveLocalised } from "@thomasfosterau/pulpit/Pages";
  * import { routable } from "@thomasfosterau/pulpit/Paths";
@@ -139,7 +138,7 @@ export interface LocalisedRoutesConfig {
  *       canModerate: () => true,
  *       canWriteCorpus: () => true,
  *     },
- *     followers: nobodyFollows(HashSet.empty<string>()),
+ *     followers: nobodyFollows,
  *     toResource: (row) => ({ id: row.id, title: row["title"] }),
  *     locales: defineLocaleLevel({ columns: ["title"] }),
  *   }),
