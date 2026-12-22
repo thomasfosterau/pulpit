@@ -1,0 +1,98 @@
+/**
+ * **Image renditions**: the transform `defineRenditions` serves a variant
+ * with, through whichever effect-media backend the application provides.
+ *
+ * The module guide: https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-media.md#renditions.
+ *
+ * @copyright Thomas Foster
+ * @module pulpit-media/renditions
+ * @since 0.1.0
+ */
+
+import type { EncodedImage } from "@thomasfosterau/effect-media/Encoded";
+import * as Image from "@thomasfosterau/effect-media/Image";
+import type { ImageBackend } from "@thomasfosterau/effect-media/ImageBackend";
+import { UnsupportedFormat } from "@thomasfosterau/effect-media/MediaError";
+import * as MediaType from "@thomasfosterau/effect-media/MediaType";
+import * as Transform from "@thomasfosterau/effect-media/Transform";
+import { blobKey, type BlobStore } from "@thomasfosterau/pulpit/Blobs";
+import { RenditionNotFound, type RenditionTransform } from "@thomasfosterau/pulpit/Media";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+
+/**
+ * What {@link imageRenditions} reads and how it encodes.
+ *
+ * @since 0.1.0
+ */
+export interface ImageRenditionOptions<E, R> {
+  /** The store the originals are in. */
+  readonly blobs: Pick<BlobStore<E, R>, "get">;
+  /** 1 to 100, for the lossy formats; each backend has its own default. */
+  readonly quality?: number;
+}
+
+/**
+ * The kernel's `RenditionTransform` over effect-media: reads the original
+ * from the blob store, turns it upright, scales it down to the width (an
+ * image already narrower keeps its size) and encodes it. The result holds
+ * the rendition's bytes and media type, and none of the original's metadata.
+ *
+ * It needs an `ImageBackend`, which decides the formats it can read and
+ * write. Fails with the kernel's `RenditionNotFound` when the store has no
+ * such original, with `UnsupportedFormat` for a policy format that names no
+ * image format, and with effect-media's own errors otherwise:
+ * `ResourceLimitExceeded` for an original over its `Limits`.
+ *
+ * Each call decodes the whole original, so cache what it returns under the
+ * hash, width and format, which never change meaning.
+ *
+ * @example
+ * ```ts
+ * import { strictEqual } from "node:assert";
+ * import * as Effect from "effect/Effect";
+ * import * as Option from "effect/Option";
+ * import * as WasmNode from "@thomasfosterau/effect-media-wasm/WasmNode";
+ * import { sha256Hex } from "@thomasfosterau/pulpit/Blobs";
+ * import { imageRenditions } from "@thomasfosterau/pulpit-media/Renditions";
+ *
+ * const transform = imageRenditions({ blobs: { get: () => Effect.succeed(Option.none()) } });
+ * const program = Effect.gen(function* () {
+ *   const contentHash = yield* sha256Hex(new Uint8Array());
+ *   return yield* transform.render({ contentHash, width: 640, format: "image/webp" });
+ * }).pipe(Effect.flip, Effect.provide(WasmNode.layer));
+ *
+ * strictEqual((await Effect.runPromise(program))._tag, "RenditionNotFound");
+ * ```
+ *
+ * @since 0.1.0
+ */
+export const imageRenditions = <E, R>(
+  options: ImageRenditionOptions<E, R>,
+): RenditionTransform<EncodedImage, E | RenditionNotFound | Image.ImageError, R | ImageBackend> => {
+  const encoding = options.quality === undefined ? {} : { quality: options.quality };
+
+  const render = Effect.fn("renditions.render")(function* ({
+    contentHash,
+    width,
+    format,
+  }: Parameters<RenditionTransform<EncodedImage, E, R>["render"]>[0]) {
+    const target = Option.flatMap(MediaType.parse(format), MediaType.toImageFormat);
+    if (Option.isNone(target)) {
+      return yield* new UnsupportedFormat({
+        backend: "core",
+        mediaType: format,
+        direction: "encode",
+      });
+    }
+    const original = yield* options.blobs.get(blobKey(contentHash));
+    if (Option.isNone(original)) return yield* new RenditionNotFound({ contentHash });
+    return yield* Image.process(
+      original.value,
+      [Transform.autoOrient(), Transform.resize({ width, withoutEnlargement: true })],
+      { ...encoding, format: target.value },
+    );
+  });
+
+  return { render };
+};

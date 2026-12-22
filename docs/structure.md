@@ -12,7 +12,7 @@ Relations between nodes (`./Edges`, taxonomies included), routable paths and ali
 - `delete`: a hard `DELETE`. There is no general update: correcting an edge is deleting it and asserting the right one.
 - `closeValidity(id, at)`: the one update an edge takes, on a family that declares `validity` (`EDGE-002`). It sets the interval's `to` column to `at` and nothing else, so an office holding or a membership ends without losing its row. It only narrows: `at` may not fall after a closed end nor before the start (`InvalidValidity`), and a family without `validity` is `InvalidValidity` too. A missing or hidden edge is `EdgeNotFound` (checked before the write gate), then the gate's failures.
 - `memberFilter(end, otherIds)`: edge membership as a list filter for the leaf at `end`. It is `id IN (<the end's node ids of the edges whose other end is one of otherIds>)`, so `memberFilter("post", termIds)` passed to the posts' `list` as `where` answers `?categories=1,2`. It counts only edges the viewer can read (`EDGE-001`, the same `endpointFilter` as `list`), so a hidden term, a hidden post or a tombstoned end below the view-deleted rung never makes a row a member. No ids, more than `MAX_SET_VALUES` (`SEC-INPUT-003`), an `end` the family doesn't declare, or a family without exactly two ends all give `never` without reading the store.
-- `nonMemberFilter(end, otherIds)`: the complement of `memberFilter`, `(id IS NULL OR id NOT IN (…))` over the same `members` subquery under the `notIn` node, so it answers `?categories_exclude=1,2`; `memberFilter` and `nonMemberFilter` partition the rows a leaf's `list` reads. Only edges the viewer can read count as a membership (`EDGE-001`): a row whose only edge to `otherIds` is hidden from the viewer is not excluded, so the hidden edge is never confirmed. An exclusion fails closed by excluding nothing: no ids, more than `MAX_SET_VALUES` (an adapter caps its list first), an `end` the family doesn't declare, or a family without exactly two ends all give `always` without reading the store.
+- `nonMemberFilter(end, otherIds)`: the complement of `memberFilter`, `(id IS NULL OR id NOT IN (…))` over the same `members` set, so it answers `?categories_exclude=1,2`; `memberFilter` and `nonMemberFilter` partition the rows a leaf's `list` reads. Only edges the viewer can read count as a membership (`EDGE-001`): a row whose only edge to `otherIds` is hidden from the viewer is not excluded, so the hidden edge is never confirmed. An exclusion fails closed by excluding nothing: no ids, more than `MAX_SET_VALUES` (an adapter caps its list first), an `end` the family doesn't declare, or a family without exactly two ends all give `always` without reading the store.
 - `countBy(end, ids, where?)`: the number of edges the viewer can read at each node of `ids` at end `end`, in one grouped store read: a taxonomy term's post count for every term on a page. It counts exactly the edges `list` would show (`EDGE-001`, the same `endpointFilter`, narrowed by the family's optional `where`), so a hidden or tombstoned node at `end` counts `0` and its edges are never confirmed. Every requested id (deduplicated) has a key, `0` when it has no readable edge. More than `MAX_SET_VALUES` ids, or an `end` the family doesn't declare, answers `0` for every id without reading the store.
 
 Writes gate on the declaration's `writeGate`. The default, `corpusWriteGate`, is the corpus-write rung, right for an edge between two reference leaves. `rungGate((policy) => policy.canModerate)` puts a family on another rung. An owned-child edge (gardeneria's observation → disorder) passes a gate that reads its owned end's owner, typically `requireWriter` from `./Subtype`.
@@ -65,13 +65,13 @@ import {
   type Viewer,
 } from "@thomasfosterau/pulpit/Subtype";
 
-const assignments = <Following, E, R>(seams: {
-  readonly terms: LeafStore<LeafRow, Following, E, R>;
-  readonly notes: LeafStore<LeafRow, Following, E, R>;
-  readonly edges: EdgeStore<EdgeRow, Following, E, R>;
+const assignments = <E, R>(seams: {
+  readonly terms: LeafStore<LeafRow, E, R>;
+  readonly notes: LeafStore<LeafRow, E, R>;
+  readonly edges: EdgeStore<EdgeRow, E, R>;
   readonly viewer: Effect.Effect<Viewer, never, R>;
   readonly policy: AccessPolicy;
-  readonly followers: FollowerSeam<Following, E, R>;
+  readonly followers: FollowerSeam<E, R>;
 }) =>
   defineEdgeOps({
     type: "note-terms",
@@ -106,10 +106,8 @@ const assignments = <Following, E, R>(seams: {
   });
 
 // A note's terms: the edges at one end, without any the viewer can't read.
-const termsOf = <Following, E, R>(
-  ops: ReturnType<typeof assignments<Following, E, R>>,
-  noteId: string,
-) => ops.list({ limit: 50, offset: 0, where: eq("noteId", noteId) });
+const termsOf = <E, R>(ops: ReturnType<typeof assignments<E, R>>, noteId: string) =>
+  ops.list({ limit: 50, offset: 0, where: eq("noteId", noteId) });
 ```
 
 **Entry points:** `defineEdgeOps`, `EdgeDefinition`, `EdgeOps`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
@@ -142,7 +140,7 @@ The page recipe: standalone, routable, localised documents (an About page, help,
 
 - **The leaf.** A `defineSubtype` leaf, usually a reference leaf (corpus material written at the corpus-write rung; gardeneria's pages are moderator+), with a locale level (`defineLocaleLevel`) for the translated columns and, for drafts and scheduled pages, the publication pointer (`publication`). The path column is shared, never translated: a claim lives on the root node, so one page is one path in every locale.
 - **The collection.** A page collection (a path namespace) is a root claim in `./Paths`: one `PathStore` per collection, each wrapped with `routable`. There is no namespace concept beyond that.
-- **The read.** `resolveLocalised(pages, { defaultLocale })` returns `(path, locale) => …`. It resolves the path through the leaf's gated `resolve` and reads the node through `getLocalised` in the order `localeFallbacks(locale, defaultLocale)` gives: the requested tag, each shorter prefix of it (`pt-BR` → `pt`), then the default.
+- **The read.** `resolveLocalised(pages, { defaultLocale })` returns `(path, locale) => …`. It resolves the path through the leaf's gated `resolve` and reads the node through `getLocalised` in the order `localeFallbacks(locale, defaultLocale)` gives: the requested tag, its CLDR ancestors (`pt-BR` → `pt`, `en-AU` → `en-001` → `en`), then the default.
 
 ```ts
 import { resolveLocalised } from "@thomasfosterau/pulpit/Pages";
@@ -172,7 +170,7 @@ resolve("about", "pt-BR");
 
 - **Not-found, never forbidden** (`SEC-AUTH-ENUM-001`). Every rule is the leaf's own. A private page, a draft or one never published, a scheduled page whose stamp hasn't arrived, a tombstoned page, an alias to any of these, and a page that carries none of the fallback locales all resolve as `PathNotFound`, exactly as a path nobody claims. The owner and the view-private rung read the head, as `get` does.
 - **An alias redirects without reading a locale.** The canonical path is the node's and is shared by every locale.
-- **Tags are compared exactly.** BCP 47 is case-insensitive, but the locale rows are not, so normalise a tag's case before it reaches the read.
+- **Tags are canonical.** The locale rows match a tag exactly, so a write takes only canonical BCP 47 tags and `localeFallbacks` canonicalises the one it is given (`pt-br` reads `pt-BR`). A malformed tag is dropped.
 
 Navigation menus are an [ordered link list](#links) over `./Collections`, and there is no page builder.
 

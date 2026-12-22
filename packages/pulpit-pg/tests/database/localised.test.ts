@@ -93,7 +93,7 @@ const byIdThenLocale = Order.combine(
 );
 
 describe("the localised LeafStore agrees with the in-memory one", () => {
-  const lists: ReadonlyArray<readonly [string, ListFilter<never>, ReadonlyArray<ListOrder>]> = [
+  const lists: ReadonlyArray<readonly [string, ListFilter, ReadonlyArray<ListOrder>]> = [
     ["every locale row, a node with none as one", always, []],
     ["the locale arm", locale(["en", "fr"]), []],
     ["a translated column", eq("heading", "Four"), []],
@@ -117,7 +117,7 @@ describe("the localised LeafStore agrees with the in-memory one", () => {
     }),
   );
 
-  const preferences: ReadonlyArray<readonly [string, ReadonlyArray<string>, ListFilter<never>]> = [
+  const preferences: ReadonlyArray<readonly [string, ReadonlyArray<string>, ListFilter]> = [
     ["English first", ["en", "fr"], always],
     ["French first", ["fr", "en"], always],
     ["German, then English", ["de", "en"], always],

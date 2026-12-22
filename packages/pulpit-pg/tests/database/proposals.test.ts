@@ -141,7 +141,7 @@ beforeEach(() =>
   }),
 );
 
-const listBoth = (where: ListFilter<never>, limit = 100, offset = 0, total?: boolean) =>
+const listBoth = (where: ListFilter, limit = 100, offset = 0, total?: boolean) =>
   Effect.gen(function* () {
     const query: Parameters<typeof store.list>[0] = { where, limit, offset };
     if (total !== undefined) {
@@ -199,7 +199,7 @@ describe("ProposalStore over the database agrees with the in-memory store", () =
     }),
   );
 
-  const filters: ReadonlyArray<readonly [string, ListFilter<never>]> = [
+  const filters: ReadonlyArray<readonly [string, ListFilter]> = [
     ["every row", always],
     ["an author", eq("authorId", "u-2")],
     ["a target", eq("targetId", node(1))],

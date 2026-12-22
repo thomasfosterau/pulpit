@@ -4,7 +4,7 @@
  * @copyright Thomas Foster
  *
  * The kernel's `LeafStore` (docs/seams.md → `LeafStore`) over the
- * fail-closed current-version views effect-orm-pg's `VersionTree.views`
+ * fail-closed current-version views effect-orm-domain's `VersionTree.views`
  * derives from a tree, plus the owner table the kernel's owned leaves stamp
  * (`core.node_owner` in the applications), which is pulpit's vocabulary and
  * so lives here, not in effect-orm.
@@ -26,15 +26,16 @@ import {
   VersionTreeError,
   type AnyTables,
   type Tree,
-} from "@thomasfosterau/effect-orm-pg/VersionTree";
+} from "@thomasfosterau/effect-orm-domain/VersionTree";
 import type { LeafRow, LeafStore } from "@thomasfosterau/pulpit/Subtype";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
-import type { FilterSet } from "./Filter.ts";
+import type { FilterRelations } from "./Filter.ts";
 import type * as Client from "./internal/client.ts";
+import { levelOf } from "./internal/level.ts";
 import * as Owners from "./internal/owners.ts";
-import { leafRows, localisedStoreOver, ownedKeys, storeOver } from "./internal/rows.ts";
+import { leafRows, localisedStoreOver, ownedKeys, relating, storeOver } from "./internal/rows.ts";
 
 /**
  * The owner column a leaf store joins in, under the key the kernel's
@@ -56,7 +57,8 @@ export const OWNER_COLUMN = Owners.OWNER_COLUMN;
  * ```ts
  * import { strictEqual } from "node:assert";
  * import { Table } from "@thomasfosterau/effect-orm";
- * import { Column, PgSchema, VersionTree } from "@thomasfosterau/effect-orm-pg";
+ * import { Column, PgSchema } from "@thomasfosterau/effect-orm-pg";
+ * import { VersionTree } from "@thomasfosterau/effect-orm-domain";
  * import { makeNodeOwnerTable } from "@thomasfosterau/pulpit-pg/LeafStore";
  *
  * const schema = PgSchema.make("core");
@@ -94,17 +96,25 @@ export type ClientKey<I> = Client.ClientKey<I>;
 
 /**
  * Every leaf's {@link LeafStore}, keyed by leaf name: rows are the kernel's
- * `LeafRow`, `Following` a subquery ({@link FilterSet}).
+ * `LeafRow`.
  *
  * @since 0.0.0
  */
 export type LeafStores<Leaf extends string, I> = {
-  readonly [K in Leaf]: LeafStore<LeafRow, FilterSet, StoreError, I>;
+  readonly [K in Leaf]: LeafStore<LeafRow, StoreError, I>;
 };
 
-/** A level's own columns: its version table's, but the chain's key. */
-const levelKeys = (table: Table.AnyTable): ReadonlyArray<string> =>
-  Arr.filter(R.keys(Table.getColumns(table)), (key) => key !== "id" && key !== "version");
+/** A level's own columns: its version table's and its stable table's, but their keys. */
+const levelKeys = (level: {
+  readonly stable: Table.AnyTable;
+  readonly version: Table.AnyTable;
+}): ReadonlyArray<string> => [
+  ...Arr.filter(
+    R.keys(Table.getColumns(level.version)),
+    (key) => key !== "id" && key !== "version",
+  ),
+  ...Arr.filter(R.keys(Table.getColumns(level.stable)), (key) => key !== "id" && key !== "type"),
+];
 
 /** The keys a leaf view projects itself, beside the levels' columns. */
 const PROJECTED = ["id", "version", "action", "timestamp", "createdAt", OWNER_COLUMN] as const;
@@ -144,6 +154,10 @@ const checkMerge = (
  * - A leaf with a keyed view (`views.keyed`) lists one row per
  *   `(id, locale)`, and `listLocalised` one row per node in its most
  *   preferred locale.
+ * - `relations` are the sets a list's filter may read by name (the follower
+ *   and membership seams', an edge family's members): the social, membership
+ *   and edge stores' `relations`, spread together. A filter over one missing
+ *   here admits no row.
  *
  * Throws `VersionTreeError` at module load when a view would take a key
  * from two sources (an identity extra named like a level column, say).
@@ -158,18 +172,16 @@ export const makeLeafStores = <S, Leaf extends string, I>(config: {
     readonly keyed?: { readonly [leaf: string]: Table.AnyTable };
   };
   readonly owners: NodeOwnerTable;
+  readonly relations?: FilterRelations;
   readonly client: ClientKey<I>;
 }): LeafStores<Leaf, I> => {
-  const { tree, tables, owners, client } = config;
+  const { tree, tables, owners, relations, client } = config;
   const identityExtras = Arr.filter(
     R.keys(Table.getColumns(tables.root.identity)),
     (key) => key !== "id" && key !== "type",
   );
 
-  const storeOf = (
-    leaf: string,
-    view: Table.AnyTable,
-  ): LeafStore<LeafRow, FilterSet, StoreError, I> => {
+  const storeOf = (leaf: string, view: Table.AnyTable): LeafStore<LeafRow, StoreError, I> => {
     const path = Option.match(
       Arr.findFirst(tree.levels, (level) => level.name === leaf),
       {
@@ -184,19 +196,19 @@ export const makeLeafStores = <S, Leaf extends string, I>(config: {
         Arr.fromOption(
           Option.map(
             R.get(tables.levels, name),
-            (level) => [`level "${name}"`, levelKeys(level.version)] as const,
+            (level) => [`level "${name}"`, levelKeys(level)] as const,
           ),
         ),
       ),
     ]);
-    const shared = leafRows(leaf, view, owners);
+    const shared = relating(leafRows(leaf, view, owners), relations);
     return Option.match(R.get(config.views.keyed ?? {}, leaf), {
       onNone: () => storeOver(leaf, shared, ownedKeys(view), owners, client),
       onSome: (keyedView) =>
         localisedStoreOver(
           leaf,
           shared,
-          leafRows(leaf, keyedView, owners, `${leaf}_locale_rows`),
+          relating(leafRows(leaf, keyedView, owners, `${leaf}_locale_rows`), relations),
           ownedKeys(keyedView),
           owners,
           client,
@@ -205,4 +217,45 @@ export const makeLeafStores = <S, Leaf extends string, I>(config: {
   };
 
   return R.map(config.views.leaves, (view, leaf) => storeOf(leaf, view));
+};
+
+/**
+ * The kernel's `LeafStore` over the current-version view of the leaf whose
+ * type is `type`: `makeLeafStores`' for that one leaf, by its type's name.
+ *
+ * `views` is `VersionTree.views` of `OntologyTree.make`'s tree and tables.
+ * Such a view has the chain's own `createdAt`, so the ontology leaves
+ * effect-domain's `Audit.createdAt` out: the views would take one key from
+ * two sources, which `VersionTree.views` refuses.
+ *
+ * Throws `VersionTreeError` at module load when the type has no view, or as
+ * `makeLeafStores` does.
+ *
+ * @since 0.5.0
+ */
+export const makeLeafStore = <S, I>(config: {
+  readonly type: string;
+  readonly tree: Tree<S>;
+  readonly tables: AnyTables;
+  /** Each type's level, by the type's name. */
+  readonly leaves?: Readonly<Record<string, string>>;
+  readonly views: {
+    readonly leaves: Readonly<Record<string, Table.AnyTable>>;
+    readonly keyed?: Readonly<Record<string, Table.AnyTable>>;
+  };
+  readonly owners: NodeOwnerTable;
+  readonly relations?: FilterRelations;
+  readonly client: ClientKey<I>;
+}): LeafStore<LeafRow, StoreError, I> => {
+  const { type, leaves, views, ...rest } = config;
+  const level = levelOf(type, leaves);
+  const stores = makeLeafStores({
+    ...rest,
+    views: { ...views, leaves: R.filter(views.leaves, (_, name) => name === level) },
+  });
+  return Option.getOrElse(R.get(stores, level), () => {
+    throw new VersionTreeError({
+      message: `makeLeafStore: type "${type}" has no view: its level would be "${level}"`,
+    });
+  });
 };

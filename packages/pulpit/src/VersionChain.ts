@@ -55,11 +55,12 @@
  * application supplies, one per leaf: the operations above, each holding
  * the invariants, plus a `head` read and the erasure's whole-chain `purge`
  *. In production it is `@thomasfosterau/pulpit-pg`
- * delegating to effect-orm-pg's `VersionChain`, which owns
+ * delegating to effect-orm-domain's `VersionChain`, which owns
  * the discipline over the tables; in the kernel's tests it is
  * `./testing`'s `makeInMemoryVersionChain`, and `./testing`'s
  * `versionChainConformance` is the suite both must pass, so they cannot
- * drift. This module keeps what is the kernel's: the vocabulary, the tagged
+ * drift. `./Leaf`'s `chain` is one over any effect-domain backend, for a leaf
+ * declared as a type. This module keeps what is the kernel's: the vocabulary, the tagged
  * errors, the tri-state patch and the field-level compare, and
  * {@link defineVersionChain}, which runs a leaf's before-append hooks
  * (`./Subtype`'s lifecycle hooks) over the port. Authorisation is not this
@@ -219,6 +220,8 @@ export interface VersionRow extends VersionSnapshot {
    * version row (docs/seams.md → `VersionChain`).
    */
   readonly proposedBy: Option.Option<string>;
+  /** The permanent columns the create wrote ({@link CreateInput.stable}); on version 0's row alone. */
+  readonly stable?: ChainState;
 }
 
 /**
@@ -386,10 +389,10 @@ export class BrokenChain extends Schema.TaggedError<
  * One leaf's version chain: the operation-level port the kernel writes and
  * reads every node of that leaf through. `E` is the
  * implementation's own failure (a SQL store's query error); `R` its
- * requirements (a SQL store's database client — no operation opens a
- * transaction itself: the boundary belongs to the caller).
+ * requirements (a SQL store's database client). An operation commits on its
+ * own or joins the caller's transaction, whose boundary is the caller's.
  *
- * The operations and their error channels are effect-orm-pg `VersionChain`'s
+ * The operations and their error channels are effect-orm-domain `VersionChain`'s
  * `LeafChain` (`create`, `update`, `restore`, `delete`, `restoreVersion`,
  * `getVersion`, `history`, `head`), in the kernel's own input types, plus
  * `purge`. **Every invariant in the module doc is the implementation's
@@ -729,6 +732,12 @@ export interface CreateInput extends VersionWriteMetadata {
   readonly state: ChainState;
   /** A localised leaf's locale level at version 0; absent, none. */
   readonly locales?: LocaleStates;
+  /**
+   * The leaf's permanent columns, written once here and never versioned (the
+   * list an item belongs to, say): no update, restore or tombstone changes
+   * them. Absent, none.
+   */
+  readonly stable?: ChainState;
   /** The acting account, recorded on the version row; none for a write with no session behind it. */
   readonly actorId: Option.Option<string>;
 }
@@ -869,6 +878,12 @@ export interface ChainAppendEvent {
   readonly patch: ChainPatch;
   /** The write's locale patch (see above); absent or `{}`, every locale carries forward. */
   readonly locales?: LocalePatch;
+  /**
+   * A create's permanent columns ({@link CreateInput.stable}), for a hook to
+   * check: they are written as given, so a hook may refuse them, not change
+   * them. Absent on every other write, and on a create that has none.
+   */
+  readonly stable?: ChainState;
   /** The acting account the row will record. */
   readonly actorId: Option.Option<string>;
 }
@@ -1026,6 +1041,7 @@ export const defineVersionChain = <E, R>(
 
   const create = Effect.fn(`${type}.create`)(function* (input: CreateInput) {
     if (!hooked) return yield* chain.create(input);
+    const stable = input.stable === undefined ? undefined : { stable: input.stable };
     const id = Option.isSome(input.id) ? input.id.value : yield* mintNodeId;
     const written = yield* patches({
       action: "create",
@@ -1033,12 +1049,14 @@ export const defineVersionChain = <E, R>(
       prior: Option.none(),
       patch: input.state,
       locales: input.locales ?? {},
+      ...stable,
       actorId: input.actorId,
     });
     const locales = applyLocalePatch({}, written.locales);
     const next = {
       id: Option.some(id),
       state: applyPatch({}, written.patch),
+      ...stable,
       actorId: input.actorId,
       ...(input.changeNote === undefined ? undefined : { changeNote: input.changeNote }),
       ...(input.minor === undefined ? undefined : { minor: input.minor }),

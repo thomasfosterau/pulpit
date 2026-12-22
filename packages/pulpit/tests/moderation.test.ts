@@ -56,7 +56,6 @@ import {
   makeInMemoryFollowers,
   makeInMemoryLeafStore,
   makeInMemoryReportStore,
-  type InMemoryFollowing,
 } from "../src/testing.ts";
 import { gardeneriaPolicy, member, moderator, NOW, otherMember } from "./fixtures.ts";
 
@@ -289,6 +288,13 @@ describe("moderatePatch — the rules, case by case", () => {
     ).toEqual(Result.succeed(old));
   });
 
+  it("a restored version that drops a reviewed attribute needs a new review", () => {
+    const restored = { title: "t", moderationState: "approved" };
+    expect(
+      apply(event("restoreVersion", Option.some(approved), restored, Option.some(moderator))),
+    ).toEqual(Result.succeed({ ...restored, moderationState: "pending" }));
+  });
+
   it("a delete is untouched: withdrawal needs no decision", () => {
     expect(apply(event("delete", Option.some(approved), {}, Option.some(member)))).toEqual(
       Result.succeed({}),
@@ -307,7 +313,7 @@ const comments = () => {
   let viewer: Viewer = Option.none();
   const viewerOf = Effect.sync(() => viewer);
   const declaration = moderatedColumns(["body"]);
-  const target = defineSubtype<LeafRow, LeafRow, InMemoryFollowing, never, never>({
+  const target = defineSubtype<LeafRow, LeafRow, never, never>({
     type: "comments",
     access: ownedAccess(),
     chain,
@@ -418,7 +424,7 @@ describe("reviewQueueFilter", () => {
     const queue = reviewQueueFilter(Option.some(moderator), gardeneriaPolicy, "state");
     expect(evaluate(queue, { state: "pending" }, context)).toBe(true);
     expect(evaluate(queue, { state: "approved" }, context)).toBe(false);
-    expect(always).toEqual({ kind: "always" });
+    expect(always).toEqual({ _tag: "All" });
   });
 });
 const setup = () => {

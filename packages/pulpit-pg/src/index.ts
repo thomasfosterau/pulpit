@@ -1,12 +1,13 @@
 /**
  * `@thomasfosterau/pulpit-pg` — the tree-bound seams of
  * `@thomasfosterau/pulpit` over the tables and views
- * `@thomasfosterau/effect-orm-pg` derives from an application's tree, on
+ * `@thomasfosterau/effect-orm-domain` derives from an application's tree, on
  * PostgreSQL.
  *
  * Each module is exported here as a namespace, and as a subpath of its own,
  * following the kernel's convention: the `VersionChain` port over
- * effect-orm-pg's `VersionChain` (`VersionChain`, `./VersionChain`), the
+ * effect-orm-domain's `VersionChain` (`VersionChain`, `./VersionChain`), the
+ * version log of a typed leaf (`Leaf`, `./Leaf`), the
  * `LeafStore` over the tree's leaf views (`LeafStore`, `./LeafStore`) and
  * the `ListFilter` → SQL renderer it reads through (`Filter`, `./Filter`),
  * the live pointer, `PublicationStore` / `LiveView` over the tree's
@@ -33,8 +34,11 @@
  * @module pulpit-pg
  */
 
-/** The kernel's `VersionChain` port, one per leaf, over effect-orm-pg's `VersionChain`. */
+/** The kernel's `VersionChain` port, one per leaf, over effect-orm-domain's `VersionChain`. */
 export * as VersionChain from "./VersionChain.ts";
+
+/** The version log of a typed leaf (the kernel's `Leaf`), beside effect-orm-domain's `InstanceRepository`. */
+export * as Leaf from "./Leaf.ts";
 
 /** The kernel's `LeafStore`, one per leaf, over the tree's current-version views, and the owner table. */
 export * as LeafStore from "./LeafStore.ts";

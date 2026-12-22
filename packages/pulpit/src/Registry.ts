@@ -1,16 +1,14 @@
 /**
- * **The resource registry's flag vocabulary and construction-time checks** —
- * generic in the tree.
+ * **The resource registry: an application's ontology, with the capability
+ * flags and construction-time checks a kernel needs beside it.**
  *
  * An application declares its Node type tree as one ordered list of
- * {@link RegistryEntry}: marker levels (`node`, `entity`, `content`, …) carry
- * no `resource`; concrete leaves carry their `Resource.make` definition, their
- * id brand and their capability flags. Everything else — the branch unions,
- * the per-flag families, the wire-type lists a subtype factory checks its
- * `access` declaration against — derives from that one list. Ported from
- * gardeneria's `packages/models/src/Registry.ts` (carried
- * over); the entries there are the app's, the vocabulary and the checks are
- * this module's. A `#NNN` here names a gardeneria issue.
+ * {@link RegistryEntry}, each over an effect-domain `Type` whose supertypes
+ * place it: marker levels (`node`, `entity`, `content`, …) carry no
+ * `resource`; concrete leaves carry their `Resource.make` definition, their
+ * id brand and their capability flags. {@link make} collects them into one
+ * `Ontology`, and everything else (the branch unions, the per-flag families,
+ * the wire-type lists) derives from that one list.
  *
  * **Capability subsets, not tree levels.** The flags:
  *
@@ -28,23 +26,12 @@
  *   translated columns per locale, declared beside the entry with
  *   `./Subtype`'s `defineLocaleLevel`.
  *
- * `owned` and `referenceData` are mutually exclusive — a leaf sits on one
+ * `owned` and `referenceData` are mutually exclusive: a leaf sits on one
  * side of the trust model or the other, and the subtype factory reads the
  * same fact from the leaf declaration's `access` (`./Subtype`). The flags
- * cross-cut the tree (a garden is `owned` and `pageable`; a comment is
- * `owned` and neither pageable nor searchable), so none can be derived from
- * tree position alone. What IS derived from tree position is branch
- * membership — every resource-bearing leaf whose root is that branch — via
- * {@link branchOf}.
- *
- * **Construction-time checks** ({@link validateRegistry}, thrown at import,
- * the same posture as a subtype factory's coverage check): keys are unique;
- * every `parent` resolves; a capability flag implies a resource; `owned` and
- * `referenceData` never coincide; a leaf's declared brand *is* the resource's
- * own id and its key *is* the resource's wire `type`. An application's
- * tree-specific invariants — gardeneria's `searchType` / `searchViewSchema`
- * pairing, its `dbTable` anchoring lockstep — are passed in as extra checks
- * rather than restated here.
+ * cross-cut the tree, so none can be derived from tree position alone. What
+ * IS derived from it is branch membership: every resource-bearing leaf among
+ * the branch root's subtypes ({@link branchMembers}).
  *
  * Client-safe (no database code) and module-load-time static.
  *
@@ -55,6 +42,8 @@
  * @since 0.1.0
  */
 
+import * as Ontology from "@thomasfosterau/effect-domain/Ontology";
+import * as Type from "@thomasfosterau/effect-domain/Type";
 import type { Resource } from "@thomasfosterau/effect-jsonapi";
 import * as Arr from "effect/Array";
 import * as HashMap from "effect/HashMap";
@@ -94,11 +83,8 @@ export const RESOURCE_FLAGS = [
 export type RegistryFlag = (typeof RESOURCE_FLAGS)[number];
 
 /**
- * One node in an application's registry tree. Marker levels carry no
- * `resource`; concrete leaves carry the `Resource.make` definition. A
- * declaration member is plain optional (docs/CONTRIBUTING.md → Coding guidelines): a marker
- * level omits `resource` and `id` rather than passing `undefined`. The
- * capability flags are the
+ * One type of an application's registry. A marker level omits `resource` and
+ * `id` rather than passing `undefined`. The capability flags are the
  * membership predicates the families / unions filter on; they must be literal
  * `true` (or absent) so the type-level derivation ({@link PickResources}) can
  * select them.
@@ -106,10 +92,14 @@ export type RegistryFlag = (typeof RESOURCE_FLAGS)[number];
  * @since 0.1.0
  */
 export interface RegistryEntry {
-  /** Stable key: the JSON:API wire `type` for resource leaves, else a marker / leaf name. */
-  readonly key: string;
-  /** Parent key in the settled tree — `Option.none()` only for the root. */
-  readonly parent: Option.Option<string>;
+  /**
+   * The entry's type. Its name is the JSON:API wire `type` for a resource
+   * leaf, and its supertypes, each an entry of its own, are its place in the
+   * tree.
+   *
+   * @since 0.5.0
+   */
+  readonly type: Type.Any;
   /** The `Resource.make` definition; omitted for marker levels. */
   readonly resource?: Resource.Any;
   /** The application's id brand for this level. For resource leaves it must equal `resource.Id`. */
@@ -138,6 +128,7 @@ export interface RegistryEntry {
  * @example
  * ```ts
  * import { strictEqual } from "node:assert";
+ * import { Type } from "@thomasfosterau/effect-domain";
  * import { Resource } from "@thomasfosterau/effect-jsonapi";
  * import { Registry } from "@thomasfosterau/pulpit";
  * import * as Option from "effect/Option";
@@ -145,10 +136,10 @@ export interface RegistryEntry {
  *
  * const PostResource = Resource.make("posts", { attributes: { title: Schema.String } });
  *
- * const marker = { key: "content", parent: Registry.root };
+ * const Content = Type.make("content");
+ * const marker = { type: Content };
  * const leaf = {
- *   key: "posts",
- *   parent: Registry.parent("content"),
+ *   type: Type.make("posts", { supertypes: [Content] }),
  *   resource: PostResource,
  * };
  *
@@ -165,25 +156,8 @@ export const resourceOf = (entry: RegistryEntry): Option.Option<Resource.Any> =>
 const idOf = (entry: RegistryEntry): Option.Option<BrandedId> => Option.fromUndefinedOr(entry.id);
 
 /**
- * Declare an entry's `parent` with its key literal preserved —
- * `parent: parent("place")` rather than `Option.some("place")`, whose `A` is
- * inferred as `string` even under `as const` and would leave every
- * {@link PickChildren} derivation empty. Runtime-identical to `Option.some`.
- *
- * @since 0.1.0
- */
-export const parent = <const Key extends string>(key: Key): Option.Option<Key> => Option.some(key);
-
-/**
- * The tree root's `parent`: it has none.
- *
- * @since 0.1.0
- */
-export const root: Option.Option<never> = Option.none();
-
-/**
- * A construction-time registry violation — thrown at module load by
- * {@link validateRegistry}, never an Effect failure: no runtime exists yet
+ * A construction-time registry violation, thrown at module load by
+ * {@link make}, never an Effect failure: no runtime exists yet
  * when a registry is declared, and a malformed tree must stop the module
  * from loading at all rather than surface as a wrong wire contract later.
  *
@@ -195,16 +169,42 @@ export class RegistryDeclarationError extends Schema.TaggedError<
 >()("RegistryDeclarationError", { message: Schema.String }) {}
 
 /**
- * An application-supplied per-entry invariant, run by {@link validateRegistry}
+ * An application's registry: its entries in declaration order, and the
+ * ontology of their types. Build one with {@link make}.
+ *
+ * Every entry's type is in the ontology, the marker levels included, since a
+ * type's supertypes must be; which types a node may have is the leaves', the
+ * entries that carry a resource.
+ *
+ * @since 0.5.0
+ */
+export interface Registry<in out Entries extends ReadonlyArray<RegistryEntry>> {
+  readonly entries: Entries;
+  readonly ontology: Ontology.Ontology<Entries[number]["type"]>;
+  /** The entry whose type is named `name`. */
+  readonly get: (name: string) => Option.Option<Entries[number]>;
+}
+
+/**
+ * Any registry, as the derivations read one.
+ *
+ * @since 0.5.0
+ */
+export interface Any {
+  readonly entries: ReadonlyArray<RegistryEntry>;
+}
+
+/**
+ * An application-supplied per-entry invariant, run by {@link make}
  * after the generic checks: `Option.some(message)` fails the registry with
- * that message, `Option.none()` passes. `byKey` is the index of every entry
- * so a check can resolve parents.
+ * that message, `Option.none()` passes. `get` finds an entry by its type's
+ * name.
  *
  * @since 0.1.0
  */
 export type RegistryCheck = (
   entry: RegistryEntry,
-  byKey: HashMap.HashMap<string, RegistryEntry>,
+  get: (name: string) => Option.Option<RegistryEntry>,
 ) => Option.Option<string>;
 
 // ── Construction-time checks ──────────────────────────────────────────
@@ -213,150 +213,111 @@ const fail = (message: string): never => {
   throw new RegistryDeclarationError({ message });
 };
 
-/**
- * Index entries by key, throwing on a duplicate — the first check, since every
- * other check resolves through the index.
- *
- * @since 0.1.0
- */
-export const indexByKey = (
-  entries: readonly RegistryEntry[],
-): HashMap.HashMap<string, RegistryEntry> =>
-  Arr.reduce(entries, HashMap.empty<string, RegistryEntry>(), (map, entry) => {
-    if (HashMap.has(map, entry.key)) fail(`registry: duplicate key '${entry.key}'`);
-    return HashMap.set(map, entry.key, entry);
-  });
-
 /** A capability flag implies a resource: a marker level cannot be pageable / owned / …. */
 const checkFlagsHaveResource = (entry: RegistryEntry): void => {
   if (Option.isSome(resourceOf(entry))) return;
   Option.map(
     Arr.findFirst(RESOURCE_FLAGS, (flag) => entry[flag] === true),
-    (flag) => fail(`'${entry.key}' is flagged '${flag}' but declares no resource`),
+    (flag) => fail(`'${entry.type.name}' is flagged '${flag}' but declares no resource`),
   );
 };
 
 /** `owned` ⊕ `referenceData`: a leaf sits on one side of the trust model, never both. */
 const checkTrustAxis = (entry: RegistryEntry): void => {
   if (entry.owned === true && entry.referenceData === true) {
-    fail(`'${entry.key}' is flagged both 'owned' and 'referenceData' (a leaf is one or the other)`);
+    fail(
+      `'${entry.type.name}' is flagged both 'owned' and 'referenceData' (a leaf is one or the other)`,
+    );
   }
 };
 
-/** Id lockstep: a leaf's declared brand IS the resource's id, and its key IS the wire type. */
+/** Id lockstep: a leaf's declared brand IS the resource's id, and its type's name IS the wire type. */
 const checkIdLockstep = (entry: RegistryEntry): void => {
   const resource = resourceOf(entry);
   if (Option.isNone(resource)) return;
   const id = idOf(entry);
   if (Option.isNone(id)) {
-    fail(`leaf '${entry.key}' declares a resource but no ids.ts brand`);
+    fail(`leaf '${entry.type.name}' declares a resource but no ids.ts brand`);
   } else if (!Object.is(id.value, resource.value.Id)) {
-    fail(`'${entry.key}' declares an id brand that is not the resource's own id (ids.ts drift)`);
-  } else if (resource.value.type !== entry.key) {
-    fail(`'${entry.key}' key does not match its resource wire type '${resource.value.type}'`);
+    fail(
+      `'${entry.type.name}' declares an id brand that is not the resource's own id (ids.ts drift)`,
+    );
+  } else if (resource.value.type !== entry.type.name) {
+    fail(
+      `'${entry.type.name}' name does not match its resource wire type '${resource.value.type}'`,
+    );
   }
-};
-
-/** Per-entry invariants: parent resolves, flags imply a resource, the trust axis, id lockstep. */
-const checkEntry = (
-  entry: RegistryEntry,
-  byKey: HashMap.HashMap<string, RegistryEntry>,
-  checks: ReadonlyArray<RegistryCheck>,
-): void => {
-  if (Option.isSome(entry.parent) && !HashMap.has(byKey, entry.parent.value)) {
-    fail(`'${entry.key}' names parent '${entry.parent.value}', which is not a declared entry`);
-  }
-  checkFlagsHaveResource(entry);
-  checkTrustAxis(entry);
-  checkIdLockstep(entry);
-  Arr.forEach(checks, (check) => Option.map(check(entry, byKey), fail));
 };
 
 /**
- * Run every construction-time invariant over `entries`, throwing
- * {@link RegistryDeclarationError} on the first violation. Parametric (rather
- * than closing over an application's registry) so a unit suite can drive
- * each failure path with a malformed fixture — the throws are the contract,
- * not just belt-and-braces. An application calls it once at module load with
- * its real registry, passing its tree-specific `checks`.
+ * Collect `entries` into a registry, throwing on the first violation:
+ *
+ * - effect-domain's `DeclarationError` when two types share a name or a
+ *   supertype is not an entry of its own;
+ * - {@link RegistryDeclarationError} when a capability flag is on an entry
+ *   with no resource; `owned` and `referenceData` coincide; a leaf's id brand
+ *   isn't its resource's own, or its type's name isn't its resource's wire
+ *   `type`; or one of the application's `checks` fails.
+ *
+ * An application calls it once, at module load.
  *
  * @example
  * ```ts
- * import { throws } from "node:assert";
+ * import { deepStrictEqual, throws } from "node:assert";
+ * import { Type } from "@thomasfosterau/effect-domain";
  * import { Resource } from "@thomasfosterau/effect-jsonapi";
  * import { Registry } from "@thomasfosterau/pulpit";
  * import * as Option from "effect/Option";
  * import * as Schema from "effect/Schema";
  *
+ * const Node = Type.make("node");
+ * const Content = Type.make("content", { supertypes: [Node] });
+ * const Post = Type.make("posts", {
+ *   supertypes: [Content],
+ *   fields: { title: Schema.String },
+ * });
  * const PostResource = Resource.make("posts", { attributes: { title: Schema.String } });
  *
- * const REGISTRY = [
- *   { key: "node", parent: Registry.root },
- *   { key: "content", parent: Registry.parent("node") },
- *   {
- *     key: "posts",
- *     parent: Registry.parent("content"),
- *     resource: PostResource,
- *     id: PostResource.Id,
- *     owned: true,
- *   },
- * ] as const satisfies readonly Registry.RegistryEntry[];
+ * const leaf = { type: Post, resource: PostResource, id: PostResource.Id, owned: true } as const;
+ * const registry = Registry.make([{ type: Node }, { type: Content }, leaf]);
  *
- * // A well-formed tree passes.
- * Registry.validateRegistry(REGISTRY);
+ * deepStrictEqual(Registry.branchMembers(registry, Content), [PostResource]);
  *
- * // A parent that names no declared entry is thrown at load, not returned.
- * throws(
- *   () =>
- *     Registry.validateRegistry([...REGISTRY, { key: "pages", parent: Registry.parent("blog") }]),
- *   Registry.RegistryDeclarationError,
- * );
+ * // A supertype that is not an entry is thrown at load, not returned.
+ * throws(() => Registry.make([leaf]));
  *
  * // So is an application's own check: here, every leaf must be pageable.
  * throws(
  *   () =>
- *     Registry.validateRegistry(REGISTRY, [
- *       (entry) =>
- *         Option.isSome(Registry.resourceOf(entry)) && entry.pageable !== true
- *           ? Option.some(`leaf '${entry.key}' is not pageable`)
- *           : Option.none(),
- *     ]),
+ *     Registry.make([{ type: Node }, { type: Content }, leaf], {
+ *       checks: [
+ *         (entry) =>
+ *           Option.isSome(Registry.resourceOf(entry)) && entry.pageable !== true
+ *             ? Option.some(`leaf '${entry.type.name}' is not pageable`)
+ *             : Option.none(),
+ *       ],
+ *     }),
  *   Registry.RegistryDeclarationError,
  * );
  * ```
  *
- * @since 0.1.0
+ * @since 0.5.0
  */
-export const validateRegistry = (
-  entries: readonly RegistryEntry[],
-  checks: ReadonlyArray<RegistryCheck> = [],
-): void => {
-  const byKey = indexByKey(entries);
-  Arr.forEach(entries, (entry) => checkEntry(entry, byKey, checks));
-};
-
-// ── Branch resolution ─────────────────────────────────────────────────
-
-/**
- * The branch root an entry ultimately belongs to — a walk up `parent` until
- * one of the application's `roots` (gardeneria's are `entity`, `content` and
- * `file`). `Option.none()` for the tree root itself, and for an unresolved
- * parent (an unknown parent resolves to nothing rather than throwing —
- * {@link validateRegistry} is where that is an error).
- *
- * @since 0.1.0
- */
-export const branchOf = <Root extends string>(
-  entry: RegistryEntry,
-  byKey: HashMap.HashMap<string, RegistryEntry>,
-  roots: ReadonlyArray<Root>,
-): Option.Option<Root> => {
-  const isRoot = (key: string): key is Root => Arr.some(roots, (candidate) => candidate === key);
-  const walk = (key: string): Option.Option<Root> =>
-    isRoot(key)
-      ? Option.some(key)
-      : Option.flatMap(HashMap.get(byKey, key), (level) => Option.flatMap(level.parent, walk));
-  return isRoot(entry.key) ? Option.some(entry.key) : Option.flatMap(entry.parent, walk);
+export const make = <const Entries extends ReadonlyArray<RegistryEntry>>(
+  entries: Entries,
+  options: { readonly checks?: ReadonlyArray<RegistryCheck> } = {},
+): Registry<Entries> => {
+  const all: ReadonlyArray<Entries[number]> = entries;
+  const ontology = Ontology.make(Arr.map(all, (entry): Entries[number]["type"] => entry.type));
+  const byName = HashMap.fromIterable(Arr.map(all, (entry) => [entry.type.name, entry] as const));
+  const get = (name: string) => HashMap.get(byName, name);
+  Arr.forEach(all, (entry) => {
+    checkFlagsHaveResource(entry);
+    checkTrustAxis(entry);
+    checkIdLockstep(entry);
+    Arr.forEach(options.checks ?? [], (check) => Option.map(check(entry, get), fail));
+  });
+  return { entries, ontology, get };
 };
 
 // ── Type-level member selection ───────────────────────────────────────
@@ -366,7 +327,7 @@ export const branchOf = <Root extends string>(
 // runtime `.filter().map()` erases that tuple to `Resource.Any[]`, so the
 // exact sub-tuple is recovered at the type level and the runtime array is
 // bridged onto it with a single cast — the array and the type follow the same
-// (registry-declaration) order, which `validateRegistry` guarantees.
+// (registry-declaration) order.
 
 /**
  * The resources of every entry whose `Flag` capability is literally `true`, as a tuple.
@@ -389,27 +350,24 @@ export type PickResources<
   : Acc;
 
 /**
- * The resources of every entry whose parent key is one of `Parent`, as a
- * tuple — the one-level type-side counterpart of {@link branchOf}. An
- * application types its branch unions from this over the branch root PLUS
- * every marker level beneath it, so a leaf hanging off a marker types into
- * the branch exactly as one hanging off the root does.
+ * The resources of every entry whose type is `Root` or descends from it, as a
+ * tuple: the type-side counterpart of {@link branchMembers}.
  *
- * @since 0.1.0
+ * @since 0.5.0
  */
-export type PickChildren<
+export type PickBranch<
   T extends readonly RegistryEntry[],
-  Parent extends string,
+  Root extends string,
   Acc extends readonly Resource.Any[] = readonly [],
 > = T extends readonly [
   infer Head extends RegistryEntry,
   ...infer Rest extends readonly RegistryEntry[],
 ]
-  ? Head extends { readonly parent: Option.Option<Parent> }
+  ? Root extends Head["type"]["ancestors"][number]
     ? Head extends { readonly resource: infer R extends Resource.Any }
-      ? PickChildren<Rest, Parent, readonly [...Acc, R]>
-      : PickChildren<Rest, Parent, Acc>
-    : PickChildren<Rest, Parent, Acc>
+      ? PickBranch<Rest, Root, readonly [...Acc, R]>
+      : PickBranch<Rest, Root, Acc>
+    : PickBranch<Rest, Root, Acc>
   : Acc;
 
 /**
@@ -421,66 +379,49 @@ export type Identifiers<Members extends readonly Resource.Any[]> = {
   readonly [K in keyof Members]: Members[K]["identifier"];
 };
 
+/** The resources of the entries `isMember` admits, in registry order. */
+const membersOf = (
+  registry: Any,
+  isMember: (entry: RegistryEntry) => boolean,
+): ReadonlyArray<Resource.Any> =>
+  Arr.filterMap(registry.entries, (entry) =>
+    isMember(entry) ? Result.fromOption(resourceOf(entry), () => undefined) : Result.failVoid,
+  );
+
 /**
  * Runtime counterpart of {@link PickResources}: the resources flagged `flag`,
- * in registry order, typed as the precise member tuple. A capability flag
- * implies a resource ({@link validateRegistry}, which an application runs
- * first), so the projection is total and the bridge cast is sound.
+ * in registry order, typed as the precise member tuple.
  *
  * @since 0.1.0
  */
-export const flaggedMembers = <const T extends readonly RegistryEntry[], Flag extends RegistryFlag>(
-  entries: T,
+export const flaggedMembers = <T extends readonly RegistryEntry[], Flag extends RegistryFlag>(
+  registry: Registry<T>,
   flag: Flag,
 ): PickResources<T, Flag> => {
-  const members: ReadonlyArray<Schema.Top> = Arr.filterMap(
-    entries,
-    (entry): Result.Result<Resource.Any, void> =>
-      entry[flag] === true
-        ? Result.fromOption(resourceOf(entry), () => undefined)
-        : Result.failVoid,
-  );
+  const members: ReadonlyArray<Schema.Top> = membersOf(registry, (entry) => entry[flag] === true);
   // SAFETY: `members` filters the same entries the tuple type was derived
-  // from, in the same (registry-declaration) order, so the runtime array and
-  // the static tuple cannot disagree once `validateRegistry` has run.
+  // from, in the same (registry-declaration) order.
   return members as PickResources<T, Flag>;
 };
 
 /**
- * Runtime counterpart of {@link PickChildren} over a whole branch: every
- * resource-bearing leaf under `branchRoot` (one of `roots`), in registry order.
- *
- * The runtime walk is the whole tree; the static tuple is one level deep, so
- * a caller whose leaves hang off marker levels beneath the root names those
- * levels in `parents` (the root plus every marker under it — gardeneria's
- * `entity` branch names `"entity" | "place" | "agent" | …`). A leaf hanging
- * off a marker the caller forgot to name is in the array but not the tuple,
- * which a wire-identity pin catches. `parents` defaults to the root alone.
+ * Every resource-bearing leaf of the branch under `branchRoot`, itself
+ * included, in registry order and typed as the precise member tuple. A leaf
+ * hanging off a marker level beneath the root is a member as one hanging off
+ * the root is, and a leaf with supertypes in two branches is in both.
  *
  * @since 0.1.0
  */
-export const branchMembers = <
-  const T extends readonly RegistryEntry[],
-  const Root extends string,
-  const Parents extends string = Root,
->(
-  entries: T,
+export const branchMembers = <T extends readonly RegistryEntry[], Root extends T[number]["type"]>(
+  registry: Registry<T>,
   branchRoot: Root,
-  roots: ReadonlyArray<string>,
-  _parents?: ReadonlyArray<Parents>,
-): PickChildren<T, Parents> => {
-  const byKey = indexByKey(entries);
-  const members: ReadonlyArray<Schema.Top> = Arr.filterMap(
-    entries,
-    (entry): Result.Result<Resource.Any, void> =>
-      Option.contains(branchOf(entry, byKey, roots), branchRoot)
-        ? Result.fromOption(resourceOf(entry), () => undefined)
-        : Result.failVoid,
+): PickBranch<T, Root["name"]> => {
+  const members: ReadonlyArray<Schema.Top> = membersOf(registry, ({ type }) =>
+    Type.isSubtypeOf(type, branchRoot),
   );
   // SAFETY: `members` filters the same entries the tuple type was derived
-  // from, in the same (registry-declaration) order, so the runtime array and
-  // the static tuple cannot disagree once `validateRegistry` has run.
-  return members as PickChildren<T, Parents>;
+  // from, in the same (registry-declaration) order, by the same ancestry.
+  return members as PickBranch<T, Root["name"]>;
 };
 
 /**
@@ -515,35 +456,28 @@ export interface RegistryWireTypes<Root extends string> {
   readonly searchable: ReadonlyArray<string>;
   readonly routable: ReadonlyArray<string>;
   readonly localised: ReadonlyArray<string>;
-  /** Each root's branch, keyed by the root (every one of `roots` is present). */
+  /** Each root's branch, keyed by the root's name (every one of `roots` is present). */
   readonly branches: HashMap.HashMap<Root, ReadonlyArray<string>>;
 }
 
 /**
  * Project the wire types of every flag family and every branch of `roots`.
- * A capability-flagged entry always carries its resource, so the projection
- * never drops one.
  *
  * @since 0.1.0
  */
-export const registryWireTypes = <Root extends string>(
-  entries: readonly RegistryEntry[],
+export const registryWireTypes = <Root extends Type.Any>(
+  registry: Any,
   roots: ReadonlyArray<Root>,
-): RegistryWireTypes<Root> => {
-  const byKey = indexByKey(entries);
-  const typeOf = (entry: RegistryEntry): Result.Result<string, void> =>
-    Result.fromOption(
-      Option.map(resourceOf(entry), (resource) => resource.type),
-      () => undefined,
-    );
+): RegistryWireTypes<Root["name"]> => {
+  const typesOf = (isMember: (entry: RegistryEntry) => boolean): ReadonlyArray<string> =>
+    Arr.map(membersOf(registry, isMember), (resource) => resource.type);
   const flagged = (flag: RegistryFlag): ReadonlyArray<string> =>
-    Arr.filterMap(entries, (entry) => (entry[flag] === true ? typeOf(entry) : Result.failVoid));
-  const branch = (branchRoot: Root): ReadonlyArray<string> =>
-    Arr.filterMap(entries, (entry) =>
-      Option.contains(branchOf(entry, byKey, roots), branchRoot) ? typeOf(entry) : Result.failVoid,
-    );
+    typesOf((entry) => entry[flag] === true);
   const branches = HashMap.fromIterable(
-    Arr.map(roots, (key): readonly [Root, ReadonlyArray<string>] => [key, branch(key)]),
+    Arr.map(roots, (root): readonly [Root["name"], ReadonlyArray<string>] => [
+      root.name,
+      typesOf(({ type }) => Type.isSubtypeOf(type, root)),
+    ]),
   );
   return {
     pageable: flagged("pageable"),

@@ -1,17 +1,18 @@
 /**
  * **Translation lineage and staleness on localised leaves**,
- * with a translator seam and a sweep that keeps machine translations
- * current. The behavioural spec is website's machine translation
+ * and a sweep that keeps machine translations current through effect-l10n's
+ * `Translator` service. The behavioural spec is website's machine translation
  * (`packages/jobs/src/translation/`, the `derivedFromId` lineage of
  * `pages.localized_document` and the daily `translation-sweep`).
  *
  * ## Lineage lives in the locale level
  *
- * A locale's lineage is three columns of that locale's own row in the
+ * A locale's lineage is four columns of that locale's own row in the
  * leaf's locale level (`./Subtype`'s `LocaleLevel`), named by the family's
  * {@link LineageColumns}: the **source locale** it was derived from, the
- * **source version** (the node version whose source text it translates)
- * and the **method** (`human` or `machine`). Because they are ordinary
+ * **source version** (the node version whose source text it translates), the
+ * **source hash** ({@link sourceHashOf} of that text) and the **method**
+ * (`human` or `machine`). Because they are ordinary
  * locale columns they travel through every write path unchanged: the
  * `VersionChain` port's `locales` inputs and `getVersion` (so a SQL
  * adapter keeps them on the keyed level's rows, docs/seams.md), a
@@ -21,19 +22,21 @@
  * it is valid JSON inside a proposal's locale patch. A locale with no
  * lineage (an absent or malformed column) is an original: never stale.
  *
- * Declare the three columns in the leaf's `LocaleLevel` (they are locale
+ * Declare the four columns in the leaf's `LocaleLevel` (they are locale
  * columns) and list only the translatable ones in
  * {@link TranslationDeclaration.columns}.
  *
  * ## Staleness
  *
  * A derived locale is **stale** when its source locale's translatable
- * columns at the node's head differ from those at the source version it
- * records, or when that version can no longer be read. A target locale the
+ * columns at the node's head no longer hash to the source hash it records.
+ * A row with no source hash (written before the column existed) is compared
+ * with the source version it records instead, and is stale when that
+ * version can no longer be read. A target locale the
  * node lacks while the family's source locale is present is **missing**.
  * {@link TranslationOps.pending} lists both, one keyset page of candidate
  * nodes at a time (`PERF-DB-001`): at most two chain reads per node, plus
- * one per distinct source version.
+ * one per distinct source version among the locales with no source hash.
  *
  * ## A privileged sweep read
  *
@@ -57,11 +60,14 @@
  * ## Human edits
  *
  * {@link humanLineageHook} is the before hook that marks a person's edit of
- * a derived locale `human` (keeping its source and source version, so it
- * still goes stale when the source moves on). The segment-preserving
- * translation of a ProseKit document is not the kernel's: the
- * {@link Translator} seam takes the source locale's translatable column
- * values, opaque, and prosekit-utilities fills it for documents.
+ * a derived locale `human` (keeping its source, version and hash, so it
+ * still goes stale when the source moves on).
+ *
+ * ## Documents
+ *
+ * A text column goes to the translator as plain text. A column that holds a
+ * document is the application's to take apart, so that the model never sees
+ * its structure: declare a {@link ColumnTranslator} for it.
  *
  * The module guide: https://github.com/thomasfosterau/pulpit/blob/trunk/docs/participation.md#translation.
  *
@@ -70,18 +76,25 @@
  * @since 0.2.0
  */
 
+import * as SourceText from "@thomasfosterau/effect-l10n/Translation";
+import * as Translator from "@thomasfosterau/effect-l10n/Translator";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Str from "effect/String";
 import type { AgentRef, ContributionInput, ContributionOps } from "./Contributions.ts";
+import { canonicalText, DocumentHash } from "./Documents.ts";
+import { tagViolation } from "./internal/locale-tags.ts";
 import type { AcceptedProposal } from "./Proposals.ts";
 import {
   MAX_PAGE_LIMIT,
+  SubtypeDeclarationError,
   type BeforeWriteEvent,
   type BeforeWriteHook,
   type LocaleLevel,
@@ -115,7 +128,7 @@ export const TranslationMethod = Schema.Literals(["human", "machine"]);
 export type TranslationMethod = typeof TranslationMethod.Type;
 
 /**
- * The three locale-level columns a family keeps a locale's lineage in.
+ * The four locale-level columns a family keeps a locale's lineage in.
  *
  * @since 0.2.0
  */
@@ -124,41 +137,86 @@ export interface LineageColumns {
   readonly source: string;
   /** The node version whose source text was translated, as a decimal string. */
   readonly sourceVersion: string;
+  /** {@link sourceHashOf} of the source text that was translated. */
+  readonly sourceHash: string;
   /** The {@link TranslationMethod}. */
   readonly method: string;
 }
 
 /**
  * The conventional {@link LineageColumns}: `derivedFrom`,
- * `derivedFromVersion`, `derivation`.
+ * `derivedFromVersion`, `derivedFromHash`, `derivation`.
  *
  * @since 0.2.0
  */
 export const defaultLineageColumns: LineageColumns = {
   source: "derivedFrom",
   sourceVersion: "derivedFromVersion",
+  sourceHash: "derivedFromHash",
   method: "derivation",
 };
 
 /**
- * One locale's lineage: the locale and node version it was derived from, and how.
+ * One locale's lineage: the locale, node version and text it was derived from, and how.
  *
  * @since 0.2.0
  */
 export interface LocaleLineage {
   readonly source: string;
   readonly sourceVersion: bigint;
+  /** None on a row written before source hashes were recorded. */
+  readonly sourceHash: Option.Option<string>;
   readonly method: TranslationMethod;
 }
 
 const isMethod = Schema.is(TranslationMethod);
 const DECIMAL = /^(0|[1-9]\d*)$/;
+const SOURCE_HASH = /^[0-9a-f]{8}$/;
+
+/** A column value as JSON: a `bigint` as its decimal digits, a `Date` as its ISO instant. */
+const jsonOf = (value: ColumnValue): Schema.Json => {
+  if (P.isBigInt(value)) return value.toString();
+  return P.isDate(value) ? value.toISOString() : value;
+};
+
+/**
+ * The hash of the text a translation is made from: effect-l10n's
+ * `hashSource` over the canonical JSON of the `columns` a locale's `state`
+ * holds, a `null` column counting as absent. It depends on nothing but the
+ * text, so it survives a change to how versions are numbered. An application
+ * that adds the source hash column to existing rows backfills it with this,
+ * from the source locale's state at each row's source version.
+ *
+ * @example
+ * ```ts
+ * import { notStrictEqual, strictEqual } from "node:assert";
+ * import { sourceHashOf } from "@thomasfosterau/pulpit/Translation";
+ *
+ * const hash = sourceHashOf(["title", "body"], { title: "Hello" });
+ * strictEqual(sourceHashOf(["title", "body"], { title: "Hello", body: null, note: "x" }), hash);
+ * notStrictEqual(sourceHashOf(["title", "body"], { title: "Hi" }), hash);
+ * ```
+ *
+ * @since 0.5.0
+ */
+export const sourceHashOf = (columns: LocaleLevel["columns"], state: ChainState): string =>
+  SourceText.hashSource(
+    canonicalText(
+      R.fromEntries(
+        Arr.flatMap(Arr.dedupe(columns), (column) => {
+          const value = state[column];
+          return value === undefined || value === null ? [] : [[column, jsonOf(value)] as const];
+        }),
+      ),
+    ),
+  );
 
 /**
  * Read a locale's lineage off its state. Fails closed to none: a lineage is
- * read only when all three columns are present and well-formed (a string
- * source, a decimal-string or `bigint` version, a known method), so a
- * malformed row reads as an original locale, which is never stale.
+ * read only when the source (a string), the version (a decimal string or a
+ * `bigint`) and the method (a known one) are present and well-formed, so a
+ * malformed row reads as an original locale, which is never stale. A missing
+ * or malformed source hash reads as none.
  *
  * @example
  * ```ts
@@ -166,8 +224,22 @@ const DECIMAL = /^(0|[1-9]\d*)$/;
  * import * as Option from "effect/Option";
  * import { defaultLineageColumns, lineageOf } from "@thomasfosterau/pulpit/Translation";
  *
- * const fr = { title: "Bonjour", derivedFrom: "en", derivedFromVersion: "3", derivation: "machine" };
- * deepStrictEqual(lineageOf(defaultLineageColumns, fr), Option.some({ source: "en", sourceVersion: 3n, method: "machine" }));
+ * const fr = {
+ *   title: "Bonjour",
+ *   derivedFrom: "en",
+ *   derivedFromVersion: "3",
+ *   derivedFromHash: "0a1b2c3d",
+ *   derivation: "machine",
+ * };
+ * deepStrictEqual(
+ *   lineageOf(defaultLineageColumns, fr),
+ *   Option.some({
+ *     source: "en",
+ *     sourceVersion: 3n,
+ *     sourceHash: Option.some("0a1b2c3d"),
+ *     method: "machine",
+ *   }),
+ * );
  * deepStrictEqual(lineageOf(defaultLineageColumns, { title: "Hello" }), Option.none());
  * ```
  *
@@ -181,46 +253,61 @@ export const lineageOf = (
   const version = state[columns.sourceVersion];
   const method = state[columns.method];
   if (!P.isString(source) || !isMethod(method)) return Option.none();
-  if (P.isBigInt(version)) return Option.some({ source, sourceVersion: version, method });
+  const hash = state[columns.sourceHash];
+  const sourceHash =
+    P.isString(hash) && SOURCE_HASH.test(hash) ? Option.some(hash) : Option.none<string>();
+  if (P.isBigInt(version)) {
+    return Option.some({ source, sourceVersion: version, sourceHash, method });
+  }
   if (P.isString(version) && DECIMAL.test(version)) {
-    return Option.some({ source, sourceVersion: BigInt(version), method });
+    return Option.some({ source, sourceVersion: BigInt(version), sourceHash, method });
   }
   return Option.none();
 };
 
 /**
- * The locale patch columns that record `lineage` (the version as a decimal string).
+ * The locale patch columns that record `lineage` (the version as a decimal
+ * string, and no hash as `null`, so an older one is never carried forward).
  *
  * @since 0.2.0
  */
 export const lineagePatch = (columns: LineageColumns, lineage: LocaleLineage): ChainPatch => ({
   [columns.source]: lineage.source,
   [columns.sourceVersion]: lineage.sourceVersion.toString(),
+  [columns.sourceHash]: Option.getOrNull(lineage.sourceHash),
   [columns.method]: lineage.method,
 });
 
 // ── The seams ─────────────────────────────────────────────────────────
 
 /**
- * The model the application runs (website: an Effect `LanguageModel`).
- * Given the source locale's translatable column values, it returns their
- * translations under the same column names; a column it returns that is not
- * one of the family's translatable columns refuses that node's write
- * (`TRANSLATOR_COLUMNS`). Values are opaque to the kernel: a document column
- * (its `DocumentHash`, or inline JSON) is the application's to translate
- * segment by segment (prosekit-utilities). Its failure `E`
- * stops the sweep, which a re-run resumes.
+ * How one column that isn't plain text is translated, such as a document:
+ * given the source locale's value (a `DocumentHash`, or inline JSON), it
+ * returns the target locale's. Send each piece of text through `translate`,
+ * which asks effect-l10n's `Translator` service and records the model that
+ * answered; the document's structure stays here. Not called for a `null`.
+ * Its failure `E` stops the sweep, which a re-run resumes.
  *
- * @since 0.2.0
+ * @since 0.5.0
  */
-export interface Translator<E, R> {
-  readonly translate: (input: {
-    readonly id: string;
-    readonly from: string;
-    readonly to: string;
-    readonly values: ChainState;
-  }) => Effect.Effect<ChainState, E, R>;
-}
+export type ColumnTranslator<E, R> = (input: {
+  readonly id: string;
+  readonly from: string;
+  readonly to: string;
+  readonly value: ColumnValue;
+  readonly translate: (
+    text: string,
+    notes?: TranslationNotes,
+  ) => Effect.Effect<string, Translator.TranslatorError, Translator.Translator>;
+}) => Effect.Effect<ColumnValue, E, R>;
+
+/**
+ * What a translator is told about a text besides the text: what it is, and
+ * what surrounds it.
+ *
+ * @since 0.5.0
+ */
+export type TranslationNotes = Pick<Translator.Request, "description" | "context" | "maxLength">;
 
 /**
  * The nodes a sweep may read, in ascending id order after `after`, at most
@@ -244,12 +331,16 @@ export interface TranslationCandidates<E, R> {
  *   `VersionChainOps.update`, attributed to `actorId` and pinned to the head
  *   the sweep read (`expectedVersion`), so a concurrent edit is a conflict,
  *   never overwritten. With `contributions`, each landed locale also gets a
- *   `./Contributions` record (`translated`, as `translator`, by `agent`) at
- *   the version the update wrote. The record is a second write: run the
+ *   `./Contributions` record per model that translated some of it
+ *   (`translated`, as `translator`, by the `AgentRef` that `agentOf` gives
+ *   the model) at the version the update wrote; a locale nothing was sent to
+ *   a model for gets none. The record is a second write: run the
  *   sweep in a transaction where both must land together, since a record
  *   that fails after its update reports the node as a conflict.
  * - `proposal`: one `./Proposals` `submit` per node, from an instance whose
- *   viewer is the bot; `hasPending`, when given, skips a locale that already
+ *   viewer is the bot; `agents` names the models that translated each locale,
+ *   for the application to keep beside the proposal (`./Proposals` itself
+ *   ignores it); `hasPending`, when given, skips a locale that already
  *   has a pending bot proposal, so a re-run doesn't propose it twice. Its
  *   contribution records are written when a person accepts the proposal:
  *   bind {@link recordAcceptedTranslation} as the proposals' `onAccept`.
@@ -263,7 +354,7 @@ export type TranslationLanding<E, R, LE = unknown> =
       readonly actorId: Option.Option<string>;
       readonly contributions?: {
         readonly record: (input: ContributionInput) => Effect.Effect<unknown, LE, R>;
-        readonly agent: AgentRef;
+        readonly agentOf: (agent: SourceText.Agent) => AgentRef;
       };
     }
   | {
@@ -273,9 +364,17 @@ export type TranslationLanding<E, R, LE = unknown> =
         readonly patch: Schema.Json;
         readonly locales: Schema.Json;
         readonly rationale: Option.Option<string>;
+        readonly agents: LocaleAgents;
       }) => Effect.Effect<unknown, LE, R>;
       readonly hasPending?: (id: string, locale: string) => Effect.Effect<boolean, E, R>;
     };
+
+/**
+ * The models that translated each locale, one entry per provider and model.
+ *
+ * @since 0.5.0
+ */
+export type LocaleAgents = Readonly<Record<string, ReadonlyArray<SourceText.Agent>>>;
 
 /** A proposal's locale patch as locale states; none for any other JSON. */
 const decodeLocaleStates = Schema.decodeUnknownOption(
@@ -414,9 +513,9 @@ export interface TranslationDeclaration {
   readonly columns: LocaleLevel["columns"];
   /** The lineage columns; omitted, {@link defaultLineageColumns}. */
   readonly lineage?: LineageColumns;
-  /** The locale missing targets are translated from (the family's default). */
+  /** The locale missing targets are translated from (the family's default), a canonical BCP 47 tag. */
   readonly sourceLocale: string;
-  /** The locales the family keeps a translation in; a node lacking one has a `missing` pair. */
+  /** The locales the family keeps a translation in, canonical BCP 47 tags; a node lacking one has a `missing` pair. */
   readonly targets: ReadonlyArray<string>;
 }
 
@@ -460,8 +559,9 @@ export interface PendingPage {
 /**
  * A node the sweep read but did not land: a concurrent edit (`CONFLICT`),
  * a landing that failed (`REJECTED`, its error's `_tag` when it has one),
- * or a translator that returned columns outside the family's
- * (`TRANSLATOR_COLUMNS`).
+ * or a value that isn't plain text in a column with no
+ * {@link ColumnTranslator} (`UNTRANSLATABLE_COLUMN`; nothing of the node was
+ * sent to the translator).
  *
  * @since 0.2.0
  */
@@ -499,12 +599,43 @@ export interface TranslationOps<E, R> {
    * translator's or a seam's `E` fails it, and a re-run from the same
    * cursor resumes.
    */
-  readonly sweep: (request: TranslationPageRequest) => Effect.Effect<SweepSummary, E, R>;
+  readonly sweep: (
+    request: TranslationPageRequest,
+  ) => Effect.Effect<SweepSummary, E | Translator.TranslatorError, R | Translator.Translator>;
 }
+
+/** A node's translated locales, and the models that wrote each. */
+interface Translated {
+  readonly patch: LocalePatch;
+  readonly agents: LocaleAgents;
+}
+
+/** Whether a column's value is something only a {@link ColumnTranslator} can translate. */
+const needsColumnTranslator = (value: ColumnValue): boolean =>
+  value !== null && (!P.isString(value) || isDocumentHash(value));
+
+const isDocumentHash = Schema.is(DocumentHash);
+
+const sameAgent = (a: SourceText.Agent, b: SourceText.Agent): boolean =>
+  a.provider === b.provider && a.model === b.model;
+
+/** Refuse a declaration whose locales the write path would refuse. */
+const checkLocales = (declaration: TranslationDeclaration): void => {
+  const violation = Arr.findFirst([declaration.sourceLocale, ...declaration.targets], tagViolation);
+  if (Option.isSome(violation)) {
+    throw new SubtypeDeclarationError({
+      message: `defineTranslation("${declaration.type}"): ${violation.value}`,
+    });
+  }
+};
 
 /**
  * A family's translation sweep over its chain (`head` and `getVersion`, the
- * privileged sweep read), its candidates, its translator and its landing.
+ * privileged sweep read), its candidates and its landing. The sweep asks
+ * effect-l10n's `Translator` service, so one provider serves an
+ * application's messages and its content. Text columns are sent as plain
+ * text; `documents` says how to translate the others. Throws
+ * `SubtypeDeclarationError` for a locale that isn't a canonical BCP 47 tag.
  *
  * @since 0.2.0
  */
@@ -512,11 +643,16 @@ export const defineTranslation = <E, R, LE>(
   definition: TranslationDeclaration & {
     readonly chain: Pick<VersionChain<E, R>, "head" | "getVersion">;
     readonly candidates: TranslationCandidates<E, R>;
-    readonly translator: Translator<E, R>;
     readonly landing: TranslationLanding<E, R, LE>;
+    /** The columns that aren't plain text, by name. */
+    readonly documents?: Readonly<
+      Record<string, ColumnTranslator<E | Translator.TranslatorError, R | Translator.Translator>>
+    >;
   },
 ): TranslationOps<E, R> => {
-  const { chain, candidates, translator, landing, sourceLocale, targets } = definition;
+  checkLocales(definition);
+  const { type, chain, candidates, landing, sourceLocale, targets } = definition;
+  const documents = definition.documents ?? {};
   const lineage = definition.lineage ?? defaultLineageColumns;
   const translatable = HashSet.fromIterable(definition.columns);
   /** The snapshot at `(id, version)`, none when it can't be reconstructed; the chain's own `E` propagates. */
@@ -528,6 +664,8 @@ export const defineTranslation = <E, R, LE>(
     );
   const pick = (state: ChainState): ChainState =>
     R.filter(state, (_, column) => HashSet.has(translatable, column));
+
+  const hashOf = (state: ChainState): string => sourceHashOf(definition.columns, state);
 
   /** The node's head snapshot, or none for an unknown or tombstoned node. */
   const headOf = (id: string): Effect.Effect<Option.Option<VersionSnapshot>, E, R> =>
@@ -555,7 +693,12 @@ export const defineTranslation = <E, R, LE>(
         }),
       ),
     );
-    const versions = Arr.dedupe(Arr.map(derived, ({ lineage: found }) => found.sourceVersion));
+    const versions = Arr.dedupe(
+      Arr.map(
+        Arr.filter(derived, ({ lineage: found }) => Option.isNone(found.sourceHash)),
+        ({ lineage: found }) => found.sourceVersion,
+      ),
+    );
     const then = yield* Effect.forEach(
       versions,
       (version) => Effect.map(readVersion(id, version), (snapshot) => [version, snapshot] as const),
@@ -571,10 +714,14 @@ export const defineTranslation = <E, R, LE>(
     const stale = Arr.getSomes(
       Arr.map(derived, ({ locale, lineage: found }) => {
         const now = pick(locales[found.source] ?? {});
-        const isStale = Option.match(at(found.sourceVersion), {
-          onNone: () => true,
-          onSome: (snapshot) =>
-            !R.isEmptyRecord(diffStates(pick(localesOf(snapshot)[found.source] ?? {}), now)),
+        const isStale = Option.match(found.sourceHash, {
+          onSome: (hash) => hash !== hashOf(now),
+          onNone: () =>
+            Option.match(at(found.sourceVersion), {
+              onNone: () => true,
+              onSome: (snapshot) =>
+                !R.isEmptyRecord(diffStates(pick(localesOf(snapshot)[found.source] ?? {}), now)),
+            }),
         });
         return isStale
           ? Option.some<TranslationPair>({
@@ -625,65 +772,102 @@ export const defineTranslation = <E, R, LE>(
     return { nodes, next };
   });
 
-  /** Translate a node's pairs into one locale patch, or the conflict that stops it. */
+  /** Translate one pair: its columns in the target locale, and the models that wrote them. */
+  const translatePair = Effect.fnUntraced(function* (pair: TranslationPair, source: ChainState) {
+    const used = yield* Ref.make<ReadonlyArray<SourceText.Agent>>([]);
+    const ask = (text: string, notes?: TranslationNotes) =>
+      Translator.translateText({
+        ...notes,
+        sourceLocale: pair.source,
+        targetLocale: pair.locale,
+        text,
+      }).pipe(
+        Effect.tap((draft) =>
+          Ref.update(used, (agents) => Arr.dedupeWith([...agents, draft.agent], sameAgent)),
+        ),
+        Effect.map((draft) => draft.text),
+      );
+    const translateColumn = (
+      column: string,
+      value: ColumnValue,
+    ): Effect.Effect<ColumnValue, E | Translator.TranslatorError, R | Translator.Translator> => {
+      if (value === null) return Effect.succeed(value);
+      return Option.match(R.get(documents, column), {
+        onSome: (translate) =>
+          translate({ id: pair.id, from: pair.source, to: pair.locale, value, translate: ask }),
+        onNone: () =>
+          P.isString(value) && Str.isNonEmpty(Str.trim(value))
+            ? ask(value, { description: `The "${column}" column of an item of type "${type}"` })
+            : Effect.succeed(value),
+      });
+    };
+    const values = yield* Effect.forEach(
+      R.toEntries(source),
+      ([column, value]) =>
+        Effect.map(translateColumn(column, value), (translated) => [column, translated] as const),
+      { concurrency: 1 },
+    );
+    return { pair, values: R.fromEntries(values), agents: yield* Ref.get(used) };
+  });
+
+  /** Translate a node's pairs into one locale patch, or none when a column can't be translated. */
   const translateNode = Effect.fnUntraced(function* (
     head: VersionSnapshot,
     pairs: ReadonlyArray<TranslationPair>,
   ) {
     const locales = localesOf(head);
+    const sources = Arr.map(pairs, (pair) => [pair, pick(locales[pair.source] ?? {})] as const);
+    const untranslatable = Arr.some(sources, ([, source]) =>
+      Arr.some(
+        R.toEntries(source),
+        ([column, value]) => !R.has(documents, column) && needsColumnTranslator(value),
+      ),
+    );
+    if (untranslatable) return Option.none<Translated>();
     const translated = yield* Effect.forEach(
-      pairs,
-      (pair) =>
-        Effect.map(
-          translator.translate({
-            id: pair.id,
-            from: pair.source,
-            to: pair.locale,
-            values: pick(locales[pair.source] ?? {}),
-          }),
-          (values) => [pair, values] as const,
-        ),
+      sources,
+      ([pair, source]) => translatePair(pair, source),
       { concurrency: 1 },
     );
-    const outside = Arr.some(translated, ([, values]) =>
-      Arr.some(R.keys(values), (column) => !HashSet.has(translatable, column)),
-    );
-    if (outside) return Option.none<LocalePatch>();
-    return Option.some<LocalePatch>(
-      R.fromEntries(
-        Arr.map(translated, ([pair, values]) => [
+    return Option.some<Translated>({
+      patch: R.fromEntries(
+        Arr.map(translated, ({ pair, values }) => [
           pair.locale,
           {
             ...values,
             ...lineagePatch(lineage, {
               source: pair.source,
               sourceVersion: pair.headVersion,
+              sourceHash: Option.some(hashOf(locales[pair.source] ?? {})),
               method: "machine",
             }),
           },
         ]),
       ),
-    );
+      agents: R.fromEntries(Arr.map(translated, ({ pair, agents }) => [pair.locale, agents])),
+    });
   });
 
   /** The landed locales' contribution records, when the direct landing keeps them. */
   const recordLanded = (
     id: string,
     version: bigint,
-    patch: LocalePatch,
+    agents: LocaleAgents,
   ): Effect.Effect<void, LE, R> => {
     if (landing.kind !== "direct" || landing.contributions === undefined) return Effect.void;
-    const { record, agent } = landing.contributions;
+    const { record, agentOf } = landing.contributions;
     return Effect.forEach(
-      R.keys(patch),
-      (locale) =>
+      Arr.flatMap(R.toEntries(agents), ([locale, used]) =>
+        Arr.map(used, (agent) => ({ locale, agent })),
+      ),
+      ({ locale, agent }) =>
         record({
           nodeId: id,
           version,
           scope: { _tag: "Locale", locale },
           activity: "translated",
           role: "translator",
-          agent,
+          agent: agentOf(agent),
         }),
       { concurrency: 1, discard: true },
     );
@@ -692,7 +876,7 @@ export const defineTranslation = <E, R, LE>(
   const land = (
     id: string,
     head: VersionSnapshot,
-    patch: LocalePatch,
+    { patch, agents }: Translated,
   ): Effect.Effect<Option.Option<string>, never, R> => {
     const attempt: Effect.Effect<unknown, LE | Schema.SchemaError, R> =
       landing.kind === "direct"
@@ -704,9 +888,9 @@ export const defineTranslation = <E, R, LE>(
               actorId: landing.actorId,
               expectedVersion: head.version,
             }),
-            recordLanded(id, head.version + 1n, patch),
+            recordLanded(id, head.version + 1n, agents),
           )
-        : // A proposal carries its locale patch as JSON: the translator's values
+        : // A proposal carries its locale patch as JSON: the translated values
           // and the string lineage columns decode as such, and anything else
           // (a bigint, a `Date`) is refused here, as the proposal's own decode
           // would refuse it.
@@ -716,6 +900,7 @@ export const defineTranslation = <E, R, LE>(
               patch: {},
               locales,
               rationale: Option.some("machine translation"),
+              agents,
             }),
           );
     return Effect.match(attempt, {
@@ -778,16 +963,16 @@ export const defineTranslation = <E, R, LE>(
             const [todo, skipped] = yield* pendingOf(pairs);
             if (Arr.isReadonlyArrayEmpty(todo))
               return { landed: none, skipped, conflicts: noConflicts };
-            const patch = yield* translateNode(head.value, todo);
+            const translated = yield* translateNode(head.value, todo);
             const locales = Arr.map(todo, (pair) => pair.locale);
-            if (Option.isNone(patch)) {
+            if (Option.isNone(translated)) {
               return {
                 landed: none,
                 skipped,
-                conflicts: [{ id, locales, reason: "TRANSLATOR_COLUMNS" }],
+                conflicts: [{ id, locales, reason: "UNTRANSLATABLE_COLUMN" }],
               };
             }
-            const refused = yield* land(id, head.value, patch.value);
+            const refused = yield* land(id, head.value, translated.value);
             return Option.match(refused, {
               onNone: () => ({ landed: todo, skipped, conflicts: noConflicts }),
               onSome: (reason) => ({
@@ -814,7 +999,7 @@ export const defineTranslation = <E, R, LE>(
 /** Whether a locale patch sets any lineage column. */
 const setsLineage = (columns: LineageColumns, patch: ChainPatch): boolean =>
   Arr.some(
-    [columns.source, columns.sourceVersion, columns.method],
+    [columns.source, columns.sourceVersion, columns.sourceHash, columns.method],
     (column) => patch[column] !== undefined,
   );
 
@@ -822,7 +1007,7 @@ const setsLineage = (columns: LineageColumns, patch: ChainPatch): boolean =>
  * A write's locale patch with every person's edit of a derived locale
  * marked `human`: a locale whose patch sets a translatable column but no
  * lineage column, and whose prior state carries a lineage, gets `method:
- * human` (its source and source version kept, so it still goes stale when
+ * human` (its source, version and hash kept, so it still goes stale when
  * the source moves on). A patch that sets lineage itself (the sweep's own
  * `machine` writes) is left as given. Pure.
  *

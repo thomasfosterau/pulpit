@@ -12,9 +12,12 @@ import {
   eq,
   gt,
   gte,
+  isIn,
+  isNotIn,
   isNull,
   lt,
   lte,
+  membersWhere,
   ne,
   noneOf,
   notPublished,
@@ -26,6 +29,7 @@ import { makeInMemoryLeafStore, makeInMemoryVersionChain } from "@thomasfosterau
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as HashSet from "effect/HashSet";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -33,13 +37,20 @@ import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeLeafStores } from "../../src/LeafStore.ts";
 import { makeVersionChains } from "../../src/VersionChain.ts";
-import { testDatabase, truncate } from "../fixtures/database.ts";
-import { Db, owners, tables, tree, views } from "../fixtures/tree.ts";
+import { testDatabase, truncate, withDb } from "../fixtures/database.ts";
+import { Db, follows, owners, seamRelations, tables, tree, views } from "../fixtures/tree.ts";
 
 const { transact: run } = testDatabase();
 
 const chains = makeVersionChains({ tree, tables, client: Db });
-const store = makeLeafStores({ tree, tables, views, owners, client: Db }).posts;
+const store = makeLeafStores({
+  tree,
+  tables,
+  views,
+  owners,
+  relations: seamRelations,
+  client: Db,
+}).posts;
 const COLUMNS = ["title", "visibility", "draft", "groupId", "rank", "score", "publishedAt"];
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -77,6 +88,12 @@ const set = <S extends Schema.Top>(value: S) => Schema.Array(value).check(Schema
 const Leaf = Schema.Union([
   Schema.TaggedStruct("text", { column: TextColumn, op: Comparison, value: Text }),
   Schema.TaggedStruct("textSet", { column: TextColumn, op: SetOp, values: set(Text) }),
+  // A text test, over a column that is no string too: unanswerable there.
+  Schema.TaggedStruct("textTest", {
+    column: Schema.Literals([...TextColumn.literals, "rank"]),
+    op: Schema.Literals(["contains", "startsWith", "endsWith"]),
+    value: Schema.Literals(["", "a", "b", "%", "é"]),
+  }),
   Schema.TaggedStruct("rank", { op: Comparison, value: Rank }),
   Schema.TaggedStruct("rankSet", { op: SetOp, values: set(Rank) }),
   Schema.TaggedStruct("score", { op: Comparison, value: Score }),
@@ -97,9 +114,28 @@ const Leaf = Schema.Union([
 ]);
 type Leaf = typeof Leaf.Type;
 
+/** What a member set asks of its relation: a comparison, over a column it lacks too, negated or not. */
+const FollowSpec = Schema.Struct({
+  column: Schema.Literals(["followerId", "ownerId", "missing"]),
+  op: Comparison,
+  value: Text,
+  isNegated: Schema.Boolean,
+});
+type FollowSpec = typeof FollowSpec.Type;
+const Follows = Schema.Array(Schema.Struct({ followerId: Text, ownerId: Text })).check(
+  Schema.isMaxLength(5),
+);
+
 /** A generated filter: a leaf, or an `and` / `or` of up to three filters. */
 type Spec =
   | Leaf
+  | { readonly _tag: "not"; readonly part: Spec }
+  | {
+      readonly _tag: "follows";
+      readonly column: string;
+      readonly isMember: boolean;
+      readonly where: FollowSpec;
+    }
   | { readonly _tag: "and"; readonly parts: ReadonlyArray<Spec> }
   | { readonly _tag: "or"; readonly parts: ReadonlyArray<Spec> };
 const Parts = Schema.Array(Schema.suspend((): Schema.Codec<Spec> => Spec)).check(
@@ -107,6 +143,12 @@ const Parts = Schema.Array(Schema.suspend((): Schema.Codec<Spec> => Spec)).check
 );
 const Spec: Schema.Codec<Spec> = Schema.Union([
   Leaf,
+  Schema.TaggedStruct("not", { part: Schema.suspend((): Schema.Codec<Spec> => Spec) }),
+  Schema.TaggedStruct("follows", {
+    column: Schema.Literals([...TextColumn.literals, "missing"]),
+    isMember: Schema.Boolean,
+    where: FollowSpec,
+  }),
   Schema.TaggedStruct("and", { parts: Parts }),
   Schema.TaggedStruct("or", { parts: Parts }),
 ]);
@@ -122,10 +164,20 @@ const compare = {
 const setOf = { anyOf, noneOf } as const;
 
 /** The spec as the kernel's filter, built by its constructors. */
-const toFilter = (spec: Spec): ListFilter<never> =>
+const toFilter = (spec: Spec): ListFilter =>
   Match.valueTags(spec, {
     and: ({ parts }) => and(...Arr.map(parts, toFilter)),
     or: ({ parts }) => or(...Arr.map(parts, toFilter)),
+    not: ({ part }): ListFilter => ({ _tag: "Not", filter: toFilter(part) }),
+    follows: ({ column, isMember, where }) => {
+      const compared = compare[where.op](where.column, where.value);
+      const members = membersWhere(
+        "follows",
+        where.isNegated ? { _tag: "Not", filter: compared } : compared,
+      );
+      return (isMember ? isIn : isNotIn)(column, members);
+    },
+    textTest: ({ column, op, value }): ListFilter => ({ _tag: "Text", field: column, op, value }),
     text: ({ column, op, value }) => compare[op](column, value),
     textSet: ({ column, op, values }) => setOf[op](column, values),
     rank: ({ op, value }) => compare[op]("rank", value),
@@ -144,12 +196,30 @@ const toFilter = (spec: Spec): ListFilter<never> =>
 describe("the SQL filter agrees with the kernel's evaluate, by property", () => {
   it.live.prop(
     "every generated filter lists the same rows, in the same order, over the same generated rows",
-    { rows: Rows, specs: Schema.Array(Spec).check(Schema.isMinLength(4), Schema.isMaxLength(10)) },
-    ({ rows, specs }) =>
+    {
+      rows: Rows,
+      followed: Follows,
+      specs: Schema.Array(Spec).check(Schema.isMinLength(4), Schema.isMaxLength(10)),
+    },
+    ({ rows, followed, specs }) =>
       Effect.gen(function* () {
         const memoryChain = makeInMemoryVersionChain("posts");
-        const memory = makeInMemoryLeafStore(memoryChain, { columns: COLUMNS });
+        const memory = makeInMemoryLeafStore(memoryChain, {
+          columns: COLUMNS,
+          relations: {
+            follows: {
+              key: "ownerId",
+              columns: HashSet.make("followerId", "ownerId"),
+              rows: () => followed,
+            },
+          },
+        });
         yield* run(truncate);
+        yield* Effect.forEach(
+          followed,
+          (follow) => run(withDb((db) => db.insert(follows).values(follow))),
+          { concurrency: 1 },
+        );
         yield* Effect.forEach(
           rows,
           (row, index) => {

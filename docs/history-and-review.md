@@ -1,10 +1,10 @@
 # History and review
 
-The append-only version chain and its compare (`./VersionChain`), an editor's autosave buffer (`./WorkingCopy`), suggested edits (`./Proposals`) and the moderation workflow (`./Moderation`).
+The append-only version chain and its compare (`./VersionChain`), leaves declared as effect-domain types (`./Leaf`) and the traits they include (`./Traits`), an editor's autosave buffer (`./WorkingCopy`), suggested edits (`./Proposals`) and the moderation workflow (`./Moderation`).
 
 ## `./VersionChain`
 
-The append-only chain, written and read through a `VersionChain` port the application supplies, one per leaf: in production pulpit-pg over effect-orm-pg's `VersionChain`, in tests `./testing`'s `makeInMemoryVersionChain`. `defineVersionChain` binds a leaf's operations over it, running the leaf's before-append hooks and adding `compare`.
+The append-only chain, written and read through a `VersionChain` port the application supplies, one per leaf: in production pulpit-pg over effect-orm-domain's `VersionChain`, in tests `./testing`'s `makeInMemoryVersionChain`. `defineVersionChain` binds a leaf's operations over it, running the leaf's before-append hooks and adding `compare`.
 
 ```ts
 import * as Effect from "effect/Effect";
@@ -35,6 +35,89 @@ These are the port's invariants, which every implementation holds and `./testing
 **Comparing versions.** `diffStates(from, to)` is the field-level change set between two states: one entry per column that is `added`, `removed` or `changed`, each with its `before` and `after` values. Unchanged columns are omitted, so equal states diff to `{}`. A `null` is a value, so a column cleared to `null` is `changed`, and only a column with no key is absent (`added` / `removed`). Values compare structurally with Effect's `Equal.equals`: JSON objects and arrays by content (ignoring key order), a `Date` by its instant, and a `bigint` by value. A content-addressed document is held as its hash (`documentRef`), so it compares by hash, and a textual diff of the document is the UI's job. `compare(id, from, to)` makes two `getVersion` reads and returns both snapshots with `changes: diffStates(from.state, to.state)`. It fails `VersionNotFound` for either version, checking `from` first. A tombstone is the version's `action`, never an attribute: a version compared with the tombstone after it has no changes, and `to.action === "delete"` says the node was deleted there. The chain's `compare`, like its `getVersion`, applies no gate; `./Subtype`'s `compare` is the gated one (see [`./Subtype`](read-model.md#subtype)).
 
 **Entry points:** `defineVersionChain`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
+
+## `./Leaf`
+
+A leaf declared as a `Type` of an [effect-domain](https://github.com/thomasfosterau/effect-domain) ontology, and its version chain over that library's repository and history.
+
+```ts
+import {
+  Aggregate,
+  Archive,
+  Audit,
+  FieldRole,
+  Ontology,
+  Type,
+} from "@thomasfosterau/effect-domain";
+import * as Schema from "effect/Schema";
+import * as Leaf from "@thomasfosterau/pulpit/Leaf";
+import { makeInMemoryLeafChain } from "@thomasfosterau/pulpit/testing";
+
+const Content = Type.make("content", {
+  fields: { title: Schema.NonEmptyString, ...Audit.fields, ...Archive.fields },
+});
+const Comment = Type.make("comments", {
+  supertypes: [Content],
+  fields: { body: Schema.String, target: FieldRole.writeOnce(Schema.String) },
+});
+const Contents = Aggregate.forRoot(Content, {
+  partition: Aggregate.partition(Ontology.make([Content, Comment]), { roots: [Content] }),
+  id: Schema.String,
+  events: [],
+});
+
+const comments = Leaf.make(Contents, Comment);
+const chain = makeInMemoryLeafChain(comments); // or Leaf.chain(comments, { log }) over a real backend
+```
+
+**The type is the leaf's columns.** The chain's `state` is the type's fields as they encode, less the ones effect-domain manages (the audit and archive stamps). A `writeOnce` field is a permanent column, given to `create` as `stable`. A write the type does not accept (an undeclared column, a value its schema rejects, a changed permanent column) fails `InvalidContent` and writes nothing, and a past version the type no longer accepts can't be restored: `restoreVersion` fails `VersionNotFound`.
+
+**Each write is one command.** `create` is `Create`, `update` is `Edit`, `delete` is effect-domain's `Archive`, and a restore is `RestoreEdit`, which restores and edits in one version. A tombstone is an archived instance, recorded as a `delete`. Make each leaf of an aggregate from the same base: they share its repository, and a node of one reads as missing to another's chain.
+
+**What the backend adds.** effect-domain reads one instance's history at a time and never deletes, so `chain` takes a `Log` for the cross-node `versions` and for `purge`. Every operation is one transaction, and joins the caller's when one is open.
+
+A leaf made here has no locale level yet; writing one fails `InvalidContent`.
+
+**Entry points:** `make`, `chain`. `./testing`'s `makeInMemoryLeafChain` is a leaf's chain in memory.
+
+## `./Traits`
+
+A leaf's shared axes as effect-domain traits. A type includes the ones its content has, and each brings its columns, its commands and its part of the leaf's declaration.
+
+```ts
+import { Archive, Audit, Type } from "@thomasfosterau/effect-domain";
+import * as Schema from "effect/Schema";
+import * as Traits from "@thomasfosterau/pulpit/Traits";
+
+const Comment = Type.make("comments", {
+  fields: { body: Schema.String, ...Audit.fields, ...Archive.fields },
+  traits: [Traits.Owned, Traits.moderated({ reReviewOn: ["body"] })],
+});
+
+const comments = defineSubtype({
+  ...Traits.declarationOf(Comment), // type, access (and editorial)
+  // …chain, leaves, viewer, policy…
+});
+const declaration = Traits.moderationOf(Comment); // for moderationHook and defineModeration
+```
+
+| Trait | Columns, and what a write that omits them stores | Commands |
+| --- | --- | --- |
+| `Owned` | `visibility` (`private`) |  |
+| `Visible` | `visibility` (`private`), on reference content |  |
+| `Grouped` | `groupId` (none) |  |
+| `Drafted` | `draft` (`true`), `publishedAt` (none) | `Publish`, `Unpublish` |
+| `moderated({ reReviewOn })` | `moderationState` (`pending`), `moderatedAt`, `moderatedBy` (none) | `Moderate` |
+| `editorial(facet)` | `status`, `confidence`, `importance` (none), each limited to the facet's values |  |
+
+- **Defaults fail closed**, and they apply to stored rows too: a version written before its type gained a trait reads as private, a draft and unreviewed.
+- **The review rule holds on every write** of a leaf made with [`./Leaf`](#leaf), through its chain or its commands. A create asking for any state but `pending` fails `InvalidContent`, and an edit, restore or `restoreVersion` that changes a `reReviewOn` field of approved content stores `pending`.
+- **Commands carry no authorisation.** `Moderate` records who decided but doesn't check that they may. Go through `defineModeration` and `defineSubtype` for that, and keep `moderationHook`: only it knows who is writing.
+- **The owner is not a column.** It stays the node's owner stamp (`LeafStore.stampOwner`).
+- `Drafted` and `moderated` need `Owned`, since a reference leaf's reads check neither: `declarationOf` throws `DeclarationError` without it. `Owned` and `Visible` can't be combined.
+- A leaf that publishes through a live-version log (`defineSubtype`'s `publication`) doesn't include `Drafted`: going live there writes no version. Proposals are plain rows, so they have no trait either.
+
+**Entry points:** the traits above, `declarationOf` and `moderationOf`.
 
 ## `./WorkingCopy`
 
@@ -92,7 +175,7 @@ const program = Effect.gen(function* () {
 
 - **Classification comes in two tiers.** `classifyProposalBase(base, head)` is `clean` or `moved` from two version numbers, with no read, so `get` and `list` give it for every pending row. `classifyProposalConflict(baseSnapshot, headSnapshot, touchedKeys)` is `clean`, `stale` (the target moved, but no touched attribute changed) or `conflicting`, over `diffStates`; it needs two version reads, so only `review` and `accept` run it. A touched attribute either state lacks (kept outside the chain) counts as conflicting on a moved target: fail closed.
 - **A localised leaf**. Declare `localeAttributes` (the translated columns a proposal may touch: the leaf's locale level's `columns`, or fewer), and `submit` takes `locales`, a per-locale patch beside `patch`, stored as submitted in the row's `locales` and accepted through the same `update` as one version. `classifyProposalConflict(base, head, touchedKeys, touchedLocales)` reads each touched locale from the two versions' locale levels: a touched translated column conflicts when it changed or either version lacks it, every touched column of a locale added or dropped in between conflicts, and a locale neither version carries (a new translation) does not. The verdict's `conflictingLocales` and `ProposalConflict`'s `locales` name them by locale. A proposal may add a translation but never drop one: a `null` locale is refused, since removing a locale is the owner's.
-- **The patch rules** (`validateProposalPatch`, at submit and again at accept): an object with at least one key; no `PROPOSAL_FORBIDDEN_KEYS` (`id`, `type`, `visibility`, `draft`, `publishedAt`, plus the leaf's own `forbidden`), checked before unknown keys; no key outside `attributes` (refused, never dropped); then the leaf's `decode`. A per-locale patch follows the same rules per locale, against `localeAttributes`, with a non-empty locale tag and no `null` (and the shared patch may then be `{}`). A failure is `InvalidProposalPatch` (422).
+- **The patch rules** (`validateProposalPatch`, at submit and again at accept): an object with at least one key; no `PROPOSAL_FORBIDDEN_KEYS` (`id`, `type`, `visibility`, `draft`, `publishedAt`, plus the leaf's own `forbidden`), checked before unknown keys; no key outside `attributes` (refused, never dropped); then the leaf's `decode`. A per-locale patch follows the same rules per locale, against `localeAttributes`, with a canonical BCP 47 locale tag and no `null` (and the shared patch may then be `{}`). A failure is `InvalidProposalPatch` (422).
 - **Accept appends through the target's own `update`** (`PUB-003`), as the account that accepted, with the head it classified against as `expectedVersion` and the proposer as the version's `proposedBy`; a conflicting proposal fails `ProposalConflict` (409) and writes nothing, and an edit landing between the classification and the append fails `StaleVersion`. The append and the proposal's close run in the caller's transaction, so they commit together. It runs the target's before hooks but not `subtypeHandlers`' cache write-through: an application that caches the target writes the accepted version through itself.
 - **`onAccept`**, when declared, runs after the append and the close, in the same transaction (a failure rolls the accept back), with the proposal as it was pending, the version it wrote and the acceptor. `./Translation`'s `recordAcceptedTranslation` is one: it records an accepted machine translation's AI contributions.
 - **Gates.** `submit`: signed in (`Unauthorized`), at `canPropose` (`Forbidden`), and able to `get` the target (`NodeNotFound` otherwise, never `Forbidden`). `review`, `accept`, `reject`: the target's write gate (`requireWriter`) before the proposal's status is disclosed; `review` and `accept` then read the versions through the target's gated `compare`. A proposal whose target was deleted can still be rejected. `withdraw`: its author (`Forbidden` for anyone else). A decided proposal fails `ProposalClosed` (409). `get` / `list`: the moderate rung reads every proposal; any other signed-in account reads its own and those on targets it owns; the anonymous read none, and a proposal the viewer can't read is `ProposalNotFound`.

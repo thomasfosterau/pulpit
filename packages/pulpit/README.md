@@ -7,14 +7,14 @@ The kernel of a general-purpose Effect headless CMS: versioned content of any sh
 ## Install
 
 ```bash
-pnpm add @thomasfosterau/pulpit effect @thomasfosterau/effect-jsonapi @thomasfosterau/effect-auth
+pnpm add @thomasfosterau/pulpit effect @thomasfosterau/effect-jsonapi @thomasfosterau/effect-auth @thomasfosterau/effect-domain @thomasfosterau/effect-l10n
 ```
 
-`effect` (`^4.0.0`) and `@thomasfosterau/effect-jsonapi` (`>=0.17.0`) are required peer dependencies; the package is built against `effect@4.0.0` and `@thomasfosterau/effect-jsonapi@0.17.0`. Node.js 22 or newer is required.
+`effect` (`^4.2.0`), `@thomasfosterau/effect-jsonapi` (`>=0.20.0`), `@thomasfosterau/effect-auth` (`>=0.3.0`), `@thomasfosterau/effect-domain` (`^0.2.0`) and `@thomasfosterau/effect-l10n` (`>=0.1.1`) are required peer dependencies. Node.js 22 or newer is required.
 
 ## Example
 
-A version chain over the in-memory chain from `./testing`; an application binds the same operations to its own `VersionChain` (pulpit-pg's, once it publishes).
+A version chain over the in-memory chain from `./testing`; an application binds the same operations to its own `VersionChain` (`@thomasfosterau/pulpit-pg`'s, on PostgreSQL).
 
 ```ts
 import * as Effect from "effect/Effect";
@@ -42,16 +42,18 @@ Every module is a namespace on the root export (`import { Content, Registry } fr
 
 | Subpath | Contents |
 | --- | --- |
-| `.` | Every module below as a namespace (`Content`, `Editorial`, `Registry`, `VersionChain`, `Filter`, `Subtype`, `Publication`, `Documents`, `Edges`, `Proposals`, `Blobs`, `Paths`, `Pages`, `Moderation`, `WorkingCopy`, `Comments`, `Purge`, `Search`, `Budgets`, `Reactions`, `Cache`, `Collections`, `Links`, `Social`, `Discovery`, `ReferenceImport`, `Notifications`). |
+| `.` | Every module below as a namespace (`Content`, `Editorial`, `Registry`, `VersionChain`, `Leaf`, `Traits`, `Filter`, `Subtype`, `Publication`, `Documents`, `Edges`, `Proposals`, `Blobs`, `Paths`, `Pages`, `Moderation`, `WorkingCopy`, `Comments`, `Purge`, `Search`, `Budgets`, `Reactions`, `Cache`, `Collections`, `Links`, `Social`, `Discovery`, `ReferenceImport`, `Notifications`). |
 | **Content model** |  |
 | [`./Content`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/content-model.md#content) | The Content-axis field spreads (`visibility`, `draft`, timestamps, the tombstone), `ownerRef`, the base `content` resource. |
 | [`./Editorial`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/content-model.md#editorial) | Per-leaf status, confidence and importance vocabularies, their versioned resource fields and validation, and their Discovery metadata projection. |
-| [`./Registry`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/content-model.md#registry) | The registry flag vocabulary (`owned` ⊕ `referenceData`, `pageable`, `agent`, `searchable`, `routable`, `localised`) and `validateRegistry`. |
+| [`./Registry`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/content-model.md#registry) | The registry flag vocabulary (`owned` ⊕ `referenceData`, `pageable`, `agent`, `searchable`, `routable`, `localised`) over effect-domain types, their ontology (`make`) and the families derived from it. |
 | [`./Documents`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/content-model.md#documents) | The content-addressed `DocumentStore` seam and its first-insert hook, the `DocumentHash` it is keyed by, the `documentRef` field spread, and the hash contract's `canonicalText`. |
 | [`./Filter`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/content-model.md#filter) | `ListFilter`, the read-predicate tree a store renders to SQL, and its in-memory `evaluate`. |
 | [`./Subtype`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/read-model.md#subtype) | `LeafAccess`, the read scope and viewer predicates, the write gates, `defineSubtype`, `subtypeHandlers`, and the lifecycle hook seam (before / after every write). |
 | **History and review** |  |
 | [`./VersionChain`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/history-and-review.md#version-chain) | The append-only node/version chain: the operation-level `VersionChain` port, the before-append hook layer over it (`defineVersionChain`), raw newest-first version enumeration with change notes and derived dates, and the field-level version compare (`diffStates`, `compare`). |
+| [`./Leaf`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/history-and-review.md#leaf) | A leaf as an effect-domain `Type`: the create, edit, archive and restore commands on the application's aggregate, and its `VersionChain` over any effect-domain backend. |
+| [`./Traits`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/history-and-review.md#traits) | A leaf's ownership, visibility, group, publication, moderation and editorial metadata as effect-domain traits, with their commands and the `./Subtype` and `./Moderation` declarations they give. |
 | [`./WorkingCopy`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/history-and-review.md#working-copy) | An editor's autosave buffer outside the version chain (`WorkingCopyStore`), committed as one ordinary version (`defineWorkingCopy`). |
 | [`./Proposals`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/history-and-review.md#proposals) | `defineProposals`, suggested edits over a `ProposalStore` seam: a contributor's patch against a base version, its two-tier stale / conflict classification, and accept (through the target's own update, recording `proposedBy`), reject and withdraw. |
 | [`./Moderation`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/history-and-review.md#moderation) | The moderation workflow: the transition rules as a before hook, the decision, the review-queue filter, threshold grading and member reports over a `ReportStore` seam. |
@@ -68,7 +70,7 @@ Every module is a namespace on the root export (`import { Content, Registry } fr
 | [`./Budgets`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/participation.md#budgets) | Write budgets: a declared ceiling on an account's writes of one kind in a rolling window, spent inside the write (`budgetHook` on a chain write; `bindBudget`'s `spend` on a proposal's `submit` or a report's `file`) over a `BudgetCounter` seam, refused as a rate-limited `WriteRejected` (the wire's 429). |
 | [`./Comments`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/participation.md#comments) | The comments family: threaded comments on any node as versioned owned leaves (`defineComments`), behind the target's read gate and the moderation gate, with a configurable reply depth. |
 | [`./Reactions`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/participation.md#reactions) | Reactions (`defineReactions` over a `ReactionStore` seam): one per account per node, a kind from the family's own vocabulary, behind the target's read gate, with a grouped tally for a page of nodes. |
-| [`./Translation`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/participation.md#translation) | Translation lineage and staleness on a localised leaf (`lineageOf`, `defineTranslation`'s `pending`), the `Translator` and `TranslationCandidates` seams, the sweep that lands machine translations directly or as proposals, and `humanLineageHook`. |
+| [`./Translation`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/participation.md#translation) | Translation lineage and staleness on a localised leaf (`lineageOf`, `defineTranslation`'s `pending`), the `TranslationCandidates` seam, the sweep that translates through effect-l10n's `Translator` and lands directly or as proposals, and `humanLineageHook`. |
 | [`./Contributions`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/participation.md#contributions) | AI contribution records per version, locale, field or passage, their reviews, the IETF AI-Disclosure roll-up (`disclosure`) and PROV-O JSON-LD (`toJsonLd`), over the `ContributionStore` seam. |
 | [`./Discovery`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/discovery-and-search.md#discovery) | Discovery (`defineDiscovery`): the keyset-paged feed and sitemap enumeration of a leaf's anonymously readable, publicly serveable, live, routable nodes, the per-family metadata projection, the purge-hint after hook (`purgeHintHook`), and the site-wide newest-first public-version changelog (`defineRecentChanges`). |
 | [`./ReferenceImport`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/participation.md#reference-import) | External reference import (`defineReferenceImport` over an `ExternalIdStore` seam): upserting a reference leaf's nodes from a feed by `(authority, externalId)` identifiers, as ordinary chain writes made as a declared bot, with per-field merge modes (`overwrite`, `coalesce`, `curated-wins`), no-op detection, a pre-attached id and a per-batch summary. |

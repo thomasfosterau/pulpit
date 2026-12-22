@@ -35,12 +35,10 @@ import { localePreferences, type LocalisedResource } from "./Subtype.ts";
 import type { NodeNotFound } from "./VersionChain.ts";
 
 /**
- * The locales a page read tries, in order: the requested tag, each shorter
- * prefix of it (its base language: `pt-BR` → `pt`, `zh-Hant-TW` →
- * `zh-Hant` → `zh`), then the family's default. Empty tags are dropped and
- * each tag is tried once. Tags are compared exactly as given: normalise
- * their case before they reach a store (BCP 47 is case-insensitive; the
- * locale rows are not). It is `./Subtype`'s `localePreferences` for one
+ * The locales a page read tries, in order: the requested tag, its CLDR
+ * ancestors (`pt-BR` → `pt`, `en-AU` → `en-001` → `en`), then the family's
+ * default, each once. Tags are canonicalised, as writes store them, and a
+ * malformed one dropped. It is `./Subtype`'s `localePreferences` for one
  * requested tag.
  *
  * @example
@@ -49,6 +47,7 @@ import type { NodeNotFound } from "./VersionChain.ts";
  * import { localeFallbacks } from "@thomasfosterau/pulpit/Pages";
  *
  * deepStrictEqual(localeFallbacks("pt-BR", "en"), ["pt-BR", "pt", "en"]);
+ * deepStrictEqual(localeFallbacks("en-AU", "fr"), ["en-AU", "en-001", "en", "fr"]);
  * deepStrictEqual(localeFallbacks("en", "en"), ["en"]);
  * ```
  *
@@ -115,7 +114,6 @@ export interface LocalisedRoutesConfig {
  * ```ts
  * import { strictEqual } from "node:assert";
  * import * as Effect from "effect/Effect";
- * import * as HashSet from "effect/HashSet";
  * import * as Option from "effect/Option";
  * import { resolveLocalised } from "@thomasfosterau/pulpit/Pages";
  * import { routable } from "@thomasfosterau/pulpit/Paths";
@@ -140,7 +138,7 @@ export interface LocalisedRoutesConfig {
  *       canModerate: () => true,
  *       canWriteCorpus: () => true,
  *     },
- *     followers: nobodyFollows(HashSet.empty<string>()),
+ *     followers: nobodyFollows,
  *     toResource: (row) => ({ id: row.id, title: row["title"] }),
  *     locales: defineLocaleLevel({ columns: ["title"] }),
  *   }),

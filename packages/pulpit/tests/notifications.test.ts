@@ -57,7 +57,6 @@ import {
   makeInMemoryReportStore,
   makeInMemorySocialStore,
   makeInMemoryVersionChain,
-  type InMemoryFollowing,
 } from "../src/testing.ts";
 import type { ChainState, VersionSnapshot } from "../src/VersionChain.ts";
 import { gardeneriaPolicy, member, moderator, NOW, otherMember } from "./fixtures.ts";
@@ -73,7 +72,7 @@ const postsLeaf = (
   const chain = makeInMemoryVersionChain("posts");
   const leaves = makeInMemoryLeafStore(chain, { columns, now: NOW });
   let viewer: Viewer = Option.none();
-  const posts = defineSubtype<LeafRow, LeafRow, InMemoryFollowing, never, never>({
+  const posts = defineSubtype<LeafRow, LeafRow, never, never>({
     type: "posts",
     access: ownedAccess(),
     chain,

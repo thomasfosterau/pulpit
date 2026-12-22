@@ -4,9 +4,10 @@ The module guide for [`@thomasfosterau/pulpit-pg`](../packages/pulpit-pg/README.
 
 ## Status
 
-**Not published** (`"private": true`, version `0.0.0`; see [PUBLISHING.md](PUBLISHING.md)). It lands in slices:
+Each module's state, and what comes next:
 
-- **Landed:** the `VersionChain` port over effect-orm-pg's `VersionChain` ([`./VersionChain`](#version-chain)), passing the kernel's `versionChainConformance` against PostgreSQL; the `LeafStore` over the tree's leaf views and the owner table ([`./LeafStore`](#leaf-store)), with the `ListFilter` → SQL renderer and the list order ([`./Filter`](#filter)), checked row by row against the kernel's in-memory store on PostgreSQL.
+- **Landed:** the `VersionChain` port over effect-orm-domain's `VersionChain` ([`./VersionChain`](#versionchain)), passing the kernel's `versionChainConformance` against PostgreSQL; the `LeafStore` over the tree's leaf views and the owner table ([`./LeafStore`](#leafstore)), with the `ListFilter` → SQL renderer and the list order ([`./Filter`](#filter)), checked row by row against the kernel's in-memory store on PostgreSQL.
+- **Landed:** leaves declared as effect-domain types ([`./Leaf`](#leaf)), their chain passing the same `versionChainConformance` against PostgreSQL.
 - **Landed:** the live pointer, `PublicationStore` / `LiveView` and the gated store, over the tree's pointer level ([`./Publication`](#publication)), checked against the kernel's in-memory publication on PostgreSQL.
 - **Landed:** the content-addressed `DocumentStore` ([`./Documents`](#documents)), its hashes checked against the kernel's `canonicalText` on PostgreSQL.
 - **Landed:** the localised `LeafStore` over a tree's keyed views ([`./LeafStore`](#localised-leaves)), checked against the kernel's localised in-memory store on PostgreSQL.
@@ -16,7 +17,7 @@ The module guide for [`@thomasfosterau/pulpit-pg`](../packages/pulpit-pg/README.
 - **Landed:** the `ProposalStore` ([`./Proposals`](#proposals)), checked against the kernel's in-memory store on PostgreSQL, its lock against a second transaction.
 - **Landed:** the `EdgeStore` ([`./Edges`](#edges)), checked against the kernel's in-memory store on PostgreSQL, `members` through a leaf store's list and `countAt`'s lock against a second transaction.
 - **Landed:** the `EmbeddingStore` ([`./Embeddings`](#embeddings)), checked against the kernel's in-memory store on PostgreSQL with `double precision[]` vectors; pgvector's form is pinned by unit tests.
-- **Landed:** the `ExternalIdStore` ([`./ExternalIds`](#external-ids)), checked against the kernel's in-memory store on PostgreSQL.
+- **Landed:** the `ExternalIdStore` ([`./ExternalIds`](#externalids)), checked against the kernel's in-memory store on PostgreSQL.
 - **Landed:** the `CollectionStore` ([`./Collections`](#collections)), checked against the kernel's in-memory store on PostgreSQL.
 - **Landed:** the `ReactionStore` ([`./Reactions`](#reactions)), checked against the kernel's in-memory store on PostgreSQL.
 - **Landed:** the `SocialStore` ([`./Social`](#social)), checked against the kernel's in-memory store on PostgreSQL, a block racing a follow in two transactions.
@@ -71,7 +72,8 @@ An ungated leaf takes `makeLeafStores({ tree, tables, views, owners, client })[l
 
 ```ts
 import { Client, Database } from "@thomasfosterau/effect-orm";
-import { Column, Migrator, PgSchema, VersionTree } from "@thomasfosterau/effect-orm-pg";
+import { Column, Migrator, PgSchema } from "@thomasfosterau/effect-orm-pg";
+import { VersionTree } from "@thomasfosterau/effect-orm-domain";
 import { makeVersionChains } from "@thomasfosterau/pulpit-pg/VersionChain";
 import { defineVersionChain } from "@thomasfosterau/pulpit/VersionChain";
 import * as PgClient from "@effect/sql-pg/PgClient";
@@ -132,9 +134,10 @@ Effect.runPromise(program.pipe(Effect.provide(Db.layer({ app: sql }))));
 
 What each port does, over the leaf's tables:
 
-- **`create` / `update` / `restore` / `delete` / `restoreVersion` / `getVersion` / `history` / `head`** are effect-orm-pg `VersionChain`'s own, so the kernel's invariants (append-only at `N_max + 1`, never an upsert, no resurrection by a plain `update`, no partial restore, bounded history, the expected-version precondition checked against the head the append extends) are the chain's. Its errors map one to one onto the kernel's: `NodeAlreadyExists`, `NodeNotFound`, `VersionNotFound`, `StaleVersion`, `VersionConflict`; `BrokenChain` stays a defect.
+- **`create` / `update` / `restore` / `delete` / `restoreVersion` / `getVersion` / `history` / `head`** are effect-orm-domain `VersionChain`'s own, so the kernel's invariants (append-only at `N_max + 1`, never an upsert, no resurrection by a plain `update`, no partial restore, bounded history, the expected-version precondition checked against the head the append extends) are the chain's. Its errors map one to one onto the kernel's: `NodeAlreadyExists`, `NodeNotFound`, `VersionNotFound`, `StaleVersion`, `VersionConflict`; `BrokenChain` stays a defect.
 - **State** is keyed by column field key across the leaf's whole path (a work's `title` and a post's `body` alike). A key that names no column of the path is not stored, and a column the state omits is `NULL` at create. Timestamps are the transaction's `now()` (the root version table's column default).
 - **`actorId`** is the root version row's actor. **`locales`** is the leaf's keyed level (`keyed: { name: "locale", columns }` in the tree); `getVersion` returns it as `locales`, and omits the key for a version that carries none. A translated column is never a shared one: the tree rejects a key both levels of one path declare.
+- **`stable`** (on `create` alone) is the leaf's permanent columns, the ones `VersionTree.tables`' `levels.<level>.stableColumns` declares: a list item's `listId`, say. They are written once, on the level's stable row, and no version carries them, so `getVersion`, `compare` and `restoreVersion` never show or change them. `./LeafStore` reads them beside the versioned columns, and filters and orders by them. Like state, a key that names no stable column of the path is not stored.
 - **`proposedBy`** (the contributor whose accepted proposal a version applies, `./Proposals`) is the root version row's `proposedBy` extra: declare `root.versionColumns: { proposedBy }` in `VersionTree.tables` to accept proposals. An update carrying one over a tree without that column dies (`ProposedByUnrecorded`) rather than drop the contributor.
 - **`changeNote` / `minor` / `versions`** use the nullable root extras `changeNote` and `minor` (normally non-null with default `false`). Declare both in `root.versionColumns`, as above, to record change notes and minor edits. The raw `versions` enumeration's keyset order matches the in-memory chain (timestamp to JavaScript `Date` millisecond precision, then id and version), and its `modifiedAt` subquery ignores minor versions. A write carrying metadata its tree cannot record fails `ChangeMetadataUnrecorded`; reads over a tree without the columns default to no note and a substantive edit. Editorial columns themselves remain ordinary versioned leaf columns.
 - **`purge(id)`** deletes the node's identity row, scoped to the leaf's `type`, which cascades through every level of its chain: [`./Purge`](erasure.md#purge)'s erasure. A no-op for an unknown id or another leaf's node.
@@ -143,12 +146,43 @@ No operation opens a transaction: each requires the application's client, the ke
 
 **Entry points:** `makeVersionChains`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
 
-## `./LeafStore`
+## `./Leaf`
 
-`makeLeafStores({ tree, tables, views, owners, client })` returns one kernel `LeafStore<LeafRow, FilterSet, StoreError, Db>` per leaf view, ready for `defineSubtype`'s `store`. `views` is `VersionTree.views(tree, tables, { schema })`, and `owners` the owner table:
+A leaf declared as an effect-domain type (the kernel's [`Leaf.make`](history-and-review.md)) is stored by effect-orm-domain: `OntologyTree.make` derives its tables from the type, and `InstanceRepository.layer` is its aggregate's `Repository` and `History`. This module adds what is Pulpit's own.
 
 ```ts
-import { Expr } from "@thomasfosterau/effect-orm";
+const stored = OntologyTree.make(Posts, { tables: { schema: content } });
+const views = VersionTree.views(stored.tree, stored.tables, { schema: content });
+
+const posts = Leaf.make(Posts, Post);
+const chain = Leaf.chain(posts, {
+  log: makeLeafLog({ type: posts.type, ...stored, client: Db }),
+});
+const leaves = makeLeafStore({ type: posts.type, ...stored, views, owners, client: Db });
+
+// What the chain requires, over the application's database layer.
+const ContentLive = Layer.mergeAll(
+  SqlTransaction.layer,
+  SqlOutbox.layer(),
+  InstanceRepository.layer(Posts, { ...stored, client: Db }),
+);
+```
+
+- **`makeLeafLog({ type, tables, leaves?, client })`** is the chain's `Log`. `versions` lists the root version rows of the leaf's nodes, newest first. `purge` is the one identity-row delete, scoped to the leaf, that cascades through its chain.
+- **`makeLeafStore({ type, ...stored, views, owners, relations?, client })`**, in [`./LeafStore`](#leafstore), is the leaf's `LeafStore`: `makeLeafStores` for the one type, found by name because an `OntologyTree`'s leaves are named at run time. A type with no view throws a `VersionTreeError` at module load.
+- **Leaves can share an aggregate.** `InstanceRepository.layer` takes the application's aggregate, once, however many leaves `Leaf.make` makes of its types. Each leaf's log and store see only its own nodes.
+- **Leave `Audit.createdAt` out of a leaf's type.** The version tables already date every version, and the views expose the first one as `createdAt`, so `VersionTree.views` refuses a type that declares its own.
+- **A field with a default needs its column named.** `Column.fromSchema` can't infer one through a decoding default, so pass it in `OntologyTree.make`'s `columns`.
+
+The database suite runs the kernel's `versionChainConformance` through `InstanceRepository`, and checks that leaves sharing an aggregate never read, list or purge each other's nodes.
+
+## `./LeafStore`
+
+`makeLeafStores({ tree, tables, views, owners, client, relations })` returns one kernel `LeafStore<LeafRow, StoreError, Db>` per leaf view, ready for `defineSubtype`'s `store`. `views` is `VersionTree.views(tree, tables, { schema })`, `owners` the owner table, and `relations` (optional) the sets its filters may read, by name:
+
+```ts
+import { eq, membersWhere } from "@thomasfosterau/pulpit/Filter";
+import { tableRelation } from "@thomasfosterau/pulpit-pg/Filter";
 import { makeLeafStores, makeNodeOwnerTable } from "@thomasfosterau/pulpit-pg/LeafStore";
 
 const views = VersionTree.views(tree, tables, { schema: core });
@@ -156,13 +190,15 @@ const views = VersionTree.views(tree, tables, { schema: core });
 // database (`Database.make(…, owners)`), so the migrator creates it.
 const owners = makeNodeOwnerTable({ schema: core, identity: tables.root.identity });
 
-const stores = makeLeafStores({ tree, tables, views, owners: owners.table, client: Db });
+// The application's own follow table: its rows, tested by their `ownerId`.
+const relations = { follows: tableRelation(follows, "ownerId") };
 
-// The follower seam hands the list filter SQL subqueries, never arrays.
+const stores = makeLeafStores({ tree, tables, views, owners: owners.table, client: Db, relations });
+
+// The follower seam names that relation, so a list reads it as a subquery, never an array.
 const followers = {
   isFollower: (follower: string, owner: string) => /* a one-row read */ Effect.succeed(false),
-  following: (follower: string) =>
-    Expr.sql`select owner_id from core.follows where follower_id = ${follower}`,
+  following: (follower: string) => membersWhere("follows", eq("followerId", follower)),
 };
 
 // defineSubtype({ type: "post", chain: chains.post, store: stores.post, access: ownedAccess({ draft: true }), followers, … })
@@ -180,7 +216,7 @@ What each store does, over the leaf's view:
 
 ### Localised leaves
 
-A leaf with a keyed level (`VersionTree.define`'s `keyed: { … }`, the kernel's locale level) gets a keyed view from `VersionTree.views` (`views.keyed[leaf]`), and `makeLeafStores` reads it with nothing more to pass: `views` carries it. Its store is the kernel's localised `LeafStore` ([Seams → `LeafStore`](seams.md#leafstorerow-following-e-r-the-current-version-view), "A localised leaf's view"):
+A leaf with a keyed level (`VersionTree.define`'s `keyed: { … }`, the kernel's locale level) gets a keyed view from `VersionTree.views` (`views.keyed[leaf]`), and `makeLeafStores` reads it with nothing more to pass: `views` carries it. Its store is the kernel's localised `LeafStore` ([Seams → `LeafStore`](seams.md#leafstorerow-e-r-the-current-version-view), "A localised leaf's view"):
 
 - **`columns`, `list` and `distinct`** read the keyed rows, one per `(id, locale)` and one `NULL`-locale row for a node with no locale, so the filter's `locale([…])` arm renders over the `locale` column and a translated column (an aliased expression in the view) filters, orders and reads distinct values like any other. A node with two locales is two rows, and counts twice in `total`.
 - **`get` / `getMany`** read the shared row, one per node, as for an unkeyed leaf.
@@ -194,7 +230,7 @@ The database suite runs every read here against the kernel's `makeInMemoryLeafSt
 
 ## `./Publication`
 
-A publish-gated leaf (the kernel's `publication: { live, facts }`) over effect-orm-pg's pointer level: declare the pointer in `VersionTree.tables` (`root: { pointers: ["live"] }`) and its leaves in `VersionTree.views` (`pointers: { live: ["post"] }`), then
+A publish-gated leaf (the kernel's `publication: { live, facts }`) over effect-orm-domain's pointer level: declare the pointer in `VersionTree.tables` (`root: { pointers: ["live"] }`) and its leaves in `VersionTree.views` (`pointers: { live: ["post"] }`), then
 
 ```ts
 import { makePublications } from "@thomasfosterau/pulpit-pg/Publication";
@@ -216,7 +252,7 @@ const gated = makePublications({
 
 - **`facts`**, the `PublicationStore` over the append-only `live_pointer` log: `record` appends a fact (`version` `NULL` for an unpublish; `at` in the future schedules it); `effective(id)` is the latest by `seq` whose `at <= now()`; `facts(id, limit)` is the node's facts in record order; `scheduled(ids)` is, per node and in one read, the latest-recorded fact naming a version whose `at` is still ahead and that no later record overtakes (`DISTINCT ON (id) … NOT EXISTS (a later fact with at <= this at)`), the kernel's own SQL sketch.
 - **`live`**, the `LiveView`: `get` / `getMany` read the row at the effective fact's version, with that version as its `version`, the head's `action` (a tombstone hides it too), `draft = false` and the fact's `at` as `publishedAt`; `list` / `distinct` read the `UNION ALL` of the head rows matching `headFor` (the viewer's own) and the live rows of every other node, under the same filter, order and page as `./LeafStore`. `publishedAt <= now()` is the gate the kernel's `isPubliclyServeable` reads (`CACHE-AUTH-005`).
-- **`leaves`**, the gated current-version store: the head rows with `draft` computed as `NOT EXISTS (a live row)`, a stored draft column ignored, as [Seams → the live pointer](seams.md#publicationstoree-r-and-liveviewrow-following-e-r-the-live-pointer) asks.
+- **`leaves`**, the gated current-version store: the head rows with `draft` computed as `NOT EXISTS (a live row)`, a stored draft column ignored, as [Seams → the live pointer](seams.md#publicationstoree-r-and-liveviewrow-e-r-the-live-pointer) asks.
 - **`searchBranch(options)`**, the leaf's [`SearchBranch`](#search), one value for every viewer: each request ranks the rows `live.list` reads for its `headFor` (per node, its head when it matches `headFor`, else its live row). Pass the kernel's `searchHeadFor(leaf, viewer)` as `headFor`, the choice the leaf's `list` makes: every head on a head-reading rung, the viewer's own on an owned leaf, none for a reader. So a reader's search never scores a head's unpublished text, and an owner's finds their own.
 
 **A localised gated leaf**: a leaf with a keyed level, listed under the pointer in `VersionTree.views` (`pointers: { live: ["post"] }` derives `views.pointers.live.keyed.post` beside its leaf view), reads one row per locale once `keyed` names both its keyed head view (`views.keyed`) and the pointer's keyed view; a leaf named on one side only is a `VersionTreeError` at module load.
@@ -325,7 +361,7 @@ The kernel's `EdgeStore` ([seams.md → `EdgeStore`](seams.md)), one table per e
   - **The join.** `list`, `countAt`, `members` and `countBy` read the edge table INNER JOINed with each end's rows (its view, the owner joined in) under the end's alias. An edge whose end has no view row is never read. The family's filter renders through [`./Filter`](#filter) over the edge's columns (bare) and each end's (`alias.column`: `subject.ownerId`, `object.action`).
   - **`list`** orders `created_at, id`, with the window total by default (`0` for an empty page), or one extra row and `more` with `total: false`.
   - **`countAt`** first locks the node: `SELECT 1 FROM <identity> WHERE id = $node FOR NO KEY UPDATE`. That is not `FOR UPDATE`, which would block every insert keyed to the node; under the caller's READ COMMITTED transaction, two creates at one node serialise.
-  - **`members`** is that join as a subquery (`SELECT e.<column> … WHERE e.<other>::text IN ($ids) AND <where>`), reading nothing. It is the `Following` the kernel's `memberFilter` / `nonMemberFilter` hand a leaf store's `in` / `not in`.
+  - **`members`** is that join as a subquery (`SELECT e.<column> … WHERE e.<other>::text IN ($ids) AND <where>`), reading nothing: a `MemberSet` naming a relation of the store's `relations`, which the leaf store behind `memberFilter` / `nonMemberFilter` must be given.
   - **`countBy`** is one `GROUP BY` read.
   - **`existing`** matches the unique key `IS NOT DISTINCT FROM`. **`insert`** is `ON CONFLICT DO NOTHING RETURNING id`.
   - **`closeValidity(id, column, to)`** sets that one column (`EDGE-002`).
@@ -335,7 +371,7 @@ The database suite checks every method against the kernel's `makeInMemoryEdgeSto
 
 ## `./Embeddings`
 
-The kernel's `EmbeddingStore` ([seams.md → `SearchBranch` and `EmbeddingStore`](seams.md#searchbranchfollowing-e-r-and-embeddingstoree-r-search-and-embeddings)): the embedding queue and the vectors of one document family ([`./Documents`](#documents)).
+The kernel's `EmbeddingStore` ([seams.md → `SearchBranch` and `EmbeddingStore`](seams.md#searchbranche-r-and-embeddingstoree-r-search-and-embeddings)): the embedding queue and the vectors of one document family ([`./Documents`](#documents)).
 
 - **`makeEmbeddingTables({ schema, name, documents, vector })`** builds two tables, each keyed by the document's `hash` and referencing the document table `ON DELETE CASCADE`, so purging a document takes its queue row and vector with it:
   - `${name}_queue`: `hash`, `queued_at` (`DEFAULT now()`, indexed) and a nullable `discarded_at`;
@@ -395,7 +431,7 @@ The database suite runs the same calls through this store and the kernel's `make
 
 ## `./Social`
 
-The kernel's `SocialStore` ([seams.md → `SocialStore`](seams.md#socialstorefollowing-e-r-the-relationship-table)): approved follows, pending follow requests, mutes and blocks between accounts. Its `Following` is a SQL subquery over approved `follow` rows alone, the list filter's `in` set (the `followers` visibility predicate reads it); a pending request grants no access.
+The kernel's `SocialStore` ([seams.md → `SocialStore`](seams.md#socialstoree-r-the-relationship-table)): approved follows, pending follow requests, mutes and blocks between accounts. Its `followingOf` set reads approved `follow` rows alone (the `followers` visibility predicate tests it); a pending request grants no access.
 
 - **`makeRelationshipTable({ schema, accounts?, name? })`** (`relationship` by default) has the columns `kind` (`follow | follow_request | mute | block`, CHECKed), `from_id`, `to_id` and `at` (`DEFAULT now()`). Its primary key is `(kind, from_id, to_id)`, and it is indexed on `(kind, to_id, at DESC)` and `(kind, from_id, at DESC)`. `accounts` is the application's `text` account key: given, both account columns reference it `ON DELETE CASCADE`; without it they have no foreign key and `eraseAccount` clears them (as [`./Reactions`](#reactions) does).
 - **`makeSocialStore({ table, client })`** binds the store, every call in the caller's transaction:
@@ -405,24 +441,24 @@ The kernel's `SocialStore` ([seams.md → `SocialStore`](seams.md#socialstorefol
     - `addBlock` deletes both approved follows and pending requests in both directions and inserts the block in one statement, answering whether the block went in.
   - **`add`** (a mute) is `INSERT … ON CONFLICT DO NOTHING RETURNING`. Other **`remove`** calls are `DELETE … RETURNING`. **`has`** and **`isFollowing`** are an `EXISTS`, the latter over `kind = 'follow'` alone; **`anyOf(keys)`** is one `EXISTS` over the `(kind, from_id, to_id)` tuples, answering `false` for an empty list; a failure propagates as `StoreError`.
   - **`list`** is one page by `from_id` or `to_id`, `ORDER BY at DESC` then the other account's id, with the window total by default, or one extra row and `more` with `total: false`. A default page past the end counts the rows instead.
-  - **`followingOf(follower)`** is the subquery `SELECT to_id … WHERE kind = 'follow' AND from_id = $follower`, and **`silencedBy(viewer)`** the same over `kind IN ('mute', 'block')`. Neither is ever materialised.
+  - **`followingOf(follower)`** is `SELECT to_id … WHERE kind = 'follow' AND from_id = $follower`, and **`silencedBy(viewer)`** the same over `kind IN ('mute', 'block')`. Both name the relation in the store's `relations`, so give those to each store that filters by them. Neither is ever materialised.
   - **`eraseAccount(accountId, limit)`** deletes at most `limit` of the rows from or to the account, pending requests included, and counts them (`PERF-DB-001`).
 
 The database suite runs the same calls through this store and the kernel's `makeInMemorySocialStore` and checks every answer, every page and both subqueries' sets agree, including pending request approval and removal. It also races a block against a follow in two real transactions, and checks that deleting an account cascades.
 
 ## `./Memberships`
 
-The kernel's `MembershipStore` and `GroupOwnerStore` ([seams.md → `MembershipStore`](seams.md#membershipstorefollowing-e-r-the-membership-table) and [`GroupOwnerStore`](seams.md#groupownerstoree-r-the-groups-owners)): a group's members and pending invitations in one table, and the bounded owner reassignment over the application's own group table. A pending row is an invitation, not a membership. Every membership read (`roleOf`, `list`, `isMember`, `groupsOf`) and write (`remove`, `setRole`) takes the `active` rows alone, and only the invitation methods read or write a pending row.
+The kernel's `MembershipStore` and `GroupOwnerStore` ([seams.md → `MembershipStore`](seams.md#membershipstoree-r-the-membership-table) and [`GroupOwnerStore`](seams.md#groupownerstoree-r-the-groups-owners)): a group's members and pending invitations in one table, and the bounded owner reassignment over the application's own group table. A pending row is an invitation, not a membership. Every membership read (`roleOf`, `list`, `isMember`, `groupsOf`) and write (`remove`, `setRole`) takes the `active` rows alone, and only the invitation methods read or write a pending row.
 
 - **`makeMembershipTable({ schema, groups?, accounts?, name? })`** (`membership` by default) has the columns `group_id`, `account_id`, `role` (`member | admin`), `status` (`active | pending`), `invited_by` and `at` (`DEFAULT now()`).
   - Its primary key is `(group_id, account_id)`, and it is indexed on `account_id`.
   - A CHECK holds `invited_by` `NULL` exactly on an active row, so `add` over an invitation and `accept` both clear it.
   - The keys are `text`. `groups` (the application's group id) and `accounts` (its account key), when given, make `group_id`, and `account_id` and `invited_by`, reference them `ON DELETE CASCADE`. Without them there is no foreign key, as in [`./Reactions`](#reactions).
-- **`makeMembershipStore({ table, client })`** binds the store, every call in the caller's transaction. Its `Following` is a SQL subquery.
+- **`makeMembershipStore({ table, client })`** binds the store, every call in the caller's transaction. It exposes the `relations` its sets name.
   - **`add`** is `INSERT … ON CONFLICT (group_id, account_id) DO UPDATE SET status = 'active', role, at, invited_by = NULL WHERE status = 'pending' RETURNING`: a direct add activates a pending invitation, and an active row is untouched.
   - **`setRole`** is `UPDATE … WHERE … AND role <> $role RETURNING`, **`remove`** `DELETE … RETURNING`, **`roleOf`** one row's role, and **`isMember`** an `EXISTS`; a failing `isMember` propagates as `StoreError`.
   - **`list`** and **`invitations`** are one page `ORDER BY at`, then the other key, with the window total by default, or one extra row and `more` with `total: false`; a default page past the end counts the rows instead.
-  - **`groupsOf(account)`** is the subquery `SELECT group_id … WHERE account_id = $account AND status = 'active'`, never materialised.
+  - **`groupsOf(account)`** is `SELECT group_id … WHERE account_id = $account AND status = 'active'`, read through the store's `relations` and never materialised.
   - **`removeGroup`** deletes both statuses. **`eraseAccount(accountId, limit)`** deletes at most `limit` rows: the account's own rows of both statuses and the pending rows it invited, counted together (`PERF-DB-001`).
   - **`invite`** is `INSERT … 'pending' … ON CONFLICT DO NOTHING`. **`accept`** is `UPDATE … SET status = 'active', at, invited_by = NULL WHERE … AND status = 'pending'`. **`removeInvitation`** deletes the pending row alone.
 - **`makeGroupOwners({ table, id, owner, client })`** binds `GroupOwnership` and `GroupOwnerStore` to the application's group table, by its `id` and `owner` columns. Both compare as text, so a `uuid` id column takes any string.
@@ -439,7 +475,7 @@ The kernel's erasure seams ([seams.md → `PurgeStore`](seams.md#purgestoree-r-e
   - `documents` is `{ tables, references }`: the document tables ([`./Documents`](#documents)) an unreferenced hash is deleted from, and every version column that may reference one, each `{ table, id, column }` (a `text` column holding the hex `DocumentHash`). Both lists are non-empty tuples.
   - `blobs` is every version column that may carry a `ContentHash`, in the same shape, also non-empty.
   - `dependents` is every table of rows kept for a node that the identity row's `ON DELETE CASCADE` does not take, by its node-id column. Every store in this package cascades, so it is the application's own tables.
-  - **It fails closed.** A document table without a reference column would leave the delete's `NOT EXISTS` guard empty, and a still-referenced document would go. So the types require both lists non-empty, and the constructor throws effect-orm-pg's `VersionTreeError` at module load when a cast or an untyped caller empties one (as `makeLeafStores` refuses a tree). The guard is built only from the declared columns, never from `TRUE`. Omitting `documents` deletes no document, and omitting `blobs` reports no blob unreferenced, since neither can be proven.
+  - **It fails closed.** A document table without a reference column would leave the delete's `NOT EXISTS` guard empty, and a still-referenced document would go. So the types require both lists non-empty, and the constructor throws effect-orm-domain's `VersionTreeError` at module load when a cast or an untyped caller empties one (as `makeLeafStores` refuses a tree). The guard is built only from the declared columns, never from `TRUE`. Omitting `documents` deletes no document, and omitting `blobs` reports no blob unreferenced, since neither can be proven.
   - **`eraseNode(id)`** reads the distinct hashes the node's rows carry in those columns, then deletes its `dependents` rows. The version and identity rows are `VersionChain.purge`'s, which `definePurge` calls next.
   - **`deleteUnreferencedDocuments(hashes)`** is one `DELETE … WHERE hash IN (…) AND NOT EXISTS (…) RETURNING` per document table, the `NOT EXISTS` over every document column of every reference.
   - **`unreferencedBlobs(hashes)`** is one read of the candidates no blob column still carries. It deletes nothing: `definePurge` deletes the bytes after the commit.
@@ -461,7 +497,7 @@ The database suite runs the same purges through this store and the kernel's `mak
 
 ## `./Search`
 
-The kernel's `SearchBranch` ([Seams → `SearchBranch`](seams.md#searchbranchfollowing-e-r-and-embeddingstoree-r-search-and-embeddings)): one ranked query over a view, with the leaf's read scope rendered into the same statement, so a row outside the scope is never ranked and never shifts another hit's rank (`SEC-AUTH-ENUM-001`).
+The kernel's `SearchBranch` ([Seams → `SearchBranch`](seams.md#searchbranche-r-and-embeddingstoree-r-search-and-embeddings)): one ranked query over a view, with the leaf's read scope rendered into the same statement, so a row outside the scope is never ranked and never shifts another hit's rank (`SEC-AUTH-ENUM-001`).
 
 ```ts
 import { Expr } from "@thomasfosterau/effect-orm";
@@ -504,6 +540,8 @@ The database suite checks both branch kinds against the kernel's `makeInMemorySe
 
 The kernel's read predicates as effect-orm expressions, to the contract table under the kernel's [`./Filter`](content-model.md#filter), so the SQL store and the kernel's `evaluate` agree row for row (the database suite checks every node, and every row × viewer through the kernel's own read scope, against the in-memory store):
 
-- `renderListFilter(filter, columns)` is the `WHERE` predicate, or none for `always`. A node over a column `columns` lacks is `false` (fail closed). `in` / `notIn` embed the seam's subquery. A string comparison and sort is by code point (`col::text COLLATE "C"`); a `uuid` column compares as text, so a value that is no UUID compares unequal instead of failing the query. A `NaN` or invalid-`Date` comparand, an empty `anyOf` and a set past `MAX_SET_VALUES` are `false`; an empty `noneOf` is `true`; `±Infinity` is bound as a `float8` literal. `anyOf` / `noneOf` render as `IN (…)` / `NOT IN (…)` lists of bound values, with the same `NULL` semantics as `= ANY` / `<> ALL`.
+- `renderListFilter(filter, columns, relations)` is the `WHERE` predicate, or none for `always`. A node over a column `columns` lacks, or a relation `relations` does, is `false`, negated or not (fail closed). An `Exists` is `IN (SELECT …)` over its relation.
+- `tableRelation(table, key)` is a relation over one table: its rows, filtered by its own columns and tested by `key`, which must be `NOT NULL`. The social, membership and edge stores expose theirs as `relations`; spread them together: `{ ...social.relations, ...memberships.relations, ...edges.relations }`.
+- A string comparison and sort is by code point (`col::text COLLATE "C"`); a `uuid` column compares as text, so a value that is no UUID compares unequal instead of failing the query. A `NaN` or invalid-`Date` comparand, an empty `anyOf` and a set past `MAX_SET_VALUES` are `false`; an empty `noneOf` is `true`; `±Infinity` is bound as a `float8` literal. `anyOf` / `noneOf` render as `IN (…)` / `NOT IN (…)` lists of bound values, with the same `NULL` semantics as `= ANY` / `<> ALL`.
 - `renderListOrder(orderBy, columns, id)` is `<key> ASC|DESC NULLS LAST, …, id ASC`.
 - `distinctKey(column)` is a string column's code-point form, the key `distinct` reads.

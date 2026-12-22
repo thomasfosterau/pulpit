@@ -54,7 +54,6 @@
 
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
-import * as Eq from "effect/Equal";
 import * as Formatter from "effect/Formatter";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
@@ -64,6 +63,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { BoundBudget } from "./Budgets.ts";
 import { always, eq, never, type ListFilter } from "./Filter.ts";
+import { changesAny, isTransition } from "./internal/moderation-rules.ts";
 import { nowDate, plainRowQuery, signedIn as signedInAs } from "./internal/plain-rows.ts";
 import { ModerationState } from "./Publication.ts";
 import {
@@ -113,8 +113,7 @@ import { knownViewerOf } from "./internal/delegated-access.ts";
 export const isModerationTransition = (
   from: Option.Option<ModerationState>,
   to: ModerationState,
-): boolean =>
-  Option.match(from, { onNone: () => to === "pending", onSome: (state) => state !== to });
+): boolean => isTransition(from, to);
 
 /**
  * A leaf's moderation columns and its re-review triggers.
@@ -193,17 +192,22 @@ const carried = (event: BeforeWriteEvent, declaration: ModerationDeclaration): C
       ),
   });
 
-/** Whether the patch changes a re-review attribute from its prior value. */
-const touchesReview = (event: BeforeWriteEvent, declaration: ModerationDeclaration): boolean =>
-  Arr.some(declaration.reReviewOn, (column) =>
-    Option.match(valueOf(event.patch, column), {
-      onNone: () => false,
-      onSome: (next) =>
-        !Option.exists(event.prior, (prior) =>
-          Option.exists(valueOf(prior.state, column), (before) => Eq.equals(before, next)),
-        ),
-    }),
+/**
+ * Whether the write changes a re-review attribute. A `restoreVersion` patch is
+ * the whole restored state, so a column it leaves out is one it drops.
+ */
+const touchesReview = (event: BeforeWriteEvent, declaration: ModerationDeclaration): boolean => {
+  const before: ChainPatch = Option.match(event.prior, {
+    onNone: () => ({}),
+    onSome: ({ state }) => state,
+  });
+  const written = R.filter(event.patch, (value) => value !== undefined);
+  return changesAny(
+    declaration.reReviewOn,
+    before,
+    event.action === "restoreVersion" ? written : { ...before, ...written },
   );
+};
 
 /**
  * The moderation rules applied to one write: the patch the write should
@@ -383,7 +387,7 @@ export const reviewQueueFilter = (
   viewer: Viewer,
   policy: AccessPolicy,
   column: string = "moderationState",
-): ListFilter<never> => (Option.exists(viewer, policy.canModerate) ? eq(column, "pending") : never);
+): ListFilter => (Option.exists(viewer, policy.canModerate) ? eq(column, "pending") : never);
 
 // ── Threshold grading ─────────────────────────────────────────────────
 
@@ -627,7 +631,7 @@ export interface ReportStore<E, R> {
    * reads `reporterId`, `targetId`, `targetType` and `status`.
    */
   readonly list: (query: {
-    readonly where: ListFilter<never>;
+    readonly where: ListFilter;
     readonly limit: number;
     readonly offset: number;
     readonly total?: boolean;
@@ -809,8 +813,8 @@ export const defineReports = <Resource, E, R>(definition: {
   }) {
     const viewer = yield* knownViewerOf(definition.viewer);
     const scope = Option.match(viewer, {
-      onNone: (): ListFilter<never> => never,
-      onSome: (account): ListFilter<never> =>
+      onNone: (): ListFilter => never,
+      onSome: (account): ListFilter =>
         policy.canModerate(account) ? always : eq("reporterId", account.id),
     });
     return yield* reports.list(plainRowQuery(type, scope, request));

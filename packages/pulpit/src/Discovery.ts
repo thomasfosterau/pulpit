@@ -332,13 +332,13 @@ export interface RecentChangesOps<Resource, E, R> {
  *
  * @since 0.2.0
  */
-export interface DiscoveryDefinition<Row extends LeafRow, Resource, Following, E, R> {
+export interface DiscoveryDefinition<Row extends LeafRow, Resource, E, R> {
   /**
    * The leaf, exactly as its own operations declare it. Its `viewer` is
    * ignored: the enumeration always reads as the anonymous do. A localised
    * leaf lists one item per `(node, locale)`.
    */
-  readonly leaf: SubtypeDefinition<Row, Resource, Following, E, R>;
+  readonly leaf: SubtypeDefinition<Row, Resource, E, R>;
   /** The family's path table, for each item's canonical path. */
   readonly paths: Pick<PathStore<E, R>, "canonicalOf" | "canonicalOfMany">;
   /**
@@ -404,18 +404,15 @@ const keyOf = (
  * Within one feed key, the rows after `cursor`: a later node, or on a
  * localised leaf a later locale (`NULL` last) and then a later node.
  */
-const afterWithinKey = <Following>(
-  localised: boolean,
-  cursor: DiscoveryCursor,
-): ListFilter<Following> => {
+const afterWithinKey = (localised: boolean, cursor: DiscoveryCursor): ListFilter => {
   const laterNode = gt("id", cursor.id);
   if (!localised) return laterNode;
   return cursor.locale === undefined
-    ? and<Following>(isNull(LOCALE_COLUMN), laterNode)
-    : or<Following>(
+    ? and(isNull(LOCALE_COLUMN), laterNode)
+    : or(
         gt(LOCALE_COLUMN, cursor.locale),
         isNull(LOCALE_COLUMN),
-        and<Following>(eq(LOCALE_COLUMN, cursor.locale), laterNode),
+        and(eq(LOCALE_COLUMN, cursor.locale), laterNode),
       );
 };
 
@@ -424,17 +421,13 @@ const afterWithinKey = <Following>(
  * `NULL`s last, then on a localised leaf the locale ascending, `NULL`s
  * last, then `id` ascending).
  */
-const afterInFeed = <Following>(
-  column: string,
-  localised: boolean,
-  cursor: DiscoveryCursor,
-): ListFilter<Following> =>
+const afterInFeed = (column: string, localised: boolean, cursor: DiscoveryCursor): ListFilter =>
   Option.match(cursor.key, {
-    onNone: () => and<Following>(isNull(column), afterWithinKey(localised, cursor)),
+    onNone: () => and(isNull(column), afterWithinKey(localised, cursor)),
     onSome: (key) =>
-      or<Following>(
+      or(
         lt(column, key),
-        and<Following>(gte(column, key), lte(column, key), afterWithinKey(localised, cursor)),
+        and(gte(column, key), lte(column, key), afterWithinKey(localised, cursor)),
         isNull(column),
       ),
   });
@@ -449,8 +442,8 @@ const localeOf = (row: LeafRow): Option.Option<string> =>
  *
  * @since 0.2.0
  */
-export const defineDiscovery = <Row extends LeafRow, Resource, Following, E, R>(
-  definition: DiscoveryDefinition<Row, Resource, Following, E, R>,
+export const defineDiscovery = <Row extends LeafRow, Resource, E, R>(
+  definition: DiscoveryDefinition<Row, Resource, E, R>,
 ): DiscoveryOps<Resource, E, R> => {
   const { leaf, paths, feedColumn, project } = definition;
   const type = leaf.type;
@@ -464,10 +457,10 @@ export const defineDiscovery = <Row extends LeafRow, Resource, Following, E, R>(
     });
   // The leaf's own reads, as the anonymous get them, each with the row it maps.
   const { hooks: _hooks, ...unhooked } = leaf;
-  const anonymous = defineSubtype<Row, Read<Row, Resource>, Following, E, R>({
+  const anonymous = defineSubtype<Row, Read<Row, Resource>, E, R>({
     ...unhooked,
     viewer: Effect.succeedNone,
-    toResource: (row) => ({ row, resource: leaf.toResource(row) }),
+    toResource: (row, viewer) => ({ row, resource: leaf.toResource(row, viewer) }),
   });
 
   /** The canonical paths of one page's nodes, in one batch when the store provides it. */
@@ -549,7 +542,7 @@ export const defineDiscovery = <Row extends LeafRow, Resource, Following, E, R>(
 
   const page = (
     request: DiscoveryRequest,
-    where: ListFilter<Following>,
+    where: ListFilter,
     orderBy: ReadonlyArray<{ readonly column: string; readonly direction: "asc" | "desc" }>,
     limit: number,
   ) =>
@@ -559,8 +552,7 @@ export const defineDiscovery = <Row extends LeafRow, Resource, Following, E, R>(
         offset: 0,
         total: false,
         includeDeleted: false,
-        where:
-          request.locale === undefined ? where : and<Following>(where, localeArm([request.locale])),
+        where: request.locale === undefined ? where : and(where, localeArm([request.locale])),
         orderBy,
       })
       .pipe(Effect.catchTag("InvalidListOrder", (error) => Effect.die(error)));
@@ -621,12 +613,7 @@ export const defineDiscovery = <Row extends LeafRow, Resource, Following, E, R>(
         : runs.length > 1
           ? runs.slice(0, -1)
           : yield* Effect.map(
-              page(
-                request,
-                and<Following>(where, eq("id", read.rows[0]?.row.id ?? "")),
-                [],
-                MAX_PAGE_LIMIT,
-              ),
+              page(request, and(where, eq("id", read.rows[0]?.row.id ?? "")), [], MAX_PAGE_LIMIT),
               (whole) => byNode(whole.rows),
             );
     const canonical = yield* canonicalPaths(

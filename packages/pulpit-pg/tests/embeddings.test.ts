@@ -6,7 +6,7 @@
  * CI's `postgres:17` has no pgvector.
  */
 
-import { columnOf } from "@thomasfosterau/effect-orm-pg/VersionTree";
+import { columnOf } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import { Table } from "@thomasfosterau/effect-orm";
 import * as Arr from "effect/Array";
 import { describe, expect, it } from "vite-plus/test";

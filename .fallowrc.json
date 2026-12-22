@@ -5,6 +5,8 @@
     "packages/pulpit/src/Content.ts",
     "packages/pulpit/src/Registry.ts",
     "packages/pulpit/src/VersionChain.ts",
+    "packages/pulpit/src/Leaf.ts",
+    "packages/pulpit/src/Traits.ts",
     "packages/pulpit/src/Subtype.ts",
     "packages/pulpit/src/Publication.ts",
     "packages/pulpit/src/Cache.ts",
@@ -45,6 +47,7 @@
     "packages/pulpit-wordpress/tests/**/*.types.ts",
     "packages/pulpit-pg/src/index.ts",
     "packages/pulpit-pg/src/VersionChain.ts",
+    "packages/pulpit-pg/src/Leaf.ts",
     "packages/pulpit-pg/src/LeafStore.ts",
     "packages/pulpit-pg/src/Filter.ts",
     "packages/pulpit-pg/src/Publication.ts",
@@ -65,6 +68,10 @@
     "packages/pulpit-pg/tests/**/*.types.ts",
     "packages/pulpit-pg/tests/integration/global-setup.ts",
     "packages/pulpit-pg/vitest.integration.config.ts",
+    "packages/pulpit-media/src/index.ts",
+    "packages/pulpit-media/src/Renditions.ts",
+    "packages/pulpit-media/src/Uploads.ts",
+    "packages/pulpit-media/tests/**/*.test.ts",
     "tests/dist-consumer/src/*.ts",
     "**/vite.config.ts"
   ],
@@ -73,7 +80,8 @@
     "**/coverage/**",
     "packages/pulpit/docs/**",
     "packages/pulpit-wordpress/docs/**",
-    "packages/pulpit-pg/docs/**"
+    "packages/pulpit-pg/docs/**",
+    "packages/pulpit-media/docs/**"
   ],
   "ignoreDependencies": [
     "@types/node",
@@ -89,7 +97,7 @@
     "@changesets/changelog-github",
     "@vitest/coverage-istanbul",
     "fallow",
-    // The two workspace packages, for tests/dist-consumer. That
+    // The workspace packages, for tests/dist-consumer. That
     // package resolves them only through its tsconfig `paths` mapping to the
     // emitted `dist/*.d.ts`, so until `dist/` is built fallow reports them as
     // unlisted. Declaring them `workspace:*` there would add a `node_modules`
@@ -101,7 +109,8 @@
     // hoists no workspace package to the root), so tsc fails with TS2307.
     "@thomasfosterau/pulpit",
     "@thomasfosterau/pulpit-wordpress",
-    "@thomasfosterau/pulpit-pg"
+    "@thomasfosterau/pulpit-pg",
+    "@thomasfosterau/pulpit-media"
   ],
   "rulePacks": ["fallow-rules.json"],
   "rules": {
@@ -138,6 +147,10 @@
         "patterns": ["packages/pulpit-pg/**"]
       },
       {
+        "name": "pulpit-media",
+        "patterns": ["packages/pulpit-media/**"]
+      },
+      {
         "name": "dist-consumer",
         "patterns": ["tests/dist-consumer/**"]
       }
@@ -160,8 +173,12 @@
         "allow": ["pulpit"]
       },
       {
+        "from": "pulpit-media",
+        "allow": ["pulpit"]
+      },
+      {
         "from": "dist-consumer",
-        "allow": ["pulpit", "pulpit-wordpress", "pulpit-pg"]
+        "allow": ["pulpit", "pulpit-wordpress", "pulpit-pg", "pulpit-media"]
       }
     ]
   },

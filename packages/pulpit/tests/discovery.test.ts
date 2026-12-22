@@ -61,7 +61,6 @@ import {
   makeInMemoryLeafStore,
   makeInMemoryPathStore,
   makeInMemoryPublication,
-  type InMemoryFollowing,
 } from "../src/testing.ts";
 import type { ChainState, WriteAction } from "../src/VersionChain.ts";
 import { follower, gardeneriaPolicy, member, NOW } from "./fixtures.ts";
@@ -112,7 +111,7 @@ const fixture = (options: {
   const publication = makeInMemoryPublication({ chain, leaves: heads, now: NOW });
   const paths = makeInMemoryPathStore();
   let viewer: Viewer = as(member);
-  const base: SubtypeDefinition<LeafRow, Resource, InMemoryFollowing, never, never> = {
+  const base: SubtypeDefinition<LeafRow, Resource, never, never> = {
     type,
     access: ownedAccess({ draft: true, moderation: true }),
     chain,
@@ -631,7 +630,7 @@ describe("a localised leaf", () => {
     });
     const publication = makeInMemoryPublication({ chain, leaves: heads, now: NOW });
     const paths = makeInMemoryPathStore();
-    const leaf: SubtypeDefinition<LeafRow, Resource, InMemoryFollowing, never, never> = {
+    const leaf: SubtypeDefinition<LeafRow, Resource, never, never> = {
       type: "posts",
       access: ownedAccess({ draft: true }),
       chain,
@@ -643,7 +642,7 @@ describe("a localised leaf", () => {
       locales: defineLocaleLevel({ columns: ["title"] }),
       publication: { live: publication.live, facts: publication.facts },
     };
-    const ops: SubtypeOps<Resource, never, never, InMemoryFollowing> = defineSubtype(leaf);
+    const ops: SubtypeOps<Resource, never, never> = defineSubtype(leaf);
     const publish = (id: string, when: Option.Option<Date> = Option.none()) =>
       Effect.flatMap(Effect.fromOption(ops.publication), (live) =>
         live.publish(

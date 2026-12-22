@@ -96,6 +96,7 @@ import {
   eq,
   gt,
   isIn,
+  isNever,
   isNull,
   lt,
   lte,
@@ -104,6 +105,7 @@ import {
   never,
   or,
   type ListFilter,
+  type MemberSet,
 } from "./Filter.ts";
 import { renameColumns } from "./internal/filter-columns.ts";
 import { knownViewer, knownViewerOf } from "./internal/delegated-access.ts";
@@ -283,15 +285,14 @@ export type EdgeEnds<E, R> = { readonly [alias: string]: EdgeEnd<E, R> };
 export const endpointColumn = (alias: string, column: string): string => `${alias}.${column}`;
 
 /** Every column of `filter` rewritten to name the node at end `alias`. */
-const qualify = <Following>(alias: string, filter: ListFilter<Following>): ListFilter<Following> =>
+const qualify = (alias: string, filter: ListFilter): ListFilter =>
   renameColumns(filter, (column) => endpointColumn(alias, column));
 
 /** A live node: its head is a `create` or an `update`, never a tombstone. */
 const isLive = (row: LeafRow): boolean => row.action === "create" || row.action === "update";
 
 /** {@link isLive} as a list filter over one view's columns. */
-const liveFilter = <Following>(): ListFilter<Following> =>
-  or<Following>(eq("action", "create"), eq("action", "update"));
+const liveFilter = (): ListFilter => or(eq("action", "create"), eq("action", "update"));
 
 /**
  * Whether the viewer may read the node at one end (`EDGE-001`): it exists,
@@ -313,7 +314,7 @@ export const canViewEndpoint = <E, R>(
   end: EdgeEnd<E, R>,
   viewer: Viewer,
   policy: AccessPolicy,
-  followers: FollowerSeam<unknown, E, R>,
+  followers: FollowerSeam<E, R>,
   node: Option.Option<LeafRow>,
 ): Effect.Effect<boolean, E, R> => {
   if (Option.isNone(node)) return Effect.succeed(false);
@@ -340,21 +341,21 @@ export const canViewEndpoint = <E, R>(
  *
  * @since 0.1.0
  */
-export const endpointFilter = <Following, E, R>(
+export const endpointFilter = <E, R>(
   ends: EdgeEnds<E, R>,
   viewer: Viewer,
   policy: AccessPolicy,
-  followers: FollowerSeam<Following, unknown, unknown>,
-): ListFilter<Following> => {
+  followers: FollowerSeam<unknown, unknown>,
+): ListFilter => {
   const scope = readScopeFor(viewer, policy, followers);
   const lifecycle = Option.exists(knownViewer(viewer), policy.canViewDeleted)
     ? always
-    : liveFilter<Following>();
-  return and<Following>(
+    : liveFilter();
+  return and(
     ...R.toEntries(ends).map(([alias, end]) =>
       qualify(
         alias,
-        and<Following>(
+        and(
           lifecycle,
           end.access.kind === "owned"
             ? ownedListFilter(end.access, end.nodes.columns, scope)
@@ -366,8 +367,8 @@ export const endpointFilter = <Following, E, R>(
 };
 
 /** Every end's node is live, over the columns {@link endpointColumn} names: the cardinality count's other arm. */
-const liveEndsFilter = <Following, E, R>(ends: EdgeEnds<E, R>): ListFilter<Following> =>
-  and<Following>(...R.toEntries(ends).map(([alias]) => qualify(alias, liveFilter<Following>())));
+const liveEndsFilter = <E, R>(ends: EdgeEnds<E, R>): ListFilter =>
+  and(...R.toEntries(ends).map(([alias]) => qualify(alias, liveFilter())));
 
 // ── The write gate ────────────────────────────────────────────────────
 
@@ -456,7 +457,7 @@ export interface EdgeRow {
  *
  * @since 0.1.0
  */
-export interface EdgeStore<Row extends EdgeRow, Following, E, R> {
+export interface EdgeStore<Row extends EdgeRow, E, R> {
   /** One edge by id, or none (`LIMIT 1`). */
   readonly get: (id: string) => Effect.Effect<Option.Option<Row>, E, R>;
   /**
@@ -471,7 +472,7 @@ export interface EdgeStore<Row extends EdgeRow, Following, E, R> {
    * `total: false`, the store reads one extra row and reports `more` instead.
    */
   readonly list: (query: {
-    readonly where: ListFilter<Following>;
+    readonly where: ListFilter;
     readonly limit: number;
     readonly offset: number;
     readonly total?: boolean;
@@ -491,7 +492,7 @@ export interface EdgeStore<Row extends EdgeRow, Following, E, R> {
   readonly countAt: (query: {
     readonly column: string;
     readonly nodeId: string;
-    readonly where: ListFilter<Following>;
+    readonly where: ListFilter;
   }) => Effect.Effect<number, E, R>;
   /** The id of the stored edge `values` would collide with on the family's unique key, or none (always none without one). */
   readonly existing: (values: EdgeValues) => Effect.Effect<Option.Option<string>, E, R>;
@@ -509,10 +510,10 @@ export interface EdgeStore<Row extends EdgeRow, Following, E, R> {
   /**
    * The node ids at `column` of the stored edges whose `otherColumn` is one
    * of `ids` and that satisfy `where`, over the same joins as
-   * {@link EdgeStore.list}, as the follower seam's `Following`:
-   * the subquery `SELECT e.<column> FROM <edge> e JOIN <each end's view> …
-   * WHERE e.<otherColumn> = ANY($ids) AND <where>` in SQL, never a
-   * materialised array, and the set itself in memory. `ids` is never empty
+   * {@link EdgeStore.list}, as a list filter's `MemberSet`: in SQL the
+   * relation `SELECT e.<column> FROM <edge> e JOIN <each end's view> …
+   * WHERE e.<otherColumn> = ANY($ids) AND <where>`, never a materialised
+   * array, and the ids themselves in memory. `ids` is never empty
    * and never longer than `MAX_SET_VALUES`: {@link EdgeOps.memberFilter}
    * answers `never` (and {@link EdgeOps.nonMemberFilter} `always`) without asking.
    */
@@ -520,8 +521,8 @@ export interface EdgeStore<Row extends EdgeRow, Following, E, R> {
     readonly column: string;
     readonly otherColumn: string;
     readonly ids: ReadonlyArray<string>;
-    readonly where: ListFilter<Following>;
-  }) => Effect.Effect<Following, E, R>;
+    readonly where: ListFilter;
+  }) => Effect.Effect<MemberSet, E, R>;
   /**
    * How many stored edges hold each of `ids` in `column` and satisfy
    * `where`, over the same joins as {@link EdgeStore.list}: one
@@ -534,7 +535,7 @@ export interface EdgeStore<Row extends EdgeRow, Following, E, R> {
   readonly countBy: (query: {
     readonly column: string;
     readonly ids: ReadonlyArray<string>;
-    readonly where: ListFilter<Following>;
+    readonly where: ListFilter;
   }) => Effect.Effect<HashMap.HashMap<string, number>, E, R>;
 }
 
@@ -546,19 +547,19 @@ export interface EdgeStore<Row extends EdgeRow, Following, E, R> {
  *
  * @since 0.1.0
  */
-export interface EdgeDefinition<Create, Row extends EdgeRow, Resource, Following, E, R> {
+export interface EdgeDefinition<Create, Row extends EdgeRow, Resource, E, R> {
   /** The family's JSON:API wire type: names spans and tags `EdgeNotFound`. */
   readonly type: string;
   /** The family's ends by alias; each node must be readable for its edge to be. */
   readonly ends: EdgeEnds<E, R>;
   /** The edge table. */
-  readonly edges: EdgeStore<Row, Following, E, R>;
+  readonly edges: EdgeStore<Row, E, R>;
   /** The request's viewer (effect-auth's session context). */
   readonly viewer: Effect.Effect<Viewer, never, R>;
   /** The application's role axes. */
   readonly policy: AccessPolicy;
   /** The follower seam the owned ends read; `nobodyFollows` when the runtime provides none. */
-  readonly followers: FollowerSeam<Following, E, R>;
+  readonly followers: FollowerSeam<E, R>;
   /** The edge's column values from the create input; each end's column must hold its node id. */
   readonly values: (input: Create) => EdgeValues;
   /** Shape a stored edge into the resource. */
@@ -634,7 +635,7 @@ export class InvalidValidity extends Schema.TaggedError<
  * import { evaluate } from "@thomasfosterau/pulpit/Filter";
  *
  * const filter = validAt({ from: "validFrom", to: "validTo" }, new Date("2020-06-01"));
- * const context = { now: new Date(0), contains: () => false };
+ * const context = { now: new Date(0) };
  * const row = { validFrom: new Date("2020-01-01"), validTo: null };
  * strictEqual(evaluate(filter, row, context), true);
  * strictEqual(evaluate(filter, { ...row, validTo: new Date("2020-03-01") }, context), false);
@@ -642,13 +643,10 @@ export class InvalidValidity extends Schema.TaggedError<
  *
  * @since 0.1.0
  */
-export const validAt = <Following = never>(
-  validity: EdgeValidity,
-  at: Date,
-): ListFilter<Following> =>
-  and<Following>(
-    or<Following>(isNull(validity.from), lte(validity.from, at)),
-    or<Following>(isNull(validity.to), gt(validity.to, at)),
+export const validAt = (validity: EdgeValidity, at: Date): ListFilter =>
+  and(
+    or(isNull(validity.from), lte(validity.from, at)),
+    or(isNull(validity.to), gt(validity.to, at)),
   );
 
 /**
@@ -656,19 +654,19 @@ export const validAt = <Following = never>(
  * open): `NULL`-or-before `to` on the `from` column, and `NULL`-or-after
  * `from` on the `to` column.
  */
-const overlapping = <Following>(
+const overlapping = (
   validity: EdgeValidity,
   from: Option.Option<Date>,
   to: Option.Option<Date>,
-): ListFilter<Following> =>
-  and<Following>(
+): ListFilter =>
+  and(
     Option.match(to, {
-      onNone: (): ListFilter<Following> => always,
-      onSome: (end) => or<Following>(isNull(validity.from), lt(validity.from, end)),
+      onNone: (): ListFilter => always,
+      onSome: (end) => or(isNull(validity.from), lt(validity.from, end)),
     }),
     Option.match(from, {
-      onNone: (): ListFilter<Following> => always,
-      onSome: (start) => or<Following>(isNull(validity.to), gt(validity.to, start)),
+      onNone: (): ListFilter => always,
+      onSome: (start) => or(isNull(validity.to), gt(validity.to, start)),
     }),
   );
 
@@ -696,7 +694,7 @@ export interface EdgeListRequest {
   /** Omit the exact total and report `more` instead. */
   readonly total?: boolean;
   /** The family's predicate over edge columns (and {@link endpointColumn}s), or `always`. */
-  readonly where: ListFilter<never>;
+  readonly where: ListFilter;
 }
 
 /**
@@ -715,7 +713,7 @@ export interface EdgeWrite {
  *
  * @since 0.1.0
  */
-export interface EdgeOps<Create, Resource, E, R, Following = never> {
+export interface EdgeOps<Create, Resource, E, R> {
   /**
    * One page of the edges the viewer may read, with the unpaged total as the
    * store reports it by default, or `more` with `total: false` (`EDGE-001`:
@@ -795,8 +793,8 @@ export interface EdgeOps<Create, Resource, E, R, Following = never> {
    * read count (`EDGE-001`, the same `endpointFilter` as {@link list}): an
    * edge with a hidden end, or a tombstoned end below the view-deleted
    * rung, never makes a row a member, so a hidden term's edges are never
-   * confirmed. The filter is the store's `members` subquery under
-   * `./Filter`'s `in` node, so a `NULL` id is never a member.
+   * confirmed. The filter is `./Filter`'s `isIn` over the store's
+   * `members` set, so a `NULL` id is never a member.
    *
    * `end` names the member end by alias, and the family's one other end is
    * the end `otherIds` name. Fails closed, as `never`, without reading the
@@ -807,12 +805,11 @@ export interface EdgeOps<Create, Resource, E, R, Following = never> {
   readonly memberFilter: (
     end: string,
     otherIds: ReadonlyArray<string>,
-  ) => Effect.Effect<ListFilter<Following>, E, R>;
+  ) => Effect.Effect<ListFilter, E, R>;
   /**
    * Edge non-membership as a list filter for the leaf at `end`:
-   * the complement of {@link EdgeOps.memberFilter} over the same store
-   * `members` subquery, `(id IS NULL OR id NOT IN (…))` under `./Filter`'s
-   * `notIn` node, so `?categories_exclude=1,2` lists the posts holding no
+   * the complement of {@link EdgeOps.memberFilter} over the same
+   * `members` set, `./Filter`'s `isNotIn` (`(id IS NULL OR id NOT IN (…))`), so `?categories_exclude=1,2` lists the posts holding no
    * readable `post_category` edge to those terms. The member set and this
    * filter partition the rows a leaf's `list` reads.
    *
@@ -828,7 +825,7 @@ export interface EdgeOps<Create, Resource, E, R, Following = never> {
   readonly nonMemberFilter: (
     end: string,
     otherIds: ReadonlyArray<string>,
-  ) => Effect.Effect<ListFilter<Following>, E, R>;
+  ) => Effect.Effect<ListFilter, E, R>;
   /**
    * The number of edges the viewer can read at each node of `ids` at end
    * `end`, in one grouped store read: a taxonomy term's post
@@ -848,7 +845,7 @@ export interface EdgeOps<Create, Resource, E, R, Following = never> {
   readonly countBy: (
     end: string,
     ids: ReadonlyArray<string>,
-    where?: ListFilter<never>,
+    where?: ListFilter,
   ) => Effect.Effect<HashMap.HashMap<string, number>, E, R>;
 }
 
@@ -889,9 +886,9 @@ const byNodeId = Order.mapInput(Order.String, (at: { readonly nodeId: string }) 
  *
  * @since 0.1.0
  */
-export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, Following, E, R>(
-  definition: EdgeDefinition<Create, Row, Resource, Following, E, R>,
-): EdgeOps<Create, Resource, E, R, Following> => {
+export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, E, R>(
+  definition: EdgeDefinition<Create, Row, Resource, E, R>,
+): EdgeOps<Create, Resource, E, R> => {
   const { type, ends, edges, policy, followers, toResource } = definition;
   validateEnds(type, ends);
   const validity = Option.fromUndefinedOr(definition.validity);
@@ -964,7 +961,7 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, Following, 
    * holds that `counted` admits: those the viewer can read, every end live.
    */
   const withinLimit =
-    (counted: ListFilter<Following>) =>
+    (counted: ListFilter) =>
     (at: { readonly alias: string; readonly end: EdgeEnd<E, R>; readonly nodeId: string }) =>
       Option.match(Option.fromNullishOr(at.end.maxEdges), {
         onNone: () => Effect.void,
@@ -982,7 +979,7 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, Following, 
 
   const list = Effect.fn(`${type}.list`)(function* (request: EdgeListRequest) {
     const viewer = yield* knownViewerOf(definition.viewer);
-    const where = and<Following>(endpointFilter(ends, viewer, policy, followers), request.where);
+    const where = and(endpointFilter(ends, viewer, policy, followers), request.where);
     const page = yield* edges.list({ where, ...pageWindow(request) });
     return { ...page, rows: Arr.map(page.rows, toResource) };
   });
@@ -1050,12 +1047,12 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, Following, 
     // bounded ends cannot deadlock two creates naming the pair both ways.
     // Only edges the viewer can read with every end live count (//): a hidden edge must not shape the answer.
     // With an interval, only the edges valid at the same time count.
-    const counted = and<Following>(
+    const counted = and(
       endpointFilter(ends, viewer, policy, followers),
-      liveEndsFilter<Following, E, R>(ends),
+      liveEndsFilter<E, R>(ends),
       Option.match(Option.all([validity, interval]), {
-        onNone: (): ListFilter<Following> => always,
-        onSome: ([columns, [from, to]]) => overlapping<Following>(columns, from, to),
+        onNone: (): ListFilter => always,
+        onSome: ([columns, [from, to]]) => overlapping(columns, from, to),
       }),
     );
     yield* Effect.forEach(Arr.sort(nodes, byNodeId), withinLimit(counted), {
@@ -1117,18 +1114,18 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, Following, 
     const others = endEntries.filter(([alias]) => alias !== end);
     const [other] = others;
     if (Option.isNone(member) || other === undefined || others.length !== 1) {
-      return Option.none<Following>();
+      return Option.none();
     }
     const otherColumn = other[1].column;
     const named = anyOf(otherColumn, otherIds);
     // No ids, or past MAX_SET_VALUES: `anyOf` is `never`.
-    if (named.kind === "never") return Option.none<Following>();
+    if (isNever(named)) return Option.none();
     const viewer = yield* knownViewerOf(definition.viewer);
     const following = yield* edges.members({
       column: member.value.column,
       otherColumn,
       ids: otherIds,
-      where: and<Following>(endpointFilter(ends, viewer, policy, followers), named),
+      where: and(endpointFilter(ends, viewer, policy, followers), named),
     });
     return Option.some(following);
   });
@@ -1136,8 +1133,8 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, Following, 
   /** A membership filter traced as `${type}.<name>`: `whenNone` for no set, `wrap` over the readable members. */
   const membershipFilter = (
     name: string,
-    whenNone: ListFilter<Following>,
-    wrap: (set: Following) => ListFilter<Following>,
+    whenNone: ListFilter,
+    wrap: (set: MemberSet) => ListFilter,
   ) =>
     Effect.fn(`${type}.${name}`)(function* (end: string, otherIds: ReadonlyArray<string>) {
       const following = yield* readableMembers(end, otherIds);
@@ -1151,7 +1148,7 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, Following, 
   const countBy = Effect.fn(`${type}.countBy`)(function* (
     end: string,
     ids: ReadonlyArray<string>,
-    where: ListFilter<never> = always,
+    where: ListFilter = always,
   ) {
     const wanted = Arr.dedupe(ids);
     const zero = HashMap.fromIterable(Arr.map(wanted, (id) => [id, 0] as const));
@@ -1168,7 +1165,7 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, Following, 
     const counts = yield* edges.countBy({
       column: counted.value.column,
       ids: wanted,
-      where: and<Following>(endpointFilter(ends, viewer, policy, followers), where),
+      where: and(endpointFilter(ends, viewer, policy, followers), where),
     });
     return HashMap.union(
       zero,

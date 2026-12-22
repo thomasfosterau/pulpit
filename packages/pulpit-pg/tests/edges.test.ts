@@ -4,7 +4,7 @@
  * `database/edges.test.ts`.
  */
 
-import { VersionTreeError } from "@thomasfosterau/effect-orm-pg/VersionTree";
+import { VersionTreeError } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import { describe, expect, it } from "vite-plus/test";
 import { makeEdgeStore } from "../src/Edges.ts";
 import { Db, owners, relations, tables, views } from "./fixtures/tree.ts";

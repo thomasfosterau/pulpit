@@ -62,8 +62,9 @@ import { Cacheability, OwnedAccess } from "@thomasfosterau/effect-auth";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
-import * as Schema from "effect/Schema";
+import type * as Schema from "effect/Schema";
 import { always, and, gt, lte, notPublished, published, type ListFilter } from "./Filter.ts";
+import { ModerationState as States } from "./internal/moderation-rules.ts";
 
 /**
  * A moderated family's review state (`PUB-005`): only `approved` is
@@ -73,7 +74,8 @@ import { always, and, gt, lte, notPublished, published, type ListFilter } from "
  *
  * @since 0.1.0
  */
-export const ModerationState = Schema.Literals(["pending", "approved", "rejected"]);
+export const ModerationState: Schema.Literals<readonly ["pending", "approved", "rejected"]> =
+  States;
 /**
  * The {@link ModerationState} literal union: `"pending" | "approved" | "rejected"`.
  *
@@ -104,12 +106,9 @@ export const isNotPublishedAt = (publishedAt: Option.Option<Date>, now: Date): b
  *
  * @since 0.1.0
  */
-export const publishedFilter = <Following = never>(
-  column: string,
-  wanted: Option.Option<boolean>,
-): ListFilter<Following> =>
+export const publishedFilter = (column: string, wanted: Option.Option<boolean>): ListFilter =>
   Option.match(wanted, {
-    onNone: (): ListFilter<Following> => always,
+    onNone: (): ListFilter => always,
     onSome: (isWanted) => (isWanted ? published(column) : notPublished(column)),
   });
 
@@ -132,18 +131,18 @@ export const publishedFilter = <Following = never>(
  * import { duePublications } from "@thomasfosterau/pulpit/Publication";
  *
  * const due = duePublications(new Date("2026-10-22T00:00:00Z"), new Date("2026-10-22T01:00:00Z"));
- * const context = { now: new Date("2026-10-22T01:00:00Z"), contains: () => false };
+ * const context = { now: new Date("2026-10-22T01:00:00Z") };
  * strictEqual(evaluate(due, { publishedAt: new Date("2026-10-22T00:30:00Z") }, context), true);
  * strictEqual(evaluate(due, { publishedAt: new Date("2026-10-22T00:00:00Z") }, context), false);
  * ```
  *
  * @since 0.1.0
  */
-export const duePublications = <Following = never>(
+export const duePublications = (
   since: Date,
   now: Date,
   column: string = "publishedAt",
-): ListFilter<Following> => and<Following>(gt(column, since), lte(column, now));
+): ListFilter => and(gt(column, since), lte(column, now));
 
 /**
  * A family's cache posture: which absent axes are refusals.

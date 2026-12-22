@@ -1,8 +1,8 @@
 /**
  * The fixture tree every suite shares: one branch with a plain leaf
  * (`notes`: the columns the kernel's `versionChainConformance` writes, and a
- * keyed `locale` level), a sibling leaf (`links`) whose nodes a `notes` port
- * must never touch, and an owned leaf (`posts`: the owned access axes and
+ * keyed `locale` level), a sibling leaf (`links`, with a stable `listId`) whose
+ * nodes a `notes` port must never touch, and an owned leaf (`posts`: the owned access axes and
  * one column of every orderable type, for the leaf store's filter and
  * order). Its tables live in the `pulpit_test` schema, the identity table
  * carries a `slug` extra, the root version table records `proposedBy` and
@@ -11,7 +11,8 @@
  */
 
 import { Client, Database, Expr, Table } from "@thomasfosterau/effect-orm";
-import { Column, Extensions, PgSchema, Trigger, VersionTree } from "@thomasfosterau/effect-orm-pg";
+import { Column, Extensions, PgSchema, Trigger } from "@thomasfosterau/effect-orm-pg";
+import { VersionTree } from "@thomasfosterau/effect-orm-domain";
 import { makeCollectionTable } from "@thomasfosterau/pulpit-pg/Collections";
 import { makeDocumentTable } from "@thomasfosterau/pulpit-pg/Documents";
 import { makeEdgeTable } from "@thomasfosterau/pulpit-pg/Edges";
@@ -24,7 +25,9 @@ import { makeProposalTable } from "@thomasfosterau/pulpit-pg/Proposals";
 import { makeReactionTable } from "@thomasfosterau/pulpit-pg/Reactions";
 import { makeReportTable } from "@thomasfosterau/pulpit-pg/Reports";
 import { makeRelationshipTable } from "@thomasfosterau/pulpit-pg/Social";
+import { tableRelation, type FilterRelations } from "@thomasfosterau/pulpit-pg/Filter";
 import * as Schema from "effect/Schema";
+import * as Typed from "./typed.ts";
 
 /** A `timestamp with time zone` decoded as a `Date`, as the kernel reads one. */
 const timestamptz = () => Column.custom("timestamp with time zone", Schema.Date);
@@ -63,6 +66,7 @@ export const tables = VersionTree.tables(tree, {
     },
     pointers: ["live"],
   },
+  levels: { links: { stableColumns: { listId: Column.text().nullable().named("list_id") } } },
 });
 
 export const views = VersionTree.views(tree, tables, {
@@ -213,8 +217,8 @@ const raceSwitch = schema.triggerFunction(
 END`,
   { dependsOn: [race] },
 );
-const raceOn = (table: Table.AnyTable) =>
-  Trigger.make(`${Table.getName(table)}_race`, {
+const raceOn = (table: Table.AnyTable, prefix = "") =>
+  Trigger.make(`${prefix}${Table.getName(table)}_race`, {
     table,
     timing: "BEFORE",
     events: ["INSERT"],
@@ -228,6 +232,7 @@ export const fixtureDatabase = Database.make(
   // `digest`, which the document tables' generated hash reads.
   Extensions.pgcrypto,
   VersionTree.group(tables, views),
+  Typed.group,
   VersionTree.group(plainTables, plainViews),
   plainOwnersFamily,
   pathsFamily,
@@ -251,7 +256,15 @@ export const fixtureDatabase = Database.make(
   raceSwitch,
   raceOn(tables.root.identity),
   raceOn(tables.root.version),
+  raceOn(Typed.stored.tables.root.identity, "typed_"),
+  raceOn(Typed.stored.tables.root.version, "typed_"),
 );
 
 /** The suites' database client. */
 export class Db extends Client.Service<Db>()("pulpit-pg/test/Db", [fixtureDatabase]) {}
+
+/** The follower and membership sets the read-scope tests name, over the two tables above. */
+export const seamRelations: FilterRelations = {
+  follows: tableRelation(follows, "ownerId"),
+  groupMembers: tableRelation(groupMembers, "groupId"),
+};

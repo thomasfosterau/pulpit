@@ -3,7 +3,7 @@
  *
  * @copyright Thomas Foster
  *
- * The kernel's `VersionChain` port over effect-orm-pg's `VersionChain`: one
+ * The kernel's `VersionChain` port over effect-orm-domain's `VersionChain`: one
  * port per leaf of an application's tree, written straight over the tables
  * `VersionTree.tables` derives from it.
  *
@@ -22,15 +22,15 @@
  * @since 0.0.0
  */
 
-import { and, eq } from "@thomasfosterau/effect-orm/Expr";
 import * as Table from "@thomasfosterau/effect-orm/Table";
-import * as Pg from "@thomasfosterau/effect-orm-pg/VersionChain";
-import { columnOf, type AnyTables, type Tree } from "@thomasfosterau/effect-orm-pg/VersionTree";
+import * as Pg from "@thomasfosterau/effect-orm-domain/VersionChain";
+import type { AnyTables, Tree } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import type { VersionChain } from "@thomasfosterau/pulpit/VersionChain";
 import * as Effect from "effect/Effect";
 import * as R from "effect/Record";
 import type { ClientKey } from "./internal/client.ts";
 import { fromLeafChain, type ErasedLeafChain } from "./internal/leaf-chain.ts";
+import { purgeNode } from "./internal/purge.ts";
 import { versionMetadataReader } from "./internal/version-metadata.ts";
 
 /**
@@ -53,7 +53,7 @@ export type VersionChains<Leaf extends string, I> = {
 };
 
 /**
- * Bind the kernel's `VersionChain` port to every leaf of a tree: effect-orm's
+ * Bind the kernel's `VersionChain` port to every leaf of a tree: effect-orm-domain's
  * `VersionChain.make` over the same `{ tree, tables, client }`, each leaf's
  * chain mapped onto the port.
  *
@@ -67,6 +67,9 @@ export type VersionChains<Leaf extends string, I> = {
  * - `actorId` is the root version row's actor; `locales` the leaf's keyed
  *   level (`keyed: { name: "locale", … }` in the tree), which `getVersion`
  *   returns as `locales`, omitting the key for a version that carries none.
+ * - `stable` is the stable columns of the leaf's path (`stableColumns` in
+ *   `VersionTree.tables`' `levels`), written once by `create`; the leaf's
+ *   view reads them beside its versioned columns.
  * - `proposedBy` is the root version row's `proposedBy` extra: declare it in
  *   `VersionTree.tables`' `root.versionColumns` to accept proposals. An
  *   update that carries one over a tree without that column dies, rather
@@ -75,14 +78,15 @@ export type VersionChains<Leaf extends string, I> = {
  *   cascades through every level of its chain; a no-op for an unknown id or
  *   another leaf's node.
  *
- * Throws effect-orm's `VersionTreeError` at module load when the tables
+ * Throws effect-orm-domain's `VersionTreeError` at module load when the tables
  * were not built from the tree.
  *
  * @example
  * ```ts
  * import { deepStrictEqual } from "node:assert";
  * import { Client, Database } from "@thomasfosterau/effect-orm";
- * import { Column, PgSchema, VersionTree } from "@thomasfosterau/effect-orm-pg";
+ * import { Column, PgSchema } from "@thomasfosterau/effect-orm-pg";
+ * import { VersionTree } from "@thomasfosterau/effect-orm-domain";
  * import { makeVersionChains } from "@thomasfosterau/pulpit-pg/VersionChain";
  * import { defineVersionChain } from "@thomasfosterau/pulpit/VersionChain";
  * import * as Option from "effect/Option";
@@ -119,19 +123,13 @@ export const makeVersionChains = <S, I>(config: {
   const chains = Pg.make(config);
   type Chains = typeof chains;
   const { client, tables } = config;
-  const identity = tables.root.identity;
-  const identityId = columnOf(identity, "id");
-  const identityType = columnOf(identity, "type");
   const versionColumns = Table.getColumns(tables.root.version);
   const recordsProposedBy = R.has(versionColumns, "proposedBy");
   const recordsChangeNote = R.has(versionColumns, "changeNote");
   const recordsMinor = R.has(versionColumns, "minor");
 
   const purge = (leaf: string) =>
-    Effect.fn(`${leaf}.purge`)(function* (id: string) {
-      const db = yield* client;
-      yield* db.deleteFrom(identity).where(and(eq(identityId, id), eq(identityType, leaf)));
-    });
+    Effect.fn(`${leaf}.purge`)(purgeNode({ level: leaf, tables, client }));
 
   // SAFETY: the kernel's state is untyped by design (a leaf's `Resource`
   // schema validates it above the port), so each typed leaf chain is read as
@@ -140,7 +138,7 @@ export const makeVersionChains = <S, I>(config: {
   const erased = chains as unknown as Readonly<Record<string, ErasedLeafChain<I>>>;
   const ports = R.map(erased, (chain, leaf) =>
     fromLeafChain(
-      { ...chain, metadata: versionMetadataReader({ type: leaf, tables, client }) },
+      { ...chain, metadata: versionMetadataReader({ type: leaf, level: leaf, tables, client }) },
       {
         type: leaf,
         purge: purge(leaf),

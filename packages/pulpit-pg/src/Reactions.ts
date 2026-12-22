@@ -41,7 +41,8 @@ import { identityId, timestamptz } from "./internal/tree.ts";
  * ```ts
  * import { strictEqual } from "node:assert";
  * import { Table } from "@thomasfosterau/effect-orm";
- * import { Column, PgSchema, VersionTree } from "@thomasfosterau/effect-orm-pg";
+ * import { Column, PgSchema } from "@thomasfosterau/effect-orm-pg";
+ * import { VersionTree } from "@thomasfosterau/effect-orm-domain";
  * import { makeReactionTable } from "@thomasfosterau/pulpit-pg/Reactions";
  *
  * const tree = VersionTree.define({ post: { leaf: { title: Column.text().nullable() } } });

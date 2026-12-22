@@ -1,0 +1,77 @@
+{
+  "name": "@thomasfosterau/pulpit-media",
+  "version": "0.0.0",
+  "description": "Image uploads and renditions for @thomasfosterau/pulpit, on @thomasfosterau/effect-media: metadata extraction, location stripping and responsive variants.",
+  "keywords": [
+    "cms",
+    "effect",
+    "exif",
+    "headless-cms",
+    "image-processing",
+    "responsive-images",
+    "typescript"
+  ],
+  "homepage": "https://github.com/thomasfosterau/pulpit/tree/trunk/packages/pulpit-media#readme",
+  "bugs": {
+    "url": "https://github.com/thomasfosterau/pulpit/issues"
+  },
+  "license": "MIT",
+  "author": "Thomas Foster <me@thomasfoster.au>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/thomasfosterau/pulpit.git",
+    "directory": "packages/pulpit-media"
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.ts",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE.md"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./Renditions": "./src/Renditions.ts",
+    "./Uploads": "./src/Uploads.ts"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./Renditions": {
+        "types": "./dist/Renditions.d.ts",
+        "default": "./dist/Renditions.js"
+      },
+      "./Uploads": {
+        "types": "./dist/Uploads.d.ts",
+        "default": "./dist/Uploads.js"
+      }
+    },
+    "access": "public"
+  },
+  "devDependencies": {
+    "@effect/docgen": "catalog:",
+    "@effect/language-service": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@thomasfosterau/effect-media": "catalog:",
+    "@thomasfosterau/effect-media-wasm": "catalog:",
+    "@thomasfosterau/pulpit": "workspace:*",
+    "@types/node": "catalog:",
+    "@vitest/coverage-istanbul": "catalog:",
+    "effect": "catalog:",
+    "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "@thomasfosterau/effect-media": "catalog:peers",
+    "@thomasfosterau/pulpit": "workspace:^",
+    "effect": "catalog:peers"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

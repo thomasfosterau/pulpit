@@ -115,6 +115,8 @@ import type { Visibility } from "./Content.ts";
 import { EDITORIAL_COLUMNS, editorialViolation, type EditorialFacet } from "./Editorial.ts";
 import {
   always,
+  isAlways,
+  MAX_SET_VALUES,
   and,
   anyOf,
   eq,
@@ -123,12 +125,15 @@ import {
   LOCALE_COLUMN,
   ne,
   never,
+  noMembers,
   or,
   type ListFilter,
+  type MemberSet,
 } from "./Filter.ts";
 import { byCodePoint } from "./internal/list-order.ts";
 import { knownViewer, knownViewerOf, readScopeDelegated } from "./internal/delegated-access.ts";
 import { canViewOwnedRow, declaresColumns, ownedFacts } from "./internal/owned-columns.ts";
+import { canonicalTag, localeChain, tagViolation } from "./internal/locale-tags.ts";
 import { qOf } from "./internal/qvalue.ts";
 import {
   canViewReferenceRow,
@@ -291,8 +296,8 @@ export const viewerFromGuards = <Id, User extends ViewerAccount, Rung extends st
 /**
  * The follower seam — the `followers` visibility state's one external fact.
  * `isFollower` answers one row's question from approved follows only;
- * `following` answers a list's, as whatever the list filter's `in` node takes
- * (a subquery in SQL). A pending follow request answers false and is absent
+ * `following` answers a list's, as the set `./Filter`'s `isIn` tests (a
+ * subquery in SQL). A pending follow request answers false and is absent
  * from the set, so it opens no row (`PUB-009`).
  *
  * It is also the **audience seam**: the optional `isMember` /
@@ -304,14 +309,14 @@ export const viewerFromGuards = <Id, User extends ViewerAccount, Rung extends st
  *
  * @since 0.1.0
  */
-export interface FollowerSeam<Following, E, R> {
+export interface FollowerSeam<E, R> {
   /** Whether `followerId` has an approved follow of `ownerId`: the single-row question. */
   readonly isFollower: (followerId: string, ownerId: string) => Effect.Effect<boolean, E, R>;
   /**
-   * The owners `followerId` has approved follows of, as the list filter's
-   * `in` set (a subquery in SQL, never a materialised array).
+   * The owners `followerId` has approved follows of, for `./Filter`'s `isIn`
+   * (a subquery in SQL, never a materialised array).
    */
-  readonly following: (followerId: string) => Following;
+  readonly following: (followerId: string) => MemberSet;
   /**
    * Whether `accountId` is a member of `groupId`: the single-row question a
    * `group` row asks. Absent, no account is.
@@ -320,27 +325,24 @@ export interface FollowerSeam<Following, E, R> {
    */
   readonly isMember?: (accountId: string, groupId: string) => Effect.Effect<boolean, E, R>;
   /**
-   * The groups `accountId` is a member of, as the list filter's `in` set (a
+   * The groups `accountId` is a member of, for `./Filter`'s `isIn` (a
    * subquery in SQL: `select group_id from memberships where account_id =
    * $viewer`). Absent, a list shows no `group` row by membership.
    *
    * @since 0.2.0
    */
-  readonly groups?: (accountId: string) => Following;
+  readonly groups?: (accountId: string) => MemberSet;
 }
 
 /**
- * The fail-closed follower seam: nobody follows anybody. `nobody` is the
- * matches-nothing value of the `in` node (SQL: `(select null::uuid where false)`).
+ * The fail-closed follower seam: nobody follows anybody.
  *
  * @since 0.1.0
  */
-export const nobodyFollows = <Following>(
-  nobody: Following,
-): FollowerSeam<Following, never, never> => ({
+export const nobodyFollows: FollowerSeam<never, never> = {
   isFollower: () => Effect.succeed(false),
-  following: () => nobody,
-});
+  following: () => noMembers,
+};
 
 /**
  * Adapt a follower seam to fail closed and continue: relationship failures
@@ -350,9 +352,7 @@ export const nobodyFollows = <Following>(
  *
  * @since 0.4.0
  */
-export const followersOrNobody = <Following, E, R>(
-  seam: FollowerSeam<Following, E, R>,
-): FollowerSeam<Following, never, R> => {
+export const followersOrNobody = <E, R>(seam: FollowerSeam<E, R>): FollowerSeam<never, R> => {
   const isMember = seam.isMember;
   const orFalse = (effect: Effect.Effect<boolean, E, R>, message: string) =>
     Effect.orElseSucceed(
@@ -375,9 +375,7 @@ export const followersOrNobody = <Following, E, R>(
   return seam.groups === undefined ? withMember : { ...withMember, groups: seam.groups };
 };
 
-const memoizedFollowers = <Following, E, R>(
-  seam: FollowerSeam<Following, E, R>,
-): FollowerSeam<Following, E, R> => {
+const memoizedFollowers = <E, R>(seam: FollowerSeam<E, R>): FollowerSeam<E, R> => {
   const answers = MutableHashMap.empty<string, MutableHashMap.MutableHashMap<string, boolean>>();
   return {
     ...seam,
@@ -480,28 +478,25 @@ export class SubtypeDeclarationError extends Schema.TaggedError<
  *
  * @since 0.1.0
  */
-export type ReadScope<Following> =
+export type ReadScope =
   | { readonly kind: "all" }
   | { readonly kind: "public" }
   | {
       readonly kind: "member";
       readonly userId: string;
-      readonly following: Following;
+      readonly following: MemberSet;
       /**
-       * The groups the account belongs to, as the list filter's `in` set;
+       * The groups the account belongs to, for `./Filter`'s `isIn`;
        * absent when the seam has no `groups`, and then no `group` row lists
        * by membership.
        *
        * @since 0.2.0
        */
-      readonly groups?: Following;
+      readonly groups?: MemberSet;
     };
 
 /** A signed-in account's member scope; `groups` only when the seam answers it, so its absence is the key's. */
-const memberScope = <Following>(
-  userId: string,
-  seam: FollowerSeam<Following, unknown, unknown>,
-): ReadScope<Following> => {
+const memberScope = (userId: string, seam: FollowerSeam<unknown, unknown>): ReadScope => {
   const following = seam.following(userId);
   if (seam.groups === undefined) return { kind: "member", userId, following };
   return { kind: "member", userId, following, groups: seam.groups(userId) };
@@ -516,11 +511,11 @@ const memberScope = <Following>(
  *
  * @since 0.1.0
  */
-export const readScopeFor = <Following>(
+export const readScopeFor = (
   viewer: Viewer,
   policy: AccessPolicy,
-  followers: FollowerSeam<Following, unknown, unknown>,
-): ReadScope<Following> => {
+  followers: FollowerSeam<unknown, unknown>,
+): ReadScope => {
   const scope = readScopeDelegated(viewer, policy);
   return scope.kind === "member" ? memberScope(scope.userId, followers) : { kind: scope.kind };
 };
@@ -581,7 +576,7 @@ export interface OwnedFacts {
 export const canViewOwned = <E, R>(
   viewer: Viewer,
   policy: AccessPolicy,
-  followers: FollowerSeam<unknown, E, R>,
+  followers: FollowerSeam<E, R>,
   row: OwnedFacts,
 ): Effect.Effect<boolean, E, R> =>
   canViewOwnedRow(viewer, policy, followers, {
@@ -695,13 +690,13 @@ export const ownedAccess = (
  *
  * @since 0.1.0
  */
-export const ownedListFilter = <Following>(
+export const ownedListFilter = (
   access: Extract<LeafAccess, { kind: "owned" }>,
   viewColumns: HashSet.HashSet<string>,
-  scope: ReadScope<Following>,
-): ListFilter<Following> => {
+  scope: ReadScope,
+): ListFilter => {
   if (!declaresColumns(access, viewColumns)) return never;
-  const published = (filter: ListFilter<Following>): ListFilter<Following> =>
+  const published = (filter: ListFilter): ListFilter =>
     and(
       filter,
       ...Option.toArray(Option.map(access.draftColumn, (draft) => eq(draft, false))),
@@ -711,7 +706,7 @@ export const ownedListFilter = <Following>(
     );
   return Match.value(scope).pipe(
     Match.discriminatorsExhaustive("kind")({
-      all: (): ListFilter<Following> => always,
+      all: (): ListFilter => always,
       public: () => published(eq(access.visibilityColumn, "public")),
       member: (member) =>
         or(
@@ -741,11 +736,11 @@ export const ownedListFilter = <Following>(
  *
  * @since 0.1.0
  */
-export const softDeleteFilter = <Following>(
+export const softDeleteFilter = (
   viewer: Viewer,
   policy: AccessPolicy,
   includeDeleted: boolean,
-): ListFilter<Following> =>
+): ListFilter =>
   includeDeleted && Option.exists(knownViewer(viewer), policy.canViewDeleted)
     ? always
     : ne("action", "delete");
@@ -769,23 +764,23 @@ export const softDeleteFilter = <Following>(
  *
  * @since 0.1.0
  */
-export const referencePrivacyFilter = <Following>(
+export const referencePrivacyFilter = (
   viewer: Viewer,
   policy: AccessPolicy,
   viewColumns: HashSet.HashSet<string>,
   followersArm: Option.Option<{
     readonly access: Extract<LeafAccess, { kind: "reference" }>;
-    readonly followers: FollowerSeam<Following, unknown, unknown>;
+    readonly followers: FollowerSeam<unknown, unknown>;
   }> = Option.none(),
-): ListFilter<Following> =>
+): ListFilter =>
   Option.match(followersArm, {
-    onNone: () => referenceListFilter<Following>({}, viewColumns, publicOrAll(viewer, policy)),
+    onNone: () => referenceListFilter({}, viewColumns, publicOrAll(viewer, policy)),
     onSome: (arm) =>
       referenceListFilter(arm.access, viewColumns, readScopeFor(viewer, policy, arm.followers)),
   });
 
 /** A read scope without the follower set: a member reads as the anonymous do. */
-const publicOrAll = <Following>(viewer: Viewer, policy: AccessPolicy): ReadScope<Following> =>
+const publicOrAll = (viewer: Viewer, policy: AccessPolicy): ReadScope =>
   readScopeDelegated(viewer, policy).kind === "all" ? { kind: "all" } : { kind: "public" };
 
 // ── The write gates ───────────────────────────────────────────────────
@@ -1065,9 +1060,9 @@ export interface ListOrder {
  *
  * @since 0.1.0
  */
-export interface DistinctQuery<Following> {
+export interface DistinctQuery {
   readonly column: string;
-  readonly where: ListFilter<Following>;
+  readonly where: ListFilter;
   readonly limit: number;
   readonly offset: number;
   /** Omit the exact distinct total and report `more` instead. */
@@ -1095,8 +1090,8 @@ export interface DistinctQuery<Following> {
  *
  * @since 0.2.0
  */
-export interface LocalisedListQuery<Following> {
-  readonly where: ListFilter<Following>;
+export interface LocalisedListQuery {
+  readonly where: ListFilter;
   readonly orderBy: ReadonlyArray<ListOrder>;
   readonly limit: number;
   readonly offset: number;
@@ -1113,7 +1108,7 @@ export interface LocalisedListQuery<Following> {
  *
  * @since 0.1.0
  */
-export interface LeafStore<Row extends LeafRow, Following, E, R> {
+export interface LeafStore<Row extends LeafRow, E, R> {
   /** The view's column names; an owned declaration naming a column outside this set reads nothing (`get`, `getMany` or `list`). */
   readonly columns: HashSet.HashSet<string>;
   /** One row of the current-version view by id, or none. Applies no visibility policy. */
@@ -1130,7 +1125,7 @@ export interface LeafStore<Row extends LeafRow, Following, E, R> {
    * order never changes which rows match `where`, nor the default `total`.
    */
   readonly list: (query: {
-    readonly where: ListFilter<Following>;
+    readonly where: ListFilter;
     readonly orderBy: ReadonlyArray<ListOrder>;
     readonly limit: number;
     readonly offset: number;
@@ -1145,7 +1140,7 @@ export interface LeafStore<Row extends LeafRow, Following, E, R> {
    *
    * @since 0.2.0
    */
-  readonly listLocalised: (query: LocalisedListQuery<Following>) => Effect.Effect<Page<Row>, E, R>;
+  readonly listLocalised: (query: LocalisedListQuery) => Effect.Effect<Page<Row>, E, R>;
   /**
    * The distinct values of `column` among the view rows matching `where`
    *: `SELECT DISTINCT <column> … WHERE <where> AND <column> IS
@@ -1154,7 +1149,7 @@ export interface LeafStore<Row extends LeafRow, Following, E, R> {
    * `total: false`. Only string values are distinct values; a `NULL` or
    * non-string one is none. Applies no visibility policy.
    */
-  readonly distinct: (query: DistinctQuery<Following>) => Effect.Effect<Page<string>, E, R>;
+  readonly distinct: (query: DistinctQuery) => Effect.Effect<Page<string>, E, R>;
   /** The owner of an owned node (`core.node_owner`), or none. */
   readonly ownerOf: (id: string) => Effect.Effect<Option.Option<string>, E, R>;
   /** Record a freshly created owned node's owner. */
@@ -1228,8 +1223,8 @@ export interface PublicationStore<E, R> {
  *
  * @since 0.1.0
  */
-export interface LiveView<Row extends LeafRow, Following, E, R> extends Pick<
-  LeafStore<Row, Following, E, R>,
+export interface LiveView<Row extends LeafRow, E, R> extends Pick<
+  LeafStore<Row, E, R>,
   "get" | "getMany"
 > {
   /**
@@ -1238,7 +1233,7 @@ export interface LiveView<Row extends LeafRow, Following, E, R> extends Pick<
    * reads, its head or its live version, or not at all.
    */
   readonly distinct: (
-    query: DistinctQuery<Following> & { readonly headFor: ListFilter<Following> },
+    query: DistinctQuery & { readonly headFor: ListFilter },
   ) => Effect.Effect<Page<string>, E, R>;
   /**
    * The page under `where`, ordered as `LeafStore.list` orders, over one
@@ -1248,8 +1243,8 @@ export interface LiveView<Row extends LeafRow, Following, E, R> extends Pick<
    * none.
    */
   readonly list: (
-    query: Parameters<LeafStore<Row, Following, E, R>["list"]>[0] & {
-      readonly headFor: ListFilter<Following>;
+    query: Parameters<LeafStore<Row, E, R>["list"]>[0] & {
+      readonly headFor: ListFilter;
     },
   ) => Effect.Effect<Page<Row>, E, R>;
   /**
@@ -1260,7 +1255,7 @@ export interface LiveView<Row extends LeafRow, Following, E, R> extends Pick<
    * @since 0.2.0
    */
   readonly listLocalised: (
-    query: LocalisedListQuery<Following> & { readonly headFor: ListFilter<Following> },
+    query: LocalisedListQuery & { readonly headFor: ListFilter },
   ) => Effect.Effect<Page<Row>, E, R>;
 }
 
@@ -1270,8 +1265,8 @@ export interface LiveView<Row extends LeafRow, Following, E, R> extends Pick<
  *
  * @since 0.1.0
  */
-export interface PublicationDeclaration<Row extends LeafRow, Following, E, R> {
-  readonly live: LiveView<Row, Following, E, R>;
+export interface PublicationDeclaration<Row extends LeafRow, E, R> {
+  readonly live: LiveView<Row, E, R>;
   readonly facts: PublicationStore<E, R>;
   /**
    * The node id this request holds a preview grant for (a signed, expiring
@@ -1712,11 +1707,34 @@ const sortableColumns = (
 };
 
 /**
+ * A leaf's own read rule: the filter its rows must also match for `viewer`.
+ * `includeDeleted` is whether this read shows them deleted rows.
+ * See {@link SubtypeDefinition.readable}.
+ *
+ * @since 0.5.0
+ */
+export type ReadableRule = (
+  viewer: Viewer,
+  request: { readonly includeDeleted: boolean },
+) => ListFilter;
+
+/**
+ * A version a write has just appended, as {@link SubtypeDefinition.appended}
+ * is given it.
+ *
+ * @since 0.5.0
+ */
+export interface AppendedVersion extends ChainWrite {
+  /** What the write did; a discarded draft is a `restoreVersion`. */
+  readonly action: WriteAction;
+}
+
+/**
  * A leaf's declaration: its type and access, its seams, and its row → resource mapper.
  *
  * @since 0.1.0
  */
-export interface SubtypeDefinition<Row extends LeafRow, Resource, Following, E, R> {
+export interface SubtypeDefinition<Row extends LeafRow, Resource, E, R> {
   /** The leaf's JSON:API wire type — names spans and tags `NodeNotFound`. */
   readonly type: string;
   /** How the leaf is gated: `reference` corpus material or `owned` per-member rows. */
@@ -1724,15 +1742,66 @@ export interface SubtypeDefinition<Row extends LeafRow, Resource, Following, E, 
   /** The leaf's version chain, which every write appends through and every history read reads. */
   readonly chain: VersionChain<E, R>;
   /** The current-version view the reads and lists go through, plus the owner stamp. */
-  readonly leaves: LeafStore<Row, Following, E, R>;
+  readonly leaves: LeafStore<Row, E, R>;
   /** The request's viewer (effect-auth's session context). */
   readonly viewer: Effect.Effect<Viewer, never, R>;
   /** The application's role axes. */
   readonly policy: AccessPolicy;
   /** The follower seam; {@link nobodyFollows} when the runtime provides none. */
-  readonly followers: FollowerSeam<Following, E, R>;
-  /** Shape a view row into the resource (sync; links resolved by the caller's mapper). */
-  readonly toResource: (row: Row) => Resource;
+  readonly followers: FollowerSeam<E, R>;
+  /**
+   * Shape a view row into the resource for the viewer reading it (sync;
+   * links resolved by the caller's mapper). The viewer decides only what the
+   * resource shows of a row they may already read, a private link left out
+   * for instance. What a public cache holds is always shaped for the
+   * anonymous viewer (`CACHE-AUTH-005`).
+   */
+  readonly toResource: (row: Row, viewer: Viewer) => Resource;
+  /**
+   * The leaf's own read rule beyond its access kind: a filter every read is
+   * narrowed by, so a row it refuses is missing to `get`, `getMany`, `list`,
+   * their localised forms, `owners`, a search scope and the public reads
+   * alike (`SEC-AUTH-ENUM-001`). It narrows and never widens. Omitted, the
+   * access kind alone decides. A predicate that should hide a row from lists
+   * and still serve it by id is a {@link ListRequest.where} instead.
+   *
+   * The store answers it, so it may test a relation (`membersWhere`): a row
+   * whose parent is deleted or private, for instance. `includeDeleted` is
+   * whether this read shows the viewer deleted rows: what a list asked for,
+   * and always true by id, for a viewer on the view-deleted rung; false for
+   * anyone else. Return {@link always} for a viewer it doesn't narrow, and a
+   * read by id costs nothing more.
+   *
+   * On a localised leaf it may name shared columns only, and a node with no
+   * locale matches nothing but `always`. A preview grant bypasses it. An edge
+   * end reads its node by access alone, so a family over this leaf adds the
+   * rule to its own `where`. A rule over another node goes stale in a cache
+   * when that node changes: evict this one's entry then.
+   *
+   * @since 0.5.0
+   */
+  readonly readable?: ReadableRule;
+  /**
+   * Run in the caller's transaction once a write to an existing node has
+   * passed its gate, before its head is read: a row lock, so two writers
+   * queue instead of one failing `VersionConflict`. `update`, `restore`,
+   * `delete`, `restoreVersion` and the publication operations run it;
+   * `create` has no node to lock. Its failure stops the write.
+   *
+   * @since 0.5.0
+   */
+  readonly lock?: (id: string) => Effect.Effect<void, E, R>;
+  /**
+   * Run in the caller's transaction after a write appended its version, for
+   * rows of the application's that follow the version (a snapshot table's).
+   * Its failure fails the write, so the version and those rows commit
+   * together or not at all. A write that appended nothing (deleting a
+   * deleted node, publishing) doesn't run it. For effects outside the
+   * transaction, use an after hook ({@link SubtypeDefinition.hooks}).
+   *
+   * @since 0.5.0
+   */
+  readonly appended?: (write: AppendedVersion) => Effect.Effect<void, E, R>;
   /**
    * The columns a list may sort by ({@link ListRequest.orderBy}); each must
    * be one of the view's `LeafStore.columns`, holding a scalar orderable
@@ -1791,7 +1860,7 @@ export interface SubtypeDefinition<Row extends LeafRow, Resource, Following, E, 
    * hidden from them, which is what `draft` means on such a leaf).
    * Without it, head and live are one.
    */
-  readonly publication?: PublicationDeclaration<Row, Following, E, R>;
+  readonly publication?: PublicationDeclaration<Row, E, R>;
 }
 
 /**
@@ -1799,7 +1868,7 @@ export interface SubtypeDefinition<Row extends LeafRow, Resource, Following, E, 
  *
  * @since 0.1.0
  */
-export interface ListRequest<Following = never> {
+export interface ListRequest {
   readonly limit: number;
   readonly offset: number;
   /** Omit the exact total and report `more` instead; omitted reads the total. */
@@ -1807,10 +1876,10 @@ export interface ListRequest<Following = never> {
   readonly includeDeleted: boolean;
   /**
    * The family's own extra predicate (a `?filter[published]=`), or `always`.
-   * It may read the follower seam's `Following`, as an edge family's
-   * `memberFilter` does, when the leaf's `SubtypeOps` carries it.
+   * It may test a `MemberSet`, as an edge family's `memberFilter` does, when
+   * the leaf's store is given the relation the set names.
    */
-  readonly where: ListFilter<Following>;
+  readonly where: ListFilter;
   /**
    * The order, its keys in turn, closed by `id` ascending with `NULL`s last
    * in both directions (see {@link ListOrder}); absent, empty or `null` (as
@@ -1881,6 +1950,8 @@ export interface CreateRequest extends VersionWriteMetadata {
   readonly state: ChainState;
   /** A localised leaf's locale level at version 0; absent, none. */
   readonly locales?: LocaleStates;
+  /** The leaf's permanent columns, written once and never versioned; absent, none. */
+  readonly stable?: ChainState;
 }
 
 /**
@@ -1890,7 +1961,7 @@ export interface CreateRequest extends VersionWriteMetadata {
  *
  * @since 0.1.0
  */
-export interface SubtypeOps<Resource, E, R, Following = never> {
+export interface SubtypeOps<Resource, E, R> {
   /** The leaf's wire type, as declared. */
   readonly type: string;
   /** The access declaration the operations gate by. */
@@ -2049,9 +2120,7 @@ export interface SubtypeOps<Resource, E, R, Following = never> {
    * order never changes which rows are listed, nor the total
    * (`SEC-AUTH-ENUM-001`).
    */
-  readonly list: (
-    request: ListRequest<Following>,
-  ) => Effect.Effect<Page<Resource>, InvalidListOrder | E, R>;
+  readonly list: (request: ListRequest) => Effect.Effect<Page<Resource>, InvalidListOrder | E, R>;
   /**
    * {@link SubtypeOps.list} for a localised leaf, falling back per node
    *: one item per node the viewer may list, in the first of
@@ -2069,7 +2138,7 @@ export interface SubtypeOps<Resource, E, R, Following = never> {
    * @since 0.2.0
    */
   readonly listLocalised: (
-    request: ListRequest<Following> & { readonly locales: ReadonlyArray<string> },
+    request: ListRequest & { readonly locales: ReadonlyArray<string> },
   ) => Effect.Effect<Page<LocalisedResource<Resource>>, InvalidListOrder | E, R>;
   /**
    * Gated like a write (`READ-009`): the history exposes every state,
@@ -2130,10 +2199,18 @@ const actor = (account: ViewerAccount) => Option.some(account.id);
  *
  * @since 0.1.0
  */
-export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
-  definition: SubtypeDefinition<Row, Resource, Following, E, R>,
-): SubtypeOps<Resource, E, R, Following> => {
+export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
+  definition: SubtypeDefinition<Row, Resource, E, R>,
+): SubtypeOps<Resource, E, R> => {
   const { type, access, leaves, policy, followers, toResource } = definition;
+  /** What every list's scope is read from ({@link searchScopeFilter}). */
+  const scoped = {
+    access,
+    columns: leaves.columns,
+    policy,
+    followers,
+    ...(definition.readable !== undefined && { readable: definition.readable }),
+  };
   const hooks = definition.hooks ?? Effect.succeed(noHooks<Resource, E, R>());
   const editorial = Option.fromUndefinedOr(definition.editorial);
   // The history reads run no hook, so they read through a chain bound without one.
@@ -2216,7 +2293,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
   /**
    * The write's locale level checked against the declaration:
    * shared columns in `state`, translated ones per locale, every locale tag
-   * non-empty; a leaf with none takes no locale. Runs after the gate.
+   * canonical BCP 47; a leaf with none takes no locale. Runs after the gate.
    */
   const lockedLocales = (
     id: string,
@@ -2251,7 +2328,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
   const rowVisible = (
     viewer: Viewer,
     row: Row,
-    audience: FollowerSeam<Following, E, R> = followers,
+    audience: FollowerSeam<E, R> = followers,
   ): Effect.Effect<boolean, E, R> => {
     if (access.kind === "reference") {
       return canViewReferenceRow(access, leaves.columns, viewer, policy, audience, row);
@@ -2264,7 +2341,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
   const visible = (
     viewer: Viewer,
     row: Row,
-    audience: FollowerSeam<Following, E, R> = followers,
+    audience: FollowerSeam<E, R> = followers,
   ): Effect.Effect<boolean, E, R> =>
     row.action === "delete" && !Option.exists(knownViewer(viewer), policy.canViewDeleted)
       ? Effect.succeed(false)
@@ -2295,6 +2372,58 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
         readsHeadOf(viewer, head) ? Effect.succeedSome(head) : live.get(head.id),
     });
 
+  /** The heads a viewer below the head-reading rungs reads (see {@link ownHeadsOf}). */
+  const ownHeads = (viewer: Viewer): ListFilter => ownHeadsOf(access, viewer);
+
+  /** The leaf's own read rule as a read by id applies it. */
+  const ownRule = (viewer: Viewer): ListFilter =>
+    readableFilter(Option.fromUndefinedOr(definition.readable), policy, viewer, true);
+
+  /** Distinct values over the rows `list` reads for the viewer: heads, or live rows and their own heads. */
+  const distinctFor = (viewer: Viewer, query: DistinctQuery) =>
+    Option.match(publication, {
+      onNone: () => leaves.distinct(query),
+      onSome: ({ live }) =>
+        readsHeadByRung(viewer)
+          ? leaves.distinct(query)
+          : live.distinct({ ...query, headFor: ownHeads(viewer) }),
+    });
+
+  /**
+   * The rows the leaf's own read rule admits, asked of the store over the
+   * rows `list` would read, so a read by id and a list never disagree.
+   */
+  const admitted = Effect.fnUntraced(function* (viewer: Viewer, rows: ReadonlyArray<Row>) {
+    const rule = ownRule(viewer);
+    if (isAlways(rule) || !Arr.isReadonlyArrayNonEmpty(rows)) return rows;
+    const ids = Arr.dedupe(Arr.map(rows, (row) => row.id));
+    const pages = yield* Effect.forEach(
+      Arr.chunksOf(ids, Math.min(MAX_SET_VALUES, MAX_PAGE_LIMIT)),
+      (chunk) =>
+        distinctFor(viewer, {
+          column: "id",
+          where: and(anyOf("id", chunk), rule),
+          limit: chunk.length,
+          offset: 0,
+          total: false,
+        }),
+      { concurrency: 1 },
+    );
+    const found = HashSet.fromIterable(Arr.flatMap(pages, (page) => page.rows));
+    return Arr.filter(rows, (row) => HashSet.has(found, row.id));
+  });
+
+  /** The rows the viewer may see: by access, then by the leaf's own read rule. */
+  const visibleRows = (
+    viewer: Viewer,
+    rows: ReadonlyArray<Row>,
+    audience: FollowerSeam<E, R> = followers,
+  ) =>
+    Effect.flatMap(
+      Effect.filter(rows, (row) => visible(viewer, row, audience)),
+      (shown) => admitted(viewer, shown),
+    );
+
   /**
    * The row `get` serves the viewer: a missing or hidden row is the same
    * {@link NodeNotFound} (SEC-AUTH-ENUM-001). `get` and the reference write
@@ -2303,12 +2432,12 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
   const visibleRow = Effect.fnUntraced(function* (
     viewer: Viewer,
     id: string,
-    audience: FollowerSeam<Following, E, R> = followers,
+    audience: FollowerSeam<E, R> = followers,
   ) {
     const head = yield* leaves.get(id);
-    const row = Option.isSome(head) ? yield* chosenRow(viewer, head.value) : Option.none();
-    if (Option.isSome(row) && (yield* visible(viewer, row.value, audience))) return row.value;
-    return yield* new NodeNotFound({ type, id });
+    const row = Option.isSome(head) ? yield* chosenRow(viewer, head.value) : Option.none<Row>();
+    const shown = Arr.head(yield* visibleRows(viewer, Option.toArray(row), audience));
+    return Option.isSome(shown) ? shown.value : yield* new NodeNotFound({ type, id });
   });
 
   /** Whether this request holds a preview grant for `id` (a publish-gated leaf's alone). */
@@ -2334,6 +2463,14 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
       access.kind === "reference" ? Effect.asVoid(visibleRow(viewer, id)) : Effect.void,
     );
 
+  /** {@link writer} for a write to an existing node: the gate, then the leaf's lock on it. */
+  const lockedWriter = (viewer: Viewer, id: string) =>
+    Effect.tap(writer(viewer, id), () => definition.lock?.(id) ?? Effect.void);
+
+  /** Hands the version a write appended to the leaf's `appended` seam. */
+  const recorded = ({ id, version }: ChainWrite, action: WriteAction) =>
+    definition.appended?.({ id, version, action }) ?? Effect.void;
+
   const create = Effect.fn(`${type}.create`)(function* (input: CreateRequest) {
     const account = yield* requireCreator(access, yield* knownViewerOf(definition.viewer), policy);
     yield* lockedLocales(
@@ -2344,59 +2481,62 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
     );
     const written = yield* chain.create({ ...input, actorId: actor(account) });
     if (access.kind === "owned") yield* leaves.stampOwner(written.id, account.id);
+    yield* recorded(written, "create");
     return written;
   });
 
   const update = Effect.fn(`${type}.update`)(function* (input: UpdateRequest) {
-    const account = yield* writer(yield* knownViewerOf(definition.viewer), input.id);
+    const account = yield* lockedWriter(yield* knownViewerOf(definition.viewer), input.id);
     yield* lockedLocales(input.id, "update", input.patch, input.locales ?? {});
-    return yield* chain.update({ ...input, actorId: actor(account) });
+    const written = yield* chain.update({ ...input, actorId: actor(account) });
+    yield* recorded(written, "update");
+    return written;
   });
 
   const restore = Effect.fn(`${type}.restore`)(function* (input: RestoreRequest) {
-    const account = yield* writer(yield* knownViewerOf(definition.viewer), input.id);
+    const account = yield* lockedWriter(yield* knownViewerOf(definition.viewer), input.id);
     yield* lockedLocales(input.id, "restore", input.patch, input.locales ?? {});
-    return yield* chain.restore({ ...input, actorId: actor(account) });
+    const written = yield* chain.restore({ ...input, actorId: actor(account) });
+    yield* recorded(written, "restore");
+    return written;
   });
 
   const softDelete = Effect.fn(`${type}.delete`)(function* (
     id: string,
     precondition: Precondition = {},
   ) {
-    const account = yield* writer(yield* knownViewerOf(definition.viewer), id);
-    return yield* chain.delete(id, actor(account), precondition);
+    const account = yield* lockedWriter(yield* knownViewerOf(definition.viewer), id);
+    const written = yield* chain.delete(id, actor(account), precondition);
+    if (!written.alreadyDeleted) yield* recorded(written, "delete");
+    return written;
   });
 
   const get = Effect.fn(`${type}.get`)(function* (id: string) {
+    const viewer = yield* knownViewerOf(definition.viewer);
     // A preview grant serves exactly its node's head, unless tombstoned.
     if (yield* previewing(id)) {
       const head = yield* leaves.get(id);
-      if (Option.isSome(head) && head.value.action !== "delete") return toResource(head.value);
+      if (Option.isSome(head) && head.value.action !== "delete") {
+        return toResource(head.value, viewer);
+      }
     }
     // Hidden and missing are the same answer (SEC-AUTH-ENUM-001).
-    return toResource(yield* visibleRow(yield* knownViewerOf(definition.viewer), id));
+    return toResource(yield* visibleRow(viewer, id), viewer);
   });
 
   const owners = Effect.fn(`${type}.owners`)(function* (request: OwnersRequest) {
     if (access.kind !== "owned") return emptyPage<string>(request);
     const viewer = yield* knownViewerOf(definition.viewer);
     const among = request.among === undefined ? always : anyOf(access.ownerColumn, request.among);
-    const query: DistinctQuery<Following> = {
+    const query: DistinctQuery = {
       column: access.ownerColumn,
-      where: searchScopeFilter({ access, columns: leaves.columns, policy, followers }, viewer, {
+      where: searchScopeFilter(scoped, viewer, {
         includeDeleted: request.includeDeleted,
         where: among,
       }),
       ...pageWindow(request),
     };
-    // The same choice `list` makes: the head by rung, else live rows and the viewer's own heads.
-    return yield* Option.match(publication, {
-      onNone: () => leaves.distinct(query),
-      onSome: ({ live }) =>
-        readsHeadByRung(viewer)
-          ? leaves.distinct(query)
-          : live.distinct({ ...query, headFor: ownHeads(viewer) }),
-    });
+    return yield* distinctFor(viewer, query);
   });
 
   const getLocalised = Effect.fn(`${type}.getLocalised`)(function* (
@@ -2415,7 +2555,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
     // One read of the requested locales' rows, from the version the gate chose.
     const wanted = Arr.dedupe(locales);
     const query = {
-      where: and<Following>(eq("id", id), localeIn(wanted)),
+      where: and(eq("id", id), localeIn(wanted)),
       orderBy: [],
       limit: Math.max(1, Math.min(wanted.length, MAX_PAGE_LIMIT)),
       offset: 0,
@@ -2437,7 +2577,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
       Arr.findFirst(readable, (row) => row[LOCALE_COLUMN] === tag).pipe(
         Option.map((row): LocalisedResource<Resource> => ({
           locale: tag,
-          resource: toResource(row),
+          resource: toResource(row, viewer),
         })),
       ),
     );
@@ -2466,17 +2606,16 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
     const viewer = yield* knownViewerOf(definition.viewer);
     const rows = yield* chosenRows(viewer, yield* leaves.getMany(Arr.dedupe(ids)));
     const audience = memoizedFollowers(followers);
-    const shown = yield* Effect.filter(rows, (row) => visible(viewer, row, audience));
-    return HashMap.fromIterable(Arr.map(shown, (row) => [row.id, toResource(row)] as const));
+    const shown = yield* visibleRows(viewer, rows, audience);
+    return HashMap.fromIterable(
+      Arr.map(shown, (row) => [row.id, toResource(row, viewer)] as const),
+    );
   });
-
-  /** The heads a viewer below the head-reading rungs reads (see {@link ownHeadsOf}). */
-  const ownHeads = (viewer: Viewer): ListFilter<Following> => ownHeadsOf(access, viewer);
 
   const readLocalised = Effect.fnUntraced(function* (
     viewer: Viewer,
-    query: LocalisedListQuery<Following>,
-    headFor: ListFilter<Following>,
+    query: LocalisedListQuery,
+    headFor: ListFilter,
   ) {
     return yield* Option.match(publication, {
       onNone: () => leaves.listLocalised(query),
@@ -2503,8 +2642,8 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
     const viewer = yield* knownViewerOf(definition.viewer);
     const previewIds = yield* Effect.filter(unique, (id) => previewing(id));
     const audience = memoizedFollowers(followers);
-    const query: LocalisedListQuery<Following> = {
-      where: anyOf("id", unique),
+    const query: LocalisedListQuery = {
+      where: and(anyOf("id", unique), or(anyOf("id", previewIds), ownRule(viewer))),
       orderBy: [],
       limit: Math.min(unique.length, MAX_PAGE_LIMIT),
       offset: 0,
@@ -2520,20 +2659,16 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
     const found = Arr.filterMap(shown, (row) => {
       const tag = row[LOCALE_COLUMN];
       return P.isString(tag) && Arr.contains(wanted, tag)
-        ? Result.succeed([row.id, { locale: tag, resource: toResource(row) }] as const)
+        ? Result.succeed([row.id, { locale: tag, resource: toResource(row, viewer) }] as const)
         : Result.failVoid;
     });
     return HashMap.fromIterable(found);
   });
 
-  const list = Effect.fn(`${type}.list`)(function* (request: ListRequest<Following>) {
+  const list = Effect.fn(`${type}.list`)(function* (request: ListRequest) {
     const orderBy = yield* checkedOrder(type, isSortable, request.orderBy ?? []);
     const viewer = yield* knownViewerOf(definition.viewer);
-    const where = searchScopeFilter(
-      { access, columns: leaves.columns, policy, followers },
-      viewer,
-      request,
-    );
+    const where = searchScopeFilter(scoped, viewer, request);
     const query: Parameters<typeof leaves.list>[0] = {
       where,
       orderBy,
@@ -2548,22 +2683,19 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
           ? leaves.list(query)
           : live.list({ ...query, headFor: ownHeads(viewer) }),
     });
-    return { ...page, rows: page.rows.map(toResource) };
+    return { ...page, rows: Arr.map(page.rows, (row) => toResource(row, viewer)) };
   });
 
   const listLocalised = Effect.fn(`${type}.listLocalised`)(function* (
-    request: ListRequest<Following> & { readonly locales: ReadonlyArray<string> },
+    request: ListRequest & { readonly locales: ReadonlyArray<string> },
   ) {
     const orderBy = yield* checkedOrder(type, isSortable, request.orderBy ?? []);
     if (Option.isNone(localeLevel)) return emptyPage<LocalisedResource<Resource>>(request);
     const viewer = yield* knownViewerOf(definition.viewer);
     const locales = Arr.dedupe(request.locales);
-    const query: LocalisedListQuery<Following> = {
+    const query: LocalisedListQuery = {
       // `list`'s own scope, narrowed to the requested locales' rows.
-      where: and<Following>(
-        searchScopeFilter({ access, columns: leaves.columns, policy, followers }, viewer, request),
-        localeIn(locales),
-      ),
+      where: and(searchScopeFilter(scoped, viewer, request), localeIn(locales)),
       orderBy,
       ...pageWindow(request),
       locales,
@@ -2575,7 +2707,10 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
     const rows = Arr.filterMap(page.rows, (row) => {
       const tag = row[LOCALE_COLUMN];
       return P.isString(tag) && locales.includes(tag)
-        ? Result.succeed<LocalisedResource<Resource>>({ locale: tag, resource: toResource(row) })
+        ? Result.succeed<LocalisedResource<Resource>>({
+            locale: tag,
+            resource: toResource(row, viewer),
+          })
         : Result.failVoid;
     });
     return { ...page, rows };
@@ -2605,13 +2740,15 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
     version: bigint,
     precondition: Precondition = {},
   ) {
-    const account = yield* writer(yield* knownViewerOf(definition.viewer), id);
-    return yield* chain.restoreVersion(id, version, actor(account), precondition);
+    const account = yield* lockedWriter(yield* knownViewerOf(definition.viewer), id);
+    const written = yield* chain.restoreVersion(id, version, actor(account), precondition);
+    yield* recorded(written, "restoreVersion");
+    return written;
   });
 
   const publicResource = Effect.fn(`${type}.publicResource`)(function* (id: string) {
     return yield* visibleRow(Option.none(), id).pipe(
-      Effect.map((row) => Option.some(toResource(row))),
+      Effect.map((row) => Option.some(toResource(row, Option.none()))),
       Effect.catchTag("NodeNotFound", () => Effect.succeed(Option.none<Resource>())),
     );
   });
@@ -2648,9 +2785,9 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
         }));
     const shown = yield* Effect.filter(rows, (row) => visible(Option.none(), row));
     return Option.some({
-      current: toResource(current.value),
+      current: toResource(current.value, Option.none()),
       changes: Arr.map(shown, (row) => ({
-        resource: toResource(row),
+        resource: toResource(row, Option.none()),
         locale: Option.liftPredicate(row[LOCALE_COLUMN], P.isString),
       })),
     });
@@ -2690,7 +2827,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
   const publicationOps = Option.map(publication, ({ facts }): PublicationOps<E, R> => ({
     publish: Effect.fn(`${type}.publish`)(function* (id: string, options: PublishOptions = {}) {
       const viewer = yield* knownViewerOf(definition.viewer);
-      const account = yield* writer(viewer, id);
+      const account = yield* lockedWriter(viewer, id);
       const head = yield* definition.chain.head(id);
       if (Option.isNone(head) || head.value.action === "delete") {
         return yield* new NodeNotFound({ type, id });
@@ -2714,7 +2851,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
     }),
     unpublish: Effect.fn(`${type}.unpublish`)(function* (id: string) {
       const viewer = yield* knownViewerOf(definition.viewer);
-      const account = yield* writer(viewer, id);
+      const account = yield* lockedWriter(viewer, id);
       const head = yield* definition.chain.head(id);
       if (Option.isNone(head)) return yield* new NodeNotFound({ type, id });
       yield* beforePublication("unpublish", id, viewer, account);
@@ -2733,14 +2870,16 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
       id: string,
       precondition: Precondition = {},
     ) {
-      const account = yield* writer(yield* knownViewerOf(definition.viewer), id);
+      const account = yield* lockedWriter(yield* knownViewerOf(definition.viewer), id);
       const live = Option.flatMap(yield* facts.effective(id), (fact) => fact.version);
       if (Option.isNone(live)) return yield* new NotPublished({ type, id });
       const head = yield* definition.chain.head(id);
       if (Option.exists(head, (entry) => entry.version === live.value)) {
         return { id, version: live.value };
       }
-      return yield* chain.restoreVersion(id, live.value, actor(account), precondition);
+      const written = yield* chain.restoreVersion(id, live.value, actor(account), precondition);
+      yield* recorded(written, "restoreVersion");
+      return written;
     }),
     facts: Effect.fn(`${type}.publicationFacts`)(function* (id: string) {
       return yield* historyRead(id, facts.facts(id, MAX_HISTORY_LIMIT));
@@ -2753,7 +2892,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, Following, E, R>(
         yield* leaves.getMany(Arr.dedupe(ids)),
         (head) => head.action !== "delete" && readsHeadOf(viewer, head),
       );
-      const shown = yield* Effect.filter(heads, (head) => visible(viewer, head));
+      const shown = yield* visibleRows(viewer, heads);
       if (!Arr.isReadonlyArrayNonEmpty(shown)) return HashMap.empty<string, PublicationFact>();
       const pending = yield* facts.scheduled(Arr.map(shown, (head) => head.id));
       return HashMap.fromIterable(Arr.map(pending, (fact) => [fact.id, fact] as const));
@@ -2889,11 +3028,31 @@ export const defineSearchProjection = (declaration: {
 };
 
 /**
+ * The leaf's own read rule for a viewer, or `always` for a leaf without one.
+ * Deleted rows are the view-deleted rung's alone, whatever was asked.
+ */
+const readableFilter = (
+  rule: Option.Option<ReadableRule>,
+  policy: AccessPolicy,
+  viewer: Viewer,
+  includeDeleted: boolean,
+): ListFilter =>
+  Option.match(rule, {
+    onNone: () => always,
+    onSome: (admits) =>
+      admits(viewer, {
+        includeDeleted: includeDeleted && Option.exists(knownViewer(viewer), policy.canViewDeleted),
+      }),
+  });
+
+/**
  * The read scope a search over one leaf must apply to its hits: exactly the
  * filter {@link defineSubtype}'s `list` reads under (`list` calls this), the
  * soft-delete arm, the access kind's privacy arm (owned visibility and draft
  * through {@link ownedListFilter}; the reference privacy arm with its
- * followers, `PUB-009`) and the family's own `where`, so a search can never
+ * followers, `PUB-009`), the leaf's own `readable` rule when it declares one
+ * (pass it, or the search shows rows `list` hides) and the family's own
+ * `where`, so a search can never
  * surface a row `list` hides (`SEC-AUTH-ENUM-001`). The application renders
  * it into its search query as the list store renders it into the list's. On
  * a leaf with the live pointer ({@link SubtypeDefinition.publication}) the
@@ -2903,24 +3062,27 @@ export const defineSearchProjection = (declaration: {
  *
  * @since 0.1.0
  */
-export const searchScopeFilter = <Following>(
+export const searchScopeFilter = (
   leaf: {
     readonly access: LeafAccess;
     readonly columns: HashSet.HashSet<string>;
     readonly policy: AccessPolicy;
-    readonly followers: FollowerSeam<Following, unknown, unknown>;
+    readonly followers: FollowerSeam<unknown, unknown>;
+    /** The leaf's {@link SubtypeDefinition.readable}, when it declares one. */
+    readonly readable?: ReadableRule;
   },
   viewer: Viewer,
-  request: Pick<ListRequest<Following>, "includeDeleted" | "where">,
-): ListFilter<Following> => {
+  request: Pick<ListRequest, "includeDeleted" | "where">,
+): ListFilter => {
   const { access, columns, policy, followers } = leaf;
   const privacy =
     access.kind === "owned"
       ? ownedListFilter(access, columns, readScopeFor(viewer, policy, followers))
       : referencePrivacyFilter(viewer, policy, columns, Option.some({ access, followers }));
-  return and<Following>(
+  return and(
     softDeleteFilter(viewer, policy, request.includeDeleted),
     privacy,
+    readableFilter(Option.fromUndefinedOr(leaf.readable), policy, viewer, request.includeDeleted),
     request.where,
   );
 };
@@ -2935,10 +3097,10 @@ const readsEveryHead = (access: LeafAccess, policy: AccessPolicy, viewer: Viewer
   );
 
 /** The heads a viewer below the head-reading rungs reads: their own, on an owned leaf. */
-const ownHeadsOf = <Following>(access: LeafAccess, viewer: Viewer): ListFilter<Following> =>
+const ownHeadsOf = (access: LeafAccess, viewer: Viewer): ListFilter =>
   access.kind === "owned"
     ? Option.match(knownViewer(viewer), {
-        onNone: (): ListFilter<Following> => never,
+        onNone: (): ListFilter => never,
         onSome: (account) => eq(access.ownerColumn, account.id),
       })
     : never;
@@ -2959,7 +3121,7 @@ const ownHeadsOf = <Following>(access: LeafAccess, viewer: Viewer): ListFilter<F
  * ```ts
  * import { deepStrictEqual } from "node:assert";
  * import * as Option from "effect/Option";
- * import { never } from "@thomasfosterau/pulpit/Filter";
+ * import { eq, never } from "@thomasfosterau/pulpit/Filter";
  * import { ownedAccess, searchHeadFor, type AccessPolicy } from "@thomasfosterau/pulpit/Subtype";
  *
  * const policy: AccessPolicy = {
@@ -2972,16 +3134,16 @@ const ownHeadsOf = <Following>(access: LeafAccess, viewer: Viewer): ListFilter<F
  * deepStrictEqual(searchHeadFor(leaf, Option.none()), never);
  * deepStrictEqual(
  *   searchHeadFor(leaf, Option.some({ id: "u-1", role: "member" })),
- *   { kind: "eq", column: "ownerId", value: "u-1" },
+ *   eq("ownerId", "u-1"),
  * );
  * ```
  *
  * @since 0.2.0
  */
-export const searchHeadFor = <Following>(
+export const searchHeadFor = (
   leaf: { readonly access: LeafAccess; readonly policy: AccessPolicy },
   viewer: Viewer,
-): ListFilter<Following> =>
+): ListFilter =>
   readsEveryHead(leaf.access, leaf.policy, viewer) ? always : ownHeadsOf(leaf.access, viewer);
 
 /**
@@ -3064,11 +3226,12 @@ export interface ResourceCacheSeam<Resource, R> {
 }
 
 /**
- * The resource cache's write-through as an {@link AfterWriteHook}: a write
- * whose writer re-read the resource sets it, and any other (a `delete`, or a
- * write whose re-read failed or no longer shows the row) evicts it
- * (`CACHE-AUTH-005`). {@link subtypeHandlers} runs it first, before the
- * leaf's own after hooks, whenever its config has a cache. Its failures reach
+ * The resource cache's write-through as an {@link AfterWriteHook}: an event
+ * with a resource sets it, and one without (a `delete`, or a row that no
+ * longer reads) evicts it (`CACHE-AUTH-005`). {@link subtypeHandlers} runs it
+ * first, before the leaf's own after hooks, whenever its config has a cache,
+ * and gives it the anonymous reader's resource. A caller running it alone
+ * must do the same: the event an after hook is shown holds the writer's. Its failures reach
  * the hooks' `afterFailure` policy; a cache-fronted leaf should choose
  * `"defect"` so the client or job retries a failed eviction.
  *
@@ -3111,11 +3274,12 @@ export interface CommittedWrite<Resource> extends ChainWrite {
  *
  * Every write re-reads the row after the chain write and hands it to the
  * leaf's after hooks ({@link LifecycleHooks}), the cache write-through
- * ({@link cacheWriteThrough}) first, so it writes the resource through the
- * cache; that write-through is why these exist rather than each route
+ * first; that write-through is why these exist rather than each route
  * calling the operation directly: the cache serves
  * anonymous reads, and a write that skipped it would leave them on the
- * superseded content until the TTL expired. The re-read runs as the writer,
+ * superseded content until the TTL expired. So what it holds is the resource
+ * as an anonymous reader gets it, never the writer's re-read, and a row the
+ * public can't read is evicted. The re-read runs as the writer,
  * so a write that hides the row from its own writer fails it
  * (`NodeNotFound`) after the write committed; the handler then evicts the
  * entry, as it does for any re-read failure, so the cache never keeps the
@@ -3309,24 +3473,24 @@ export const subtypeHandlers = <Resource, E, R>(
     );
 
   /**
-   * The cache write-through. On a publish-gated leaf the writer's re-read
-   * is the head, which must never reach a public cache, so the cache is
-   * given the resource as an anonymous reader gets it (the live version),
-   * or evicts (`CACHE-AUTH-005`).
+   * The cache write-through. The writer's re-read is shaped for the writer
+   * and, on a publish-gated leaf, is the head, so it never reaches a public
+   * cache: the cache is given the resource as an anonymous reader gets it,
+   * or evicts (`CACHE-AUTH-005`). A row its own writer can't re-read evicts
+   * without another read.
    */
   const cacheHook = (
     cache: ResourceCacheSeam<Resource, R>,
-  ): AfterWriteHook<Resource, CacheEvictionFailed, R> =>
-    Option.isNone(ops.publication)
-      ? cacheWriteThrough(cache)
-      : {
-          name: "cache",
-          run: (event) =>
-            ops.publicResource(event.write.id).pipe(
-              Effect.flatMap((resource) => cacheWriteThrough(cache).run({ ...event, resource })),
-              Effect.catchCause(() => cache.delete(event.write.id, event.write.version)),
-            ),
-        };
+  ): AfterWriteHook<Resource, CacheEvictionFailed, R> => ({
+    name: "cache",
+    run: (event) =>
+      Option.isNone(event.resource)
+        ? cache.delete(event.write.id, event.write.version)
+        : ops.publicResource(event.write.id).pipe(
+            Effect.flatMap((resource) => cacheWriteThrough(cache).run({ ...event, resource })),
+            Effect.catchCause(() => cache.delete(event.write.id, event.write.version)),
+          ),
+  });
 
   /**
    * The cache step inside an outer transaction: the write hasn't committed,
@@ -3480,9 +3644,8 @@ export const subtypeHandlers = <Resource, E, R>(
  * absent), ties in the header's own order. A range weighted 0, the wildcard
  * `*`, an empty range and one with a malformed weight are dropped, so a
  * header that names nothing usable asks for nothing. Tags are kept as
- * given: compare them as the leaf stores its locales (normalise case
- * before writing, if the application's tags vary). Absent, nothing. Never
- * throws.
+ * given: {@link localePreferences} canonicalises them. Absent, nothing.
+ * Never throws.
  *
  * @example
  * ```ts
@@ -3532,8 +3695,11 @@ const languageOrder = Order.combine(
 
 /**
  * The locales a localised read tries, in order: each requested tag, each
- * followed by its shorter prefixes (`fr-CH` → `fr`), then the leaf's
- * default, each tag once, empty tags dropped. What
+ * followed by its CLDR ancestors (`en-AU` → `en-001` → `en`, `es-MX` →
+ * `es-419` → `es`), then the leaf's default, each tag once. Tags are
+ * canonicalised (`en-au` reads `en-AU`), as the write path stores them, and
+ * malformed ones dropped. CLDR never crosses scripts: `zh-TW` falls back to
+ * `zh-Hant`, not to `zh`, which is Simplified. What
  * {@link subtypeResourceHandlers} hands `getLocalised` for a request's
  * `Accept-Language`. Never throws.
  *
@@ -3543,6 +3709,7 @@ const languageOrder = Order.combine(
  * import { localePreferences } from "@thomasfosterau/pulpit/Subtype";
  *
  * deepStrictEqual(localePreferences(["fr-CH", "de"], "en"), ["fr-CH", "fr", "de", "en"]);
+ * deepStrictEqual(localePreferences(["es-MX"], "en"), ["es-MX", "es-419", "es", "en"]);
  * deepStrictEqual(localePreferences([], "en"), ["en"]);
  * ```
  *
@@ -3552,17 +3719,10 @@ export const localePreferences = (
   requested: ReadonlyArray<string>,
   defaultLocale: string,
 ): ReadonlyArray<string> =>
-  Arr.dedupe(
-    Arr.filter([...Arr.flatMap(requested, prefixesOf), defaultLocale], (tag) => tag !== ""),
-  );
-
-/** A tag and its shorter prefixes, longest first (empty subtags dropped): `zh-Hant-TW` → `zh-Hant-TW`, `zh-Hant`, `zh`. */
-const prefixesOf = (tag: string): ReadonlyArray<string> => {
-  const subtags = Arr.filter(tag.split("-"), Str.isNonEmpty);
-  return Arr.makeBy(subtags.length, (shorter) =>
-    subtags.slice(0, subtags.length - shorter).join("-"),
-  );
-};
+  Arr.dedupe([
+    ...Arr.flatMap(requested, localeChain),
+    ...Option.toArray(canonicalTag(defaultLocale)),
+  ]);
 
 /**
  * How a localised leaf's JSON:API handlers read the request's locale and
@@ -3601,11 +3761,17 @@ export interface LocaleWire<R> {
   readonly varied: Effect.Effect<void, never, R>;
 }
 
-/** The first tag of a `Content-Language` header; the default without one. */
+/**
+ * The first tag of a `Content-Language` header, canonicalised; the default
+ * without one. A malformed tag is left as sent, for the write to refuse.
+ */
 const writeLocale = <R>(wire: LocaleWire<R>): Effect.Effect<string, never, R> =>
   Effect.map(wire.contentLanguage, (header) =>
     Option.getOrElse(
-      Option.flatMap(header, (value) => Arr.head(acceptLanguageTags(value))),
+      Option.map(
+        Option.flatMap(header, (value) => Arr.head(acceptLanguageTags(value))),
+        (tag) => Option.getOrElse(canonicalTag(tag), () => tag),
+      ),
       () => wire.defaultLocale,
     ),
   );
@@ -3956,7 +4122,11 @@ const localeViolation = (
   if (Option.isSome(shared)) {
     return Option.some(`'${shared.value}' is translated: write it per locale`);
   }
-  if (tags.some(Str.isEmpty)) return Option.some("a locale tag is empty");
+  // Dropping a locale names a tag already stored, whatever its spelling.
+  const misspelt = Arr.findFirst(tags, (tag) =>
+    locales[tag] === null ? Option.none() : tagViolation(tag),
+  );
+  if (Option.isSome(misspelt)) return misspelt;
   return Arr.findFirst(tags, (tag) =>
     Option.fromNullishOr(locales[tag]).pipe(
       Option.flatMap((change) =>

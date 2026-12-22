@@ -25,8 +25,7 @@
  * - **EXIF location is stripped by default**.
  *   A family opts in with `keepLocation: true` to record the GPS fields.
  *   This does not touch the bytes: an image's own EXIF block still carries
- *   its coordinates unless the application's transform (or its extractor's
- *   re-encode) strips them. See the package docs/media.md → `./Media` for
+ *   its coordinates unless the file writes it is declared over strip them. See the package docs/media.md → `./Media` for
  *   the trade-off.
  * - **A rendition is served only for bytes a node the viewer can read
  *   references** ({@link defineRenditions}): the kernel owns the width
@@ -561,11 +560,13 @@ export interface RenditionRequest {
 }
 
 /**
- * The operations {@link defineRenditions} produces.
+ * The operations {@link defineRenditions} produces: `E` and `R` are the
+ * gate's, from the reference index and the leaves' reads; `TE` and `TR` are
+ * the transform's, which only `serve` runs.
  *
  * @since 0.2.0
  */
-export interface RenditionOps<A, E, R> {
+export interface RenditionOps<A, E, R, TE = E, TR = R> {
   /**
    * Whether some node the viewer can read references these bytes, with
    * them confirmed (not `bytesPending`): the gate alone, for a route that
@@ -581,8 +582,8 @@ export interface RenditionOps<A, E, R> {
     request: RenditionRequest,
   ) => Effect.Effect<
     { readonly width: number; readonly format: string; readonly rendition: A },
-    RenditionNotFound | E,
-    R
+    RenditionNotFound | E | TE,
+    R | TR
   >;
 }
 
@@ -600,12 +601,12 @@ const isContentHash = Schema.is(ContentHash);
  *
  * @since 0.2.0
  */
-export const defineRenditions = <Resource, A, E, R>(definition: {
+export const defineRenditions = <Resource, A, E, R, TE = E, TR = R>(definition: {
   readonly policy: RenditionPolicy;
   readonly references: MediaReferences<E, R>;
   readonly leaves: ReadonlyArray<MediaLeaf<Resource, E, R>>;
-  readonly transform: RenditionTransform<A, E, R>;
-}): RenditionOps<A, E, R> => {
+  readonly transform: RenditionTransform<A, TE, TR>;
+}): RenditionOps<A, E, R, TE, TR> => {
   const policy = checkPolicy(definition.policy);
   const { references, leaves, transform } = definition;
 

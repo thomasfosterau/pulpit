@@ -17,8 +17,7 @@ import {
   StaleVersion,
   VersionConflict,
   VersionNotFound,
-  type ChainPatch,
-  type ChainState,
+  type ColumnValue,
   type LocalePatch,
   type LocaleStates,
   type Precondition,
@@ -31,7 +30,7 @@ import {
   type VersionSnapshot,
   type VersionWriteMetadata,
 } from "@thomasfosterau/pulpit/VersionChain";
-import * as Pg from "@thomasfosterau/effect-orm-pg/VersionChain";
+import * as Pg from "@thomasfosterau/effect-orm-domain/VersionChain";
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -40,6 +39,7 @@ import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import { isNodeId } from "./node-id.ts";
+import { fromOptions, toOptions } from "./nulls.ts";
 
 /**
  * The root version extras the kernel can record on a write: the contributor
@@ -90,10 +90,27 @@ export interface ChainMetadataReader<I> {
   ) => Effect.Effect<MetadataPage, Pg.ChainError, I>;
 }
 
+/** One column's value as effect-orm holds it: a nullable column's is an `Option`. */
+type StoredValue = NonNullable<ColumnValue> | Option.Option<ColumnValue>;
+
+/**
+ * A state as effect-orm's chain holds it.
+ *
+ * @since 0.0.0
+ */
+export type StoredState = { readonly [column: string]: StoredValue };
+
+/**
+ * A patch as effect-orm's chain takes it: an `undefined` column carries forward.
+ *
+ * @since 0.0.0
+ */
+export type StoredPatch = Partial<StoredState>;
+
 /**
  * A leaf's effect-orm chain operations with the leaf's own state types
- * erased to the kernel's: a state is a {@link ChainState} keyed by field, a
- * patch a {@link ChainPatch}, the keyed level the kernel's locale level. The
+ * erased: a state is a {@link StoredState} keyed by field, a patch a
+ * {@link StoredPatch}, the keyed level one of each per locale. The
  * kernel's state is untyped by design (a leaf's `Resource` schema validates
  * it above the port), so this is the shape the port hands the chain. Only
  * the operations the port delegates to are named.
@@ -102,14 +119,14 @@ export interface ChainMetadataReader<I> {
  */
 export type ErasedLeafChain<I> = Pick<
   Pg.LeafChain<
-    ChainState,
-    ChainState,
-    ChainPatch,
+    StoredState,
+    StoredState,
+    StoredPatch,
     never,
     RootVersionExtra,
-    LocaleStates,
-    LocalePatch,
-    never,
+    { readonly [locale: string]: StoredState },
+    { readonly [locale: string]: Option.Option<StoredPatch> },
+    StoredState,
     string,
     I
   >,
@@ -173,12 +190,27 @@ export interface LeafChainOptions<I> {
 /**
  * The chain's write options from the kernel's actor and precondition: the
  * actor is required (`undefined` for no session), and an absent
- * `expectedVersion` is forwarded as absent.
+ * `expectedVersion` is left out.
  */
-const writeOptions = (actorId: Option.Option<string>, precondition: Precondition) => ({
+const writeOptions = (actorId: Option.Option<string>, { expectedVersion }: Precondition) => ({
   actor: Option.getOrUndefined(actorId),
-  expectedVersion: precondition.expectedVersion,
+  ...(expectedVersion !== undefined && { expectedVersion }),
 });
+
+/** The kernel's locale level as the chain's keyed level, left out when absent. */
+const keyedStates = ({ locales }: { readonly locales?: LocaleStates }) =>
+  locales === undefined ? {} : { keyed: R.map(locales, toOptions) };
+
+/** The kernel's locale patch as the chain's: `null` drops the locale, `undefined` carries it. */
+const keyedPatch = ({ locales }: { readonly locales?: LocalePatch }) =>
+  locales === undefined
+    ? {}
+    : {
+        keyed: R.map(
+          R.filter(locales, (patch) => patch !== undefined),
+          (patch) => Option.map(Option.fromNullishOr(patch), toOptions),
+        ),
+      };
 
 /** An entry in the kernel's shape, with its root version metadata. */
 const toEntry = (entry: Pg.Entry, metadata: VersionChangeMetadata): VersionChainEntry => ({
@@ -195,17 +227,19 @@ const metadataOnly = (entry: VersionChainEntry): VersionChangeMetadata => ({
 
 /** A snapshot in the kernel's shape: the keyed level as `locales`, omitted when it carries none. */
 const toSnapshot = (
-  snapshot: Pg.Snapshot<ChainState, LocaleStates>,
+  snapshot: Pg.Snapshot<StoredState, { readonly [locale: string]: StoredState }>,
   metadata: VersionChangeMetadata,
 ): VersionSnapshot => {
   const entry = {
     ...toEntry(snapshot, metadata),
-    state: snapshot.state,
+    state: fromOptions(snapshot.state),
   };
-  return R.isEmptyRecord(snapshot.keyed) ? entry : { ...entry, locales: snapshot.keyed };
+  return R.isEmptyRecord(snapshot.keyed)
+    ? entry
+    : { ...entry, locales: R.map(snapshot.keyed, fromOptions) };
 };
 
-// The chain's errors carry the kernel's names and fields (effect-orm-pg's
+// The chain's errors carry the kernel's names and fields (effect-orm-domain's
 // `VersionChain`), so each maps onto the kernel's class of the same name. The
 // mapping narrows by class, since the driver's own errors pass through.
 const nodeNotFound = (error: Pg.NodeNotFound) =>
@@ -237,7 +271,8 @@ const writeError = <E>(error: E | Pg.NodeNotFound | Pg.StaleVersion | Pg.Version
 /**
  * One leaf's effect-orm chain operations as the kernel's {@link VersionChain}
  * port. `actorId` becomes the chain's `actor`, `proposedBy` the root version
- * row's `proposedBy` extra, `locales` the chain's keyed level (`keyed`), and
+ * row's `proposedBy` extra, `locales` the chain's keyed level (`keyed`),
+ * `stable` the levels' stable columns, and
  * each of the chain's tagged errors the kernel's of the same name
  * (`NodeAlreadyExists`, `NodeNotFound`, `VersionNotFound`, `StaleVersion`,
  * `VersionConflict`; `BrokenChain` stays a defect). `purge` is the
@@ -286,7 +321,7 @@ export const fromLeafChain = <I>(
         root.minor = input.minor;
         recorded = true;
       }
-      return { root: recorded ? root : undefined };
+      return recorded ? { root } : {};
     });
 
   const metadataAt = (id: string, version: bigint) =>
@@ -300,12 +335,12 @@ export const fromLeafChain = <I>(
   const merge =
     (write: ErasedLeafChain<I>["update"]): VersionChain<Pg.ChainError, I>["update"] =>
     (input) =>
-      Effect.flatMap(rootOf(input.id, input), ({ root }) =>
+      Effect.flatMap(rootOf(input.id, input), (root) =>
         write({
           id: input.id,
-          patch: input.patch,
-          keyed: input.locales,
-          root,
+          patch: toOptions(input.patch),
+          ...keyedPatch(input),
+          ...root,
           ...writeOptions(input.actorId, input),
         }),
       ).pipe(Effect.mapError(writeError));
@@ -317,12 +352,13 @@ export const fromLeafChain = <I>(
           Option.getOrElse(input.id, () => ""),
           input,
         ),
-        ({ root }) =>
+        (root) =>
           chain.create({
-            id: Option.getOrUndefined(input.id),
-            state: input.state,
-            keyed: input.locales,
-            root,
+            ...Option.match(input.id, { onNone: () => ({}), onSome: (id) => ({ id }) }),
+            state: toOptions(input.state),
+            ...keyedStates(input),
+            ...(input.stable !== undefined && { stable: toOptions(input.stable) }),
+            ...root,
             actor: Option.getOrUndefined(input.actorId),
           }),
       ).pipe(
@@ -337,12 +373,12 @@ export const fromLeafChain = <I>(
     update: merge(chain.update),
     restore: merge(chain.restore),
     delete: (id, actorId, precondition = {}) =>
-      Effect.flatMap(rootOf(id, precondition), ({ root }) =>
-        chain.delete(id, { ...writeOptions(actorId, precondition), root }),
+      Effect.flatMap(rootOf(id, precondition), (root) =>
+        chain.delete(id, { ...writeOptions(actorId, precondition), ...root }),
       ).pipe(Effect.mapError(writeError)),
     restoreVersion: (id, version, actorId, precondition = {}) =>
-      Effect.flatMap(rootOf(id, precondition), ({ root }) =>
-        chain.restoreVersion(id, version, { ...writeOptions(actorId, precondition), root }),
+      Effect.flatMap(rootOf(id, precondition), (root) =>
+        chain.restoreVersion(id, version, { ...writeOptions(actorId, precondition), ...root }),
       ).pipe(
         Effect.mapError((error) =>
           Schema.is(Pg.VersionNotFound)(error)

@@ -9,8 +9,9 @@
 
 import { Client, Database, Expr, Table } from "@thomasfosterau/effect-orm";
 import type { AnyExpr, AnySubquery, OrderTerm, Predicate } from "@thomasfosterau/effect-orm/Expr";
-import { Column, PgSchema, VersionTree } from "@thomasfosterau/effect-orm-pg";
-import type { ChainError as PgChainError } from "@thomasfosterau/effect-orm-pg/VersionChain";
+import { Column, PgSchema } from "@thomasfosterau/effect-orm-pg";
+import { VersionTree } from "@thomasfosterau/effect-orm-domain";
+import type { ChainError as PgChainError } from "@thomasfosterau/effect-orm-domain/VersionChain";
 import * as PulpitPg from "@thomasfosterau/pulpit-pg";
 import {
   makeVersionChains,
@@ -26,12 +27,15 @@ import type {
   LiveView,
   PublicationStore,
 } from "@thomasfosterau/pulpit/Subtype";
+import { makeLeafLog } from "@thomasfosterau/pulpit-pg/Leaf";
+import type { Log } from "@thomasfosterau/pulpit/Leaf";
 import {
   makePublications,
   type Publications,
   type PublishGated,
 } from "@thomasfosterau/pulpit-pg/Publication";
 import {
+  makeLeafStore,
   makeLeafStores,
   makeNodeOwnerTable,
   OWNER_COLUMN,
@@ -45,10 +49,12 @@ import {
   renderListFilter,
   renderListOrder,
   renderWhere,
+  tableRelation,
   type FilterColumn,
   type FilterColumns,
   type FilterPredicate,
-  type FilterSet,
+  type FilterRelation,
+  type FilterRelations,
 } from "@thomasfosterau/pulpit-pg/Filter";
 import { makePathStore, makePathTable, type PathTable } from "@thomasfosterau/pulpit-pg/Paths";
 import type { PathStore } from "@thomasfosterau/pulpit/Paths";
@@ -151,6 +157,7 @@ export type _Root = Assert<
   Equals<
     keyof typeof PulpitPg,
     | "VersionChain"
+    | "Leaf"
     | "LeafStore"
     | "Filter"
     | "Publication"
@@ -208,9 +215,22 @@ const stores = makeLeafStores({ tree, tables, views: treeViews, owners, client: 
 export type _Owners = Assert<Equals<typeof owners, NodeOwnerTable>>;
 export type _OwnerColumn = Assert<Equals<typeof OWNER_COLUMN, "ownerId">>;
 export type _Stores = Assert<Equals<typeof stores, LeafStores<"post" | "page", Db>>>;
-export type _Store = Assert<
-  Equals<(typeof stores)["post"], LeafStore<LeafRow, FilterSet, StoreError, Db>>
->;
+export type _Store = Assert<Equals<(typeof stores)["post"], LeafStore<LeafRow, StoreError, Db>>>;
+
+const oneStore = makeLeafStore({
+  type: "post",
+  tree,
+  tables,
+  views: treeViews,
+  owners,
+  client: Db,
+});
+export type _OneStore = Assert<Equals<typeof oneStore, LeafStore<LeafRow, StoreError, Db>>>;
+
+// ── ./leaf ───────────────────────────────────────────────────────────────
+
+const leafLog = makeLeafLog({ type: "post", tables, client: Db });
+export type _LeafLog = Assert<Equals<typeof leafLog, Log<StoreError, Db>>>;
 
 // A localised leaf's store reads its keyed view (`VersionTree.views`' `keyed`).
 export type _KeyedViews = Assert<
@@ -223,18 +243,36 @@ export type _KeyedViews = Assert<
 // ── ./filter ─────────────────────────────────────────────────────────────
 
 export type _FilterColumn = Assert<Equals<FilterColumn, AnyExpr>>;
-export type _FilterSet = Assert<Equals<FilterSet, AnySubquery | AnyExpr>>;
+export type _FilterRelation = Assert<
+  Equals<
+    FilterRelation,
+    {
+      readonly columns: FilterColumns;
+      readonly members: (where: FilterPredicate) => AnySubquery | AnyExpr;
+    }
+  >
+>;
+export type _FilterRelations = Assert<
+  Equals<FilterRelations, { readonly [name: string]: FilterRelation }>
+>;
+export type _TableRelation = Assert<
+  Equals<typeof tableRelation, (table: Table.AnyTable, key: string) => FilterRelation>
+>;
 export type _FilterPredicate = Assert<Equals<FilterPredicate, Predicate<string>>>;
 export type _Render = Assert<
   Equals<
     typeof renderListFilter,
-    (filter: ListFilter<FilterSet>, columns: FilterColumns) => Option.Option<FilterPredicate>
+    (
+      filter: ListFilter,
+      columns: FilterColumns,
+      relations?: FilterRelations,
+    ) => Option.Option<FilterPredicate>
   >
 >;
 export type _RenderWhere = Assert<
   Equals<
     typeof renderWhere,
-    (filter: ListFilter<FilterSet>, columns: FilterColumns) => FilterPredicate
+    (filter: ListFilter, columns: FilterColumns, relations?: FilterRelations) => FilterPredicate
   >
 >;
 export type _RenderOrder = Assert<
@@ -280,11 +318,9 @@ export type _PublishGated = Assert<
     PublishGated<StoreError, Db>,
     {
       readonly facts: PublicationStore<StoreError, Db>;
-      readonly live: LiveView<LeafRow, FilterSet, StoreError, Db>;
-      readonly leaves: LeafStore<LeafRow, FilterSet, StoreError, Db>;
-      readonly searchBranch: (
-        options: SearchBranchOptions,
-      ) => SearchBranch<FilterSet, StoreError, Db>;
+      readonly live: LiveView<LeafRow, StoreError, Db>;
+      readonly leaves: LeafStore<LeafRow, StoreError, Db>;
+      readonly searchBranch: (options: SearchBranchOptions) => SearchBranch<StoreError, Db>;
     }
   >
 >;
@@ -320,9 +356,7 @@ const textBranch = makeSearchBranch({
   client: Db,
 });
 
-export type _SearchBranch = Assert<
-  Equals<typeof textBranch, SearchBranch<FilterSet, StoreError, Db>>
->;
+export type _SearchBranch = Assert<Equals<typeof textBranch, SearchBranch<StoreError, Db>>>;
 export type _SearchBranchOptions = Assert<
   Equals<
     SearchBranchOptions,
@@ -355,8 +389,9 @@ const edgeStore = makeEdgeStore({
 export type _EdgeStore = Assert<
   Equals<
     typeof edgeStore,
-    EdgeStore<EdgeRow, FilterSet, StoreError, Db> & {
+    EdgeStore<EdgeRow, StoreError, Db> & {
       readonly closeValidity: CloseValidity<StoreError, Db>;
+      readonly relations: FilterRelations;
     }
   >
 >;
@@ -474,7 +509,7 @@ const socialStore = makeSocialStore({ table: relationshipTable, client: Db });
 
 export type _RelationshipTable = Assert<Equals<typeof relationshipTable, RelationshipTable>>;
 export type _SocialStore = Assert<
-  Equals<typeof socialStore, SocialStore<FilterSet, StoreError, Db>>
+  Equals<typeof socialStore, SocialStore<StoreError, Db> & { readonly relations: FilterRelations }>
 >;
 
 // ── ./memberships ────────────────────────────────────────────────────────
@@ -494,7 +529,10 @@ const groupOwners = makeGroupOwners({
 
 export type _MembershipTable = Assert<Equals<typeof membershipTable, MembershipTable>>;
 export type _MembershipStore = Assert<
-  Equals<typeof membershipStore, MembershipStore<FilterSet, StoreError, Db>>
+  Equals<
+    typeof membershipStore,
+    MembershipStore<StoreError, Db> & { readonly relations: FilterRelations }
+  >
 >;
 export type _GroupOwners = Assert<
   Equals<typeof groupOwners, GroupOwnership<StoreError, Db> & GroupOwnerStore<StoreError, Db>>

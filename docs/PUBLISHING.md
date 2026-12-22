@@ -1,6 +1,6 @@
 # Publishing
 
-Releases use [Changesets](https://github.com/changesets/changesets) and npm [trusted publishing](https://docs.npmjs.com/trusted-publishers) (OIDC); there is no `NPM_TOKEN`. Packages version independently. `@thomasfosterau/pulpit-wordpress` and `@thomasfosterau/pulpit-pg` stay `"private": true` (never versioned or published) until their first-publish setup below; `tests/dist-consumer` is ignored.
+Releases use [Changesets](https://github.com/changesets/changesets) and npm [trusted publishing](https://docs.npmjs.com/trusted-publishers) (OIDC); there is no `NPM_TOKEN`. Public packages version together (the `fixed` group in `.changeset/config.json`). `@thomasfosterau/pulpit-wordpress` stays `"private": true` (never versioned or published) until its first-publish setup below; `tests/dist-consumer` is ignored.
 
 ## Flow
 
@@ -24,7 +24,7 @@ Repository settings, once:
 
 Per package (npm binds trusted publishers per package, and only to an existing one):
 
-1. Release the kernel first. For an adapter, remove `"private": true` in a PR with a changeset for its first release (`minor` gives `0.1.0`), and update its README status.
+1. Release the kernel first. For an adapter, remove `"private": true` in a PR with a changeset for its first release (it joins at the group's next version), and update its README status.
 2. Publish only the unpublished package's first version by hand as described in **First publish / new package** below. Then merge the Version Packages PR: the release job skips versions already on npm and tags them.
 3. After the first publish, add the trusted publisher on npmjs.com as described below, including **Allowed actions** and the 2-day deadline, then revoke any one-time token.
 

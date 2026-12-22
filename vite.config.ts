@@ -7,6 +7,7 @@ const releaseBuilds = [
   "@thomasfosterau/pulpit#build",
   "@thomasfosterau/pulpit-wordpress#build",
   "@thomasfosterau/pulpit-pg#build",
+  "@thomasfosterau/pulpit-media#build",
 ];
 
 export default defineConfig({
@@ -117,6 +118,14 @@ export default defineConfig({
           "typescript/no-unsafe-type-assertion": "off",
         },
       },
+      // A leaf's columns hold whatever a database column does, and a `float8`
+      // one holds `NaN` and the infinities, so the non-finite numbers are meant.
+      {
+        files: ["packages/pulpit/src/Leaf.ts", "packages/pulpit/src/internal/column-leaf.ts"],
+        rules: {
+          "effecttsgo/schema-number": "off",
+        },
+      },
       // pulpit-pg's stores are generic over the application's tree, so the
       // client they yield is the application's database client with its
       // database erased (`Client.DatabaseClient<any>`): effect-orm checks
@@ -137,7 +146,7 @@ export default defineConfig({
         },
       },
       // pulpit-pg's `makeVersionChains` is the type-erasure seam between
-      // effect-orm-pg `VersionChain`'s per-leaf typed chains and the
+      // effect-orm-domain `VersionChain`'s per-leaf typed chains and the
       // kernel's untyped `VersionChain` port. Each leaf's chain is typed by
       // conditional types over the application's unresolved tree, and its
       // inputs are contravariant in them, so TypeScript can relate it to the
@@ -166,12 +175,13 @@ export default defineConfig({
       // harness") that `@effect/vitest`'s `it.effect` can't stand in for:
       // vitest's global setup, which runs before any test; the suites'
       // database fixture, which boots PGlite once per worker and hands
-      // vitest's Promise hooks their runners; and the database run of the
+      // vitest's Promise hooks their runners; and the database runs of the
       // kernel's `versionChainConformance`, whose harness takes Promises.
       {
         files: [
           "packages/pulpit-pg/tests/integration/global-setup.ts",
           "packages/pulpit-pg/tests/fixtures/database.ts",
+          "packages/pulpit-pg/tests/database/leaf.test.ts",
           "packages/pulpit-pg/tests/database/version-chain.test.ts",
         ],
         rules: {
@@ -295,6 +305,7 @@ export default defineConfig({
           "@thomasfosterau/pulpit#check",
           "@thomasfosterau/pulpit-wordpress#check",
           "@thomasfosterau/pulpit-pg#check",
+          "@thomasfosterau/pulpit-media#check",
           "@pulpit/dist-consumer#check",
         ],
         cache: false,

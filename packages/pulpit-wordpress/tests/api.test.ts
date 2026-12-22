@@ -44,7 +44,6 @@ import {
   makeInMemoryLeafStore,
   makeInMemoryPathStore,
   makeInMemorySearchBranch,
-  type InMemoryFollowing,
   makeInMemoryPublication,
 } from "@thomasfosterau/pulpit/testing";
 import type { ColumnValue, LocaleStates } from "@thomasfosterau/pulpit/VersionChain";
@@ -356,7 +355,7 @@ const site = (options: SiteOptions = {}) => {
     leafStores.posts.leaves.list({ where: always, orderBy: [], limit: 10_000, offset: 0 }),
     (page) => page.rows,
   );
-  const searchPosts = (request: SearchRequest<InMemoryFollowing>) =>
+  const searchPosts = (request: SearchRequest) =>
     Effect.flatMap(
       Effect.all([viewerSeam, postRows], { concurrency: 1 }),
       ([who, rows]): Effect.Effect<ReadonlyArray<{ readonly id: string }>> =>
@@ -402,7 +401,7 @@ const site = (options: SiteOptions = {}) => {
       ? bind({ ...postBinding, defaultLocale: "en", search: searchPosts })
       : bind({ ...postBinding, search: searchPosts });
   };
-  const config: WordPressConfig<never, InMemoryFollowing> = {
+  const config: WordPressConfig<never> = {
     site: {
       url: "https://example.org",
       name: "Example",

@@ -13,6 +13,7 @@
  */
 
 import { Expr } from "@thomasfosterau/effect-orm";
+import { eq } from "@thomasfosterau/pulpit/Filter";
 import { versionChainConformance } from "@thomasfosterau/pulpit/testing";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -20,12 +21,14 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
+import { makeLeafStores } from "../../src/LeafStore.ts";
 import { makeVersionChains } from "../../src/VersionChain.ts";
 import { testDatabase, truncate, withDb } from "../fixtures/database.ts";
-import { Db, race, tables, tree } from "../fixtures/tree.ts";
+import { Db, owners, race, tables, tree, views } from "../fixtures/tree.ts";
 
 const { transact, exec, runPromise, reset } = testDatabase();
 const chains = makeVersionChains({ tree, tables, client: Db });
+const stores = makeLeafStores({ tree, tables, views, owners, client: Db });
 const notesVersion = tables.levels.notes.version;
 
 versionChainConformance(
@@ -101,17 +104,17 @@ describe("makeVersionChains over the database — beyond the conformance suite",
       expect(rows).toEqual([
         {
           version: 0n,
-          actor: "u-editor",
-          proposedBy: null,
-          changeNote: "Created",
-          minor: false,
+          actor: Option.some("u-editor"),
+          proposedBy: Option.none(),
+          changeNote: Option.some("Created"),
+          minor: Option.some(false),
         },
         {
           version: 1n,
-          actor: "u-editor",
-          proposedBy: "u-contributor",
-          changeNote: "Edited",
-          minor: true,
+          actor: Option.some("u-editor"),
+          proposedBy: Option.some("u-contributor"),
+          changeNote: Option.some("Edited"),
+          minor: Option.some(true),
         },
       ]);
     }),
@@ -137,6 +140,29 @@ describe("makeVersionChains over the database — beyond the conformance suite",
         transact(chains.notes.update({ id: ID, patch: {}, actorId })),
       );
       expect(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "").toContain("NodeNotFound");
+    }),
+  );
+
+  it.live("stable columns are written once, and read beside every later version", () =>
+    Effect.gen(function* () {
+      yield* exec(truncate);
+      yield* transact(
+        chains.links.create({
+          id: Option.some(ID),
+          state: { href: "/a" },
+          stable: { listId: "l-1" },
+          actorId,
+        }),
+      );
+      yield* transact(chains.links.update({ id: ID, patch: { href: "/b" }, actorId }));
+      const row = yield* transact(stores.links.get(ID));
+      expect(Option.getOrUndefined(row)).toMatchObject({ version: 1n, href: "/b", listId: "l-1" });
+      const snapshot = yield* transact(chains.links.getVersion(ID, 0n));
+      expect(snapshot.state).not.toHaveProperty("listId");
+      const listed = yield* transact(
+        stores.links.list({ where: eq("listId", "l-1"), orderBy: [], limit: 10, offset: 0 }),
+      );
+      expect(listed.rows.map((found) => found.id)).toEqual([ID]);
     }),
   );
 });

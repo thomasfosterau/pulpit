@@ -49,6 +49,7 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type { MemberSet } from "./Filter.ts";
 import { nowDate, signedIn as signedInAs } from "./internal/plain-rows.ts";
 import {
   Forbidden,
@@ -179,12 +180,11 @@ export class SelfInvitation extends Schema.TaggedError<
  * pending row is an invitation: only the invitation methods read or write
  * it, and every membership read (`roleOf`, `list`, `isMember`, `groupsOf`)
  * reads `status = 'active'` rows alone. A store seam: no policy, never
- * opens a transaction, fails only with its `E`. `Following` is the list
- * filter's `in` set (a subquery in SQL). See docs/seams.md.
+ * opens a transaction, fails only with its `E`. See docs/seams.md.
  *
  * @since 0.2.0
  */
-export interface MembershipStore<Following, E, R> {
+export interface MembershipStore<E, R> {
   /**
    * Insert the active membership; whether a row was written. Over a pending
    * invitation for the same key it activates that row with this role (the
@@ -217,11 +217,11 @@ export interface MembershipStore<Following, E, R> {
   /** Whether `accountId` is a member of `groupId`, as the audience seam asks it. */
   readonly isMember: (accountId: string, groupId: string) => Effect.Effect<boolean, E, R>;
   /**
-   * The groups `accountId` is a member of, as the list filter's `in` set (a
+   * The groups `accountId` is a member of, for `./Filter`'s `isIn` (in SQL, a
    * subquery: `select group_id from memberships where account_id = $1`,
    * never an array).
    */
-  readonly groupsOf: (accountId: string) => Following;
+  readonly groupsOf: (accountId: string) => MemberSet;
   /**
    * Delete at most `limit` rows of the account (account erasure,
    * in bounded batches: `PERF-DB-001`): its memberships, its
@@ -301,11 +301,11 @@ export interface GroupOwnerStore<E, R> {
  *
  * @since 0.2.0
  */
-export interface AudienceSeam<Following, E, R> {
+export interface AudienceSeam<E, R> {
   /** Whether `accountId` is a member of `groupId`. */
   readonly isMember: (accountId: string, groupId: string) => Effect.Effect<boolean, E, R>;
-  /** The groups `accountId` is a member of, as the list filter's `in` set. */
-  readonly groups: (accountId: string) => Following;
+  /** The groups `accountId` is a member of, for `./Filter`'s `isIn`. */
+  readonly groups: (accountId: string) => MemberSet;
 }
 
 /**
@@ -330,9 +330,9 @@ export interface AudienceSeam<Following, E, R> {
  *
  * @since 0.2.0
  */
-export const audienceSeam = <Following, E, R>(
-  store: Pick<MembershipStore<Following, E, R>, "isMember" | "groupsOf">,
-): AudienceSeam<Following, E, R> => ({
+export const audienceSeam = <E, R>(
+  store: Pick<MembershipStore<E, R>, "isMember" | "groupsOf">,
+): AudienceSeam<E, R> => ({
   isMember: store.isMember,
   groups: store.groupsOf,
 });
@@ -344,8 +344,8 @@ export const audienceSeam = <Following, E, R>(
  *
  * @since 0.2.0
  */
-export interface AudienceDefinition<Following, E, R> {
-  readonly store: MembershipStore<Following, E, R>;
+export interface AudienceDefinition<E, R> {
+  readonly store: MembershipStore<E, R>;
   readonly groups: GroupOwnership<E, R>;
   /** The request's viewer. */
   readonly viewer: Effect.Effect<Viewer, never, R>;
@@ -511,9 +511,7 @@ const notOwner = (groupId: string, owner: string, accountId: string) =>
  *
  * @since 0.2.0
  */
-export const defineAudience = <Following, E, R>(
-  definition: AudienceDefinition<Following, E, R>,
-): AudienceOps<E, R> => {
+export const defineAudience = <E, R>(definition: AudienceDefinition<E, R>): AudienceOps<E, R> => {
   const { store, groups } = definition;
   const signedIn = signedInAs(knownViewerOf(definition.viewer));
 

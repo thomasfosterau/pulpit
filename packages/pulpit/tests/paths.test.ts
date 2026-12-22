@@ -23,9 +23,7 @@ import {
   makeInMemoryVersionChain,
   makeInMemoryLeafStore,
   makeInMemoryPathStore,
-  type InMemoryFollowing,
 } from "../src/testing.ts";
-import * as HashSet from "effect/HashSet";
 import type { ColumnValue } from "../src/VersionChain.ts";
 import { gardeneriaPolicy, member, moderator, NOW, otherMember } from "./fixtures.ts";
 
@@ -51,7 +49,7 @@ const pagesLeaf = () => {
       leaves,
       viewer: Effect.sync(() => viewer),
       policy: gardeneriaPolicy,
-      followers: nobodyFollows<InMemoryFollowing>(HashSet.empty()),
+      followers: nobodyFollows,
       toResource: (row: LeafRow) => ({ id: row.id, slug: row["slug"] }),
     }),
     { column: "slug", paths, chain },

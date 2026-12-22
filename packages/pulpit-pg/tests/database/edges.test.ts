@@ -54,7 +54,6 @@ import { Db, owners, relations, tables, tree, views } from "../fixtures/tree.ts"
 const { transact: run } = testDatabase();
 
 const chains = makeVersionChains({ tree, tables, client: Db });
-const stores = makeLeafStores({ tree, tables, views, owners, client: Db });
 const uniqueKey = ["subjectId", "objectId", "role"];
 const store = makeEdgeStore({
   table: relations,
@@ -65,6 +64,14 @@ const store = makeEdgeStore({
   uniqueKey,
   identity: tables.root.identity,
   owners,
+  client: Db,
+});
+const stores = makeLeafStores({
+  tree,
+  tables,
+  views,
+  owners,
+  relations: store.relations,
   client: Db,
 });
 
@@ -98,6 +105,11 @@ const instant = (iso: string) => DateTime.toDate(DateTime.makeUnsafe(iso));
 const EARLY = instant("2020-01-01T00:00:00.000Z");
 const LATE = instant("2024-01-01T00:00:00.000Z");
 const CLOSE = instant("2025-06-01T00:00:00.000Z");
+/** The nth edge's creation instant. */
+const createdAt = (index: number) =>
+  DateTime.toDate(
+    DateTime.add(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"), { seconds: index }),
+  );
 /** A note: a node in the identity table with no row in the posts view. */
 const NOTE = node(90);
 
@@ -171,10 +183,15 @@ beforeEach(() =>
         actorId: Option.none(),
       }),
     );
-    // One transaction per insert, so each SQL edge has its own `created_at`.
+    // A `created_at` a second apart: PGlite's clock can repeat between two
+    // transactions, and a tie lists by random id.
     yield* Effect.forEach(
       edges,
-      (values) => Effect.andThen(run(store.insert(values)), memory.insert(values)),
+      (values, index) =>
+        Effect.andThen(
+          run(store.insert({ ...values, createdAt: createdAt(index) })),
+          memory.insert(values),
+        ),
       { concurrency: 1 },
     );
   }),
@@ -189,7 +206,7 @@ const columnsOf = (row: EdgeRow) => ({
   validTo: row["validTo"] ?? null,
 });
 
-const filters: ReadonlyArray<readonly [string, ListFilter<never>]> = [
+const filters: ReadonlyArray<readonly [string, ListFilter]> = [
   ["every edge", always],
   ["a role", eq("role", "cites")],
   ["no role", isNull("role")],

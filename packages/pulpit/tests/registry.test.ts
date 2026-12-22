@@ -17,19 +17,16 @@ import * as Arr from "effect/Array";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Type from "@thomasfosterau/effect-domain/Type";
 import { Resource } from "@thomasfosterau/effect-jsonapi";
 import {
   branchMembers,
-  branchOf,
   flaggedMembers,
   identifiersOf,
-  indexByKey,
-  parent,
+  make,
   RegistryDeclarationError,
-  root,
   registryWireTypes,
   resourceOf,
-  validateRegistry,
   type RegistryCheck,
   type RegistryEntry,
 } from "../src/Registry.ts";
@@ -59,16 +56,21 @@ const TaxonResource = Resource.make("taxa", {
   attributes: { name: Schema.String },
 });
 
-const ROOTS = ["entity", "content"] as const;
+const Node = Type.make("node");
+const Entity = Type.make("entity", { supertypes: [Node] });
+const Content = Type.make("content", { supertypes: [Node] });
+const Place = Type.make("place", { supertypes: [Entity] });
+const Garden = Type.make("gardens", { supertypes: [Place], fields: { name: Schema.String } });
+const Taxon = Type.make("taxa", { supertypes: [Entity], fields: { name: Schema.String } });
+const Comment = Type.make("comments", { supertypes: [Content], fields: { body: Schema.String } });
 
-const REGISTRY = [
-  { key: "node", parent: root, id: NodeId },
-  { key: "entity", parent: parent("node"), id: EntityId },
-  { key: "content", parent: parent("node"), id: ContentId },
-  { key: "place", parent: parent("entity"), id: EntityId },
+const REGISTRY = make([
+  { type: Node, id: NodeId },
+  { type: Entity, id: EntityId },
+  { type: Content, id: ContentId },
+  { type: Place, id: EntityId },
   {
-    key: "gardens",
-    parent: parent("place"),
+    type: Garden,
     resource: GardenResource,
     id: GardenId,
     owned: true,
@@ -76,8 +78,7 @@ const REGISTRY = [
     searchable: true,
   },
   {
-    key: "taxa",
-    parent: parent("entity"),
+    type: Taxon,
     resource: TaxonResource,
     id: TaxonId,
     referenceData: true,
@@ -85,21 +86,13 @@ const REGISTRY = [
     routable: true,
     localised: true,
   },
-  {
-    key: "comments",
-    parent: parent("content"),
-    resource: CommentResource,
-    id: CommentId,
-    owned: true,
-  },
-] as const satisfies readonly RegistryEntry[];
-
-validateRegistry(REGISTRY);
+  { type: Comment, resource: CommentResource, id: CommentId, owned: true },
+]);
 
 // ── Derived wire identity ─────────────────────────────────────────────
 
 describe("registry — derived wire identity", () => {
-  const wire = registryWireTypes(REGISTRY, ROOTS);
+  const wire = registryWireTypes(REGISTRY, [Entity, Content]);
 
   it("projects each branch from the tree walk, a marker level included", () => {
     // A leaf hanging off the `place` marker is an entity exactly as one
@@ -124,165 +117,101 @@ describe("registry — derived wire identity", () => {
 
   it("flaggedMembers / branchMembers return the resources themselves, typed as the member tuple", () => {
     expect(flaggedMembers(REGISTRY, "owned")).toEqual([GardenResource, CommentResource]);
-    const content = branchMembers(REGISTRY, "content", ROOTS);
+    const content = branchMembers(REGISTRY, Content);
     expect(content).toEqual([CommentResource]);
     const ContentBranchRef = Schema.Union(identifiersOf(content));
     expect(decodes(ContentBranchRef, { type: "comments", id: UUID })).toBe(true);
     expect(decodes(ContentBranchRef, { type: "gardens", id: UUID })).toBe(false);
   });
 
-  it("branchOf walks the marker levels to the branch root", () => {
-    const byKey = indexByKey(REGISTRY);
-    expect(branchOf(REGISTRY[4], byKey, ROOTS)).toEqual(parent("entity"));
-    expect(branchOf(REGISTRY[6], byKey, ROOTS)).toEqual(parent("content"));
-    expect(branchOf(REGISTRY[0], byKey, ROOTS)).toEqual(Option.none());
-    // An unknown parent resolves to nothing rather than throwing.
-    expect(branchOf({ key: "x", parent: parent("nowhere") }, byKey, ROOTS)).toEqual(Option.none());
-    // A root is its own branch.
-    expect(branchOf(REGISTRY[2], HashMap.empty(), ROOTS)).toEqual(parent("content"));
+  it("lists a leaf with supertypes in two branches in both, and reads the ontology", () => {
+    const Herbarium = Type.make("herbaria", { supertypes: [Place, Content] });
+    const HerbariumResource = Resource.make("herbaria", { attributes: {} });
+    const registry = make([
+      { type: Node },
+      { type: Entity },
+      { type: Content },
+      { type: Place },
+      { type: Herbarium, resource: HerbariumResource, id: HerbariumResource.Id },
+    ]);
+    expect(branchMembers(registry, Entity)).toEqual([HerbariumResource]);
+    expect(branchMembers(registry, Content)).toEqual([HerbariumResource]);
+    expect(registry.ontology.extent(Place)).toEqual([Place, Herbarium]);
+    expect(Option.map(registry.get("herbaria"), ({ type }) => type)).toEqual(
+      Option.some(Herbarium),
+    );
+    expect(registry.get("nowhere")).toEqual(Option.none());
   });
 });
+
 // Each fixture is the *minimal* malformed registry that trips one invariant;
-// `validateRegistry` throws on the first violation.
-const run = (entries: readonly RegistryEntry[], checks?: ReadonlyArray<RegistryCheck>) =>
-  validateRegistry(entries, checks);
+// `make` throws on the first violation.
+const run = (entries: readonly RegistryEntry[], checks: ReadonlyArray<RegistryCheck> = []) =>
+  make(entries, { checks });
 
 // gardeneria's `searchType` ⇔ `searchable` pairing, restated as a check.
-const searchPairing: RegistryCheck = (entry, byKey) =>
-  entry.searchable === true && !HashMap.has(byKey, `${entry.key}_search_view`)
-    ? Option.some(`'${entry.key}' is searchable but declares no search view`)
+const searchPairing: RegistryCheck = (entry, get) =>
+  entry.searchable === true && Option.isNone(get(`${entry.type.name}_search_view`))
+    ? Option.some(`'${entry.type.name}' is searchable but declares no search view`)
     : Option.none();
+
+const Remark = Type.make("comments");
+const leaf = { type: Remark, resource: CommentResource, id: CommentId } as const;
 
 // ── Construction-time validation ──────────────────────────────────────
 
 describe("registry — construction-time validation", () => {
-  it("accepts a well-formed minimal registry", () => {
-    const entries: readonly RegistryEntry[] = [
-      { key: "node", parent: root },
-      { key: "content", parent: parent("node") },
-      {
-        key: "comments",
-        parent: parent("content"),
-        resource: CommentResource,
-        id: CommentId,
-        owned: true,
-      },
-    ];
-    expect(() => run(entries)).not.toThrow();
-  });
-
   it("reads an omitted resource or id as absent", () => {
-    const marker: RegistryEntry = { key: "node", parent: root };
-    const leaf: RegistryEntry = {
-      key: "comments",
-      parent: parent("node"),
-      resource: CommentResource,
-      id: CommentId,
-      owned: true,
-    };
-    const entries: readonly RegistryEntry[] = [marker, leaf];
-    expect(() => run(entries)).not.toThrow();
-    const wire = registryWireTypes(entries, ["node"]);
-    expect(wire.owned).toEqual(["comments"]);
-    expect(wire.referenceData).toEqual([]);
-    expect(wire.pageable).toEqual([]);
-    expect(wire.agent).toEqual([]);
-    expect(HashMap.get(wire.branches, "node")).toEqual(Option.some(["comments"]));
-    expect(flaggedMembers(entries, "pageable")).toEqual([]);
-    expect(flaggedMembers(entries, "owned")).toEqual([CommentResource]);
-    expect(branchMembers(entries, "node", ["node"])).toEqual([CommentResource]);
+    const marker: RegistryEntry = { type: Node };
     expect(resourceOf(marker)).toEqual(Option.none());
     expect(resourceOf(leaf)).toEqual(Option.some(CommentResource));
+    expect(() => run([marker, leaf])).not.toThrow();
   });
 
-  it("throws the tagged declaration error", () => {
-    expect(() =>
-      run([
-        { key: "node", parent: root },
-        { key: "node", parent: root },
-      ]),
-    ).toThrow(RegistryDeclarationError);
+  it("throws a tagged declaration error", () => {
+    expect(() => run([{ type: Node, agent: true }])).toThrow(RegistryDeclarationError);
   });
 
-  it("rejects a duplicate key", () => {
-    const entries: readonly RegistryEntry[] = [
-      { key: "node", parent: root },
-      { key: "node", parent: root },
-    ];
-    expect(() => run(entries)).toThrow(/duplicate key 'node'/);
-  });
-
-  it("rejects an unresolved parent", () => {
-    const entries: readonly RegistryEntry[] = [{ key: "entity", parent: parent("nowhere") }];
-    expect(() => run(entries)).toThrow(/names parent 'nowhere'/);
+  it("rejects two types of one name, and a supertype that is no entry", () => {
+    expect(() => run([{ type: Node }, { type: Type.make("node") }])).toThrow(/node/);
+    expect(() => run([{ type: Entity }])).toThrow(/node/);
   });
 
   it("rejects a capability flag with no resource", () => {
-    const entries: readonly RegistryEntry[] = [{ key: "agent", parent: root, agent: true }];
-    expect(() => run(entries)).toThrow(/flagged 'agent' but declares no resource/);
+    expect(() => run([{ type: Node, agent: true }])).toThrow(
+      /flagged 'agent' but declares no resource/,
+    );
   });
 
   it("rejects a leaf flagged both owned and referenceData", () => {
-    const entries: readonly RegistryEntry[] = [
-      {
-        key: "comments",
-        parent: root,
-        resource: CommentResource,
-        id: CommentId,
-        owned: true,
-        referenceData: true,
-      },
-    ];
-    expect(() => run(entries)).toThrow(/both 'owned' and 'referenceData'/);
+    expect(() => run([{ ...leaf, owned: true, referenceData: true }])).toThrow(
+      /both 'owned' and 'referenceData'/,
+    );
   });
 
   it("rejects a resource leaf with no ids.ts brand", () => {
-    const entries: readonly RegistryEntry[] = [
-      { key: "comments", parent: root, resource: CommentResource },
-    ];
-    expect(() => run(entries)).toThrow(/declares a resource but no ids.ts brand/);
+    expect(() => run([{ type: Remark, resource: CommentResource }])).toThrow(
+      /declares a resource but no ids.ts brand/,
+    );
   });
 
   it("rejects an id brand that is not the resource's own id", () => {
-    const entries: readonly RegistryEntry[] = [
-      {
-        key: "comments",
-        parent: root,
-        resource: CommentResource,
-        id: EntityId,
-      },
-    ];
-    expect(() => run(entries)).toThrow(/ids.ts drift/);
+    expect(() => run([{ ...leaf, id: EntityId }])).toThrow(/ids.ts drift/);
   });
 
-  it("rejects a key that does not match the resource wire type", () => {
-    const entries: readonly RegistryEntry[] = [
-      {
-        key: "remarks",
-        parent: root,
-        resource: CommentResource,
-        id: CommentId,
-      },
-    ];
-    expect(() => run(entries)).toThrow(/key does not match its resource wire type 'comments'/);
+  it("rejects a type whose name is not the resource wire type", () => {
+    expect(() => run([{ ...leaf, type: Type.make("remarks") }])).toThrow(
+      /name does not match its resource wire type 'comments'/,
+    );
   });
 
-  it("runs an application's own checks after the generic ones, with the index", () => {
-    const entries: readonly RegistryEntry[] = [
-      { key: "node", parent: root },
-      {
-        key: "comments",
-        parent: parent("node"),
-        resource: CommentResource,
-        id: CommentId,
-        searchable: true,
-      },
-    ];
-    expect(() => run(entries, [searchPairing])).toThrow(/declares no search view/);
+  it("runs an application's own checks after the generic ones, with the lookup", () => {
+    const searchable: RegistryEntry = { ...leaf, searchable: true };
+    expect(() => run([searchable], [searchPairing])).toThrow(/declares no search view/);
     expect(() =>
-      run([...entries, { key: "comments_search_view", parent: parent("node") }], [searchPairing]),
+      run([searchable, { type: Type.make("comments_search_view") }], [searchPairing]),
     ).not.toThrow();
-    // The generic checks run first: a duplicate key trips before any app check.
-    expect(() => run([...entries, ...entries], [searchPairing])).toThrow(/duplicate key/);
+    // The generic checks run first.
+    expect(() => run([{ ...searchable, id: EntityId }], [searchPairing])).toThrow(/ids.ts drift/);
   });
 });

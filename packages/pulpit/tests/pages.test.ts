@@ -12,7 +12,6 @@
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as TestClock from "effect/testing/TestClock";
@@ -35,7 +34,6 @@ import {
   makeInMemoryLeafStore,
   makeInMemoryPathStore,
   makeInMemoryPublication,
-  type InMemoryFollowing,
 } from "../src/testing.ts";
 import { LOCALE_COLUMN } from "../src/Filter.ts";
 import { gardeneriaPolicy, member, moderator, NOW, otherMember } from "./fixtures.ts";
@@ -65,7 +63,7 @@ const site = () => {
       leaves: publication.leaves,
       viewer: Effect.sync(() => viewer),
       policy: gardeneriaPolicy,
-      followers: nobodyFollows<InMemoryFollowing>(HashSet.empty()),
+      followers: nobodyFollows,
       toResource: (row: LeafRow): Page => ({
         locale: row[LOCALE_COLUMN],
         title: row["title"],
@@ -111,11 +109,11 @@ const DAY = 24 * 60 * 60 * 1000;
 describe("localeFallbacks", () => {
   it.each([
     { requested: "pt-BR", fallback: "en", expected: ["pt-BR", "pt", "en"] },
-    { requested: "zh-Hant-TW", fallback: "en", expected: ["zh-Hant-TW", "zh-Hant", "zh", "en"] },
+    { requested: "zh-Hant-TW", fallback: "en", expected: ["zh-Hant-TW", "zh-Hant", "en"] },
     { requested: "en", fallback: "en", expected: ["en"] },
-    { requested: "en-GB", fallback: "en", expected: ["en-GB", "en"] },
+    { requested: "en-GB", fallback: "en", expected: ["en-GB", "en-001", "en"] },
     { requested: "", fallback: "en", expected: ["en"] },
-    { requested: "fr--", fallback: "", expected: ["fr"] },
+    { requested: "fr--", fallback: "", expected: [] },
   ])("$requested with default $fallback", ({ requested, fallback, expected }) => {
     expect(localeFallbacks(requested, fallback)).toEqual(expected);
   });

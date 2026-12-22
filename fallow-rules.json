@@ -17,16 +17,24 @@
         "../../../../packages/pulpit",
         "../../../../../packages/pulpit"
       ],
-      "files": ["packages/pulpit-wordpress/**", "packages/pulpit-pg/**"],
-      "message": "Import the kernel by its package name and through its exports (`@thomasfosterau/pulpit`, `@thomasfosterau/pulpit/Subtype`, \u2026), never by a relative path into packages/pulpit. See packages/pulpit-wordpress/AGENTS.md and packages/pulpit-pg/AGENTS.md \u2192 Boundary.",
+      "files": [
+        "packages/pulpit-wordpress/**",
+        "packages/pulpit-pg/**",
+        "packages/pulpit-media/**"
+      ],
+      "message": "Import the kernel by its package name and through its exports (`@thomasfosterau/pulpit`, `@thomasfosterau/pulpit/Subtype`, \u2026), never by a relative path into packages/pulpit. See the package's AGENTS.md \u2192 Boundary.",
       "severity": "error"
     },
     {
       "id": "browser-entries-stay-off-effect-auth",
       "kind": "banned-import",
-      "specifiers": ["@thomasfosterau/effect-auth", "./subtype.ts"],
-      "files": ["packages/pulpit/src/Registry.ts", "packages/pulpit/src/Content.ts"],
-      "message": "`./registry` and `./content` load in the browser: never import effect-auth (its root entry re-exports node:crypto modules), directly or through ./subtype.ts. See packages/pulpit/AGENTS.md \u2192 Boundary.",
+      "specifiers": ["@thomasfosterau/effect-auth", "./Subtype.ts"],
+      "files": [
+        "packages/pulpit/src/Registry.ts",
+        "packages/pulpit/src/Content.ts",
+        "packages/pulpit/src/Traits.ts"
+      ],
+      "message": "`./Registry`, `./Content` and `./Traits` load in the browser: never import effect-auth (its root entry re-exports node:crypto modules), directly or through ./Subtype.ts. See packages/pulpit/AGENTS.md \u2192 Boundary.",
       "severity": "error"
     }
   ]

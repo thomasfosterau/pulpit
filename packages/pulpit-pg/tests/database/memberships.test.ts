@@ -9,12 +9,13 @@
  * Beyond the fakes, deleting a group or an account cascades.
  */
 
+import { evaluate, isIn, type MemberSet } from "@thomasfosterau/pulpit/Filter";
 import type { Invitation, Membership } from "@thomasfosterau/pulpit/Audience";
 import {
   makeInMemoryGroupOwners,
   makeInMemoryMembershipStore,
 } from "@thomasfosterau/pulpit/testing";
-import { eq, sql } from "@thomasfosterau/effect-orm/Expr";
+import { eq } from "@thomasfosterau/effect-orm/Expr";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -22,13 +23,12 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 import * as Str from "effect/String";
 import { beforeEach, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeGroupOwners, makeMembershipStore } from "../../src/Memberships.ts";
-import type { FilterSet } from "../../src/Filter.ts";
+import { renderWhere } from "../../src/Filter.ts";
 import { loose } from "../../src/internal/client.ts";
 import { testDatabase, truncate } from "../fixtures/database.ts";
 import { Db, accounts, groups, memberships } from "../fixtures/tree.ts";
@@ -172,7 +172,7 @@ const storedRows = () =>
             groupId,
             accountId,
             role,
-            invitedBy,
+            invitedBy: Option.getOrNull(invitedBy),
             at: since,
           }),
         ),
@@ -187,14 +187,14 @@ const expectSameRows = () =>
     expect(rows.pending).toEqual(Arr.sort(memory.pending(), byKey));
   });
 /** The groups `set` holds: every group is a row of `groups`, so none is missed. */
-const groupIds = (set: FilterSet) =>
+const groupIds = (set: MemberSet) =>
   run(
     Effect.gen(function* () {
       const db = yield* Db;
       const rows = yield* loose(db)
         .select({ id: groups.id })
         .from(groups)
-        .where(sql`${groups.id} IN ${set}`.as(Schema.Boolean))
+        .where(renderWhere(isIn("id", set), { id: groups.id }, store.relations))
         .orderBy(groups.id);
       return Arr.map(rows, (row) => row.id);
     }),
@@ -226,7 +226,9 @@ describe("MembershipStore over the database agrees with the in-memory store", ()
       ]);
       expect(yield* run(store.roleOf("g1", "cy"))).toEqual(Option.none());
       expect(yield* groupIds(store.groupsOf("dee"))).toEqual(
-        Arr.sort(Arr.fromIterable(memory.groupsOf("dee")), Str.Order),
+        Arr.filter(["g1", "g2", "g3", "g4"], (id) =>
+          evaluate(isIn("id", memory.groupsOf("dee")), { id }, { now: at(0) }),
+        ),
       );
       expect(yield* groupIds(store.groupsOf("dee"))).toEqual(["g1"]);
     }),

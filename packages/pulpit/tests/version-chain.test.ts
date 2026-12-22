@@ -33,6 +33,7 @@ import {
   type VersionChain,
 } from "../src/VersionChain.ts";
 import {
+  makeInMemoryLeafStore,
   makeInMemoryVersionChain,
   versionChainConformance,
   type InMemoryVersionChain,
@@ -320,6 +321,23 @@ const hookedChain = (
 const locales = (event: ChainAppendEvent) => Effect.succeed(event.locales ?? {});
 
 describe("beforeAppend — the kernel's hook layer over the port", () => {
+  it.effect("shows a create's stable columns, and writes them as given", () =>
+    Effect.gen(function* () {
+      const { store, chain, events } = hookedChain((event) => Effect.succeed(event.patch));
+      const { id } = yield* chain.create({
+        id: Option.some(ID),
+        state: { title: "a" },
+        stable: { listId: "l-1" },
+        actorId: ACTOR,
+      });
+      yield* chain.update({ id, patch: { title: "b" }, actorId: ACTOR });
+      expect(events.map((event) => event.stable)).toEqual([{ listId: "l-1" }, undefined]);
+      const leaves = makeInMemoryLeafStore(store, { columns: ["title", "listId"] });
+      const row = Option.getOrUndefined(yield* leaves.get(id));
+      expect(row).toMatchObject({ version: 1n, title: "b", listId: "l-1" });
+    }),
+  );
+
   it.effect("shows each write its action, prior head and patch, and stores the hook's patch", () =>
     Effect.gen(function* () {
       const { store, chain, events } = hookedChain((event) =>

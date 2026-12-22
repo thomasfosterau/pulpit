@@ -6,9 +6,9 @@ The cross-cutting prose behind the packages: each module's guide (how its export
 
 | Page | Modules | What it covers |
 | --- | --- | --- |
-| [Content model](content-model.md) | `./Content`, `./Registry`, `./Documents`, `./Filter` | The Content-axis field spreads, the registry flags and checks, content-addressed documents, and `ListFilter` with the contract a SQL renderer must honour. |
+| [Content model](content-model.md) | `./Content`, `./Registry`, `./Documents`, `./Filter` | The Content-axis field spreads, the registry of effect-domain types with its flags and checks, content-addressed documents, and `ListFilter` with the contract a SQL renderer must honour. |
 | [Read model](read-model.md) | `./Subtype`, `./Publication`, `./Cache` | The read gates and who sees what, list order and `sortable`, the gated version history, the head version on the wire, search scope and hydration, the live pointer, localisation, lifecycle hooks, serveability and the resource cache. |
-| [History and review](history-and-review.md) | `./VersionChain`, `./WorkingCopy`, `./Proposals`, `./Moderation` | The append-only chain, optimistic concurrency and compare, autosave, suggested edits and moderation. |
+| [History and review](history-and-review.md) | `./VersionChain`, `./Leaf`, `./Traits`, `./WorkingCopy`, `./Proposals`, `./Moderation` | The append-only chain, optimistic concurrency and compare, leaves as effect-domain types and their traits, autosave, suggested edits and moderation. |
 | [Structure and routing](structure.md) | `./Edges`, `./Paths`, `./Pages`, `./Collections`, `./Links`, `./Relations` | Edges and what a write discloses, taxonomies, paths and aliases, the page recipe, collections, link lists and the UGC relation patterns. |
 | [Participation](participation.md) | `./Comments`, `./Reactions`, `./Budgets`, `./Social`, `./Audience`, `./Notifications`, `./Translation`, `./Contributions`, `./ReferenceImport` | Comments, reactions, write budgets, the social graph, audiences, notifications, translation lineage, AI contribution records and reference import. |
 | [Media](media.md) | `./Blobs`, `./Media` | File leaves over the byte store, the upload pipeline, renditions and albums. |
@@ -21,10 +21,11 @@ The cross-cutting prose behind the packages: each module's guide (how its export
 | Page | Package | What it covers |
 | --- | --- | --- |
 | [WordPress adapter](wordpress.md) | `@thomasfosterau/pulpit-wordpress` | Status, the id modes, the `wp/v2` read API, the `effect/http` handler, its fakes and the `IdCodec` seam. |
+| [Media on effect-media](pulpit-media.md) | `@thomasfosterau/pulpit-media` | The image metadata extractor, removing the location from stored photos, and renditions over an effect-media backend. |
 | [PostgreSQL seams](pulpit-pg.md) | `@thomasfosterau/pulpit-pg` | Status, an end-to-end wiring, and each tree-bound seam's tables, statements and guarantees. |
 
 ## The repository
 
-A pnpm workspace with three packages: `packages/pulpit` (the published kernel), `packages/pulpit-wordpress` (the WordPress adapter) and `packages/pulpit-pg` (the PostgreSQL seams, on effect-orm), the last two `"private": true` until the owner sets up their publishing, plus `tests/dist-consumer`, a private check of every package's emitted declarations. Each optional package peers on the kernel and the kernel never imports one; every later optional package follows the same layering.
+A pnpm workspace with four packages: `packages/pulpit` (the published kernel), `packages/pulpit-wordpress` (the WordPress adapter), `packages/pulpit-media` (the media seams, on effect-media) and `packages/pulpit-pg` (the PostgreSQL seams, on effect-orm), the WordPress adapter `"private": true` until the owner sets up its publishing, plus `tests/dist-consumer`, a private check of every package's emitted declarations. Each optional package peers on the kernel and the kernel never imports one; every later optional package follows the same layering.
 
 The kernel is extracted from two applications, `thomasfosterau/website` (the foundation) and `thomasfosterau/gardeneria` (the newer, multi-tenant copy). Those applications, with in-the-dark and preferenceflow, are its consumers. Its toolchain (pnpm + Vite+ (`vp`), a strict catalog, the TypeScript 6/7 split, the Effect oxlint preset, fallow) is copied from them via `thomasfosterau/effect-drizzle-ext` and `thomasfosterau/effect-jsonapi`, so the library builds against exactly what they run.

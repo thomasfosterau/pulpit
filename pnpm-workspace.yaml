@@ -20,10 +20,17 @@ catalog:
   "@effect/tsgo": 0.73.4
   # The tests' runner bridge (`it.effect`, `layer`); moves with `effect`.
   "@effect/vitest": 4.2.1
-  "@thomasfosterau/effect-orm": ^0.2.0
-  "@thomasfosterau/effect-orm-pg": ^0.2.0
+  "@thomasfosterau/effect-media": ^0.1.0
+  # Dev-only: the backend pulpit-media's suite runs on.
+  "@thomasfosterau/effect-media-wasm": ^0.1.0
+  "@thomasfosterau/effect-orm": ^0.7.0
+  "@thomasfosterau/effect-orm-pg": ^0.7.0
+  "@thomasfosterau/effect-orm-domain": ^0.7.0
+  "@thomasfosterau/effect-domain": ^0.2.0
+  "@thomasfosterau/effect-ext": ^0.13.0
   "@thomasfosterau/effect-jsonapi": ^0.28.0
   "@thomasfosterau/effect-auth": ^0.13.0
+  "@thomasfosterau/effect-l10n": ^0.1.1
   "@types/node": ^26.6.11
   # Must equal the vitest vite-plus bundles.
   "@vitest/coverage-istanbul": 5.1.1
@@ -43,9 +50,15 @@ catalogs:
   peers:
     # 0.3.0 is the first release with the access predicates the kernel delegates to.
     "@thomasfosterau/effect-auth": ">=0.3.0"
-    # 0.2.0 is the first release with `VersionTree` and `VersionChain`, which pulpit-pg builds on.
-    "@thomasfosterau/effect-orm": ">=0.2.0"
-    "@thomasfosterau/effect-orm-pg": ">=0.2.0"
+    # The first release the kernel was built against.
+    "@thomasfosterau/effect-l10n": ">=0.1.1"
+    # The first release.
+    "@thomasfosterau/effect-media": ">=0.1.0"
+    # 0.5.0 reads SQL NULL as `Option` and moves `VersionTree` / `VersionChain` to effect-orm-domain.
+    "@thomasfosterau/effect-orm": ^0.7.0
+    "@thomasfosterau/effect-orm-pg": ^0.7.0
+    "@thomasfosterau/effect-orm-domain": ^0.7.0
+    "@thomasfosterau/effect-domain": ^0.2.0
     "@thomasfosterau/effect-jsonapi": ">=0.20.0"
     # Raised from ^4.0.0: effect-auth, effect-jsonapi and effect-orm peer on effect ^4.2.0.
     effect: ^4.2.0

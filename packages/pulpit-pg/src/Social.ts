@@ -4,20 +4,20 @@
  * The kernel's `SocialStore` (docs/seams.md → `SocialStore`)
  * on PostgreSQL: follows, mutes and blocks between accounts,
  * one relationship table keyed `(kind, from_id, to_id)`. `followingOf` and
- * `silencedBy` are SQL subqueries, the list filter's `in` sets, never
- * materialised. Every call runs in the caller's transaction.
+ * `silencedBy` name a relation the store's `relations` give, which a filter
+ * reads as a subquery, never materialised. Every call runs in the caller's transaction.
  *
  * @since 0.0.0
  */
 
 import type { ColumnRef } from "@thomasfosterau/effect-orm/Column";
 import * as Constraint from "@thomasfosterau/effect-orm/Constraint";
-import { and, asc, desc, eq, inArray, or, sql } from "@thomasfosterau/effect-orm/Expr";
-import { unbound } from "@thomasfosterau/effect-orm/Query";
+import { and, asc, desc, eq, or, sql } from "@thomasfosterau/effect-orm/Expr";
 import * as Table from "@thomasfosterau/effect-orm/Table";
 import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import * as Column from "@thomasfosterau/effect-orm-pg/Column";
 import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
+import * as Filter from "@thomasfosterau/pulpit/Filter";
 import type {
   Relationship,
   RelationshipKey,
@@ -29,7 +29,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type { FilterSet } from "./Filter.ts";
+import { tableRelation, type FilterRelations } from "./Filter.ts";
 import type { ClientKey, StoreError } from "./internal/client.ts";
 import { countOf } from "./internal/count.ts";
 import { eraseBatch } from "./internal/erase.ts";
@@ -110,7 +110,9 @@ const decodeRelatedPage = Schema.decodeUnknownEffect(
 
 /**
  * Bind the kernel's `SocialStore` to the relationship table, in the
- * caller's transaction; its `Following` is an unbound SQL subquery.
+ * caller's transaction. The `followingOf` and `silencedBy` sets are read
+ * through `relations`, which a store that filters by them takes
+ * (`makeLeafStores`).
  *
  * - `addFollow`, `approveFollow`, `addBlock` and removal of either follow kind
  *   first take `pg_advisory_xact_lock` on the unordered account pair (its two
@@ -138,7 +140,7 @@ const decodeRelatedPage = Schema.decodeUnknownEffect(
 export const makeSocialStore = <I>(config: {
   readonly table: RelationshipTable;
   readonly client: ClientKey<I>;
-}): SocialStore<FilterSet, StoreError, I> => {
+}): SocialStore<StoreError, I> & { readonly relations: FilterRelations } => {
   const { table, client } = config;
   // The lock's namespace: the table's schema-qualified name, so same-named
   // relationship tables in two schemas never share a pair's lock.
@@ -179,11 +181,13 @@ export const makeSocialStore = <I>(config: {
         row,
       );
     });
-  const toIdsOf = (from: string, kinds: Arr.NonEmptyReadonlyArray<RelationshipKind>): FilterSet =>
-    unbound
-      .select({ id: table.toId })
-      .from(table)
-      .where(and(inArray(table.kind, kinds), eq(table.fromId, from)));
+  /** The accounts `from` relates to by one of `kinds`, over {@link relations}. */
+  const toIdsOf = (from: string, kinds: ReadonlyArray<RelationshipKind>): Filter.MemberSet =>
+    Filter.membersWhere(
+      qualified,
+      Filter.and(Filter.anyOf("kind", kinds), Filter.eq("fromId", from)),
+    );
+  const relations: FilterRelations = { [qualified]: tableRelation(table, "toId") };
   const exists = Effect.fnUntraced(function* (kind: RelationshipKind, from: string, to: string) {
     const db = yield* client;
     const rows = yield* db
@@ -216,6 +220,7 @@ export const makeSocialStore = <I>(config: {
   });
 
   return {
+    relations,
     add: (relationship) =>
       Effect.gen(function* () {
         const db = yield* client;

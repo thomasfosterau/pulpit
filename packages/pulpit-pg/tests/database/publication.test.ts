@@ -254,22 +254,21 @@ describe("the live view agrees with the in-memory one", () => {
     }),
   );
 
-  const cases: ReadonlyArray<
-    readonly [string, ListFilter<never>, ListFilter<never>, ReadonlyArray<ListOrder>]
-  > = [
-    ["the anonymous: live rows only", never, always, []],
-    ["u-1's own heads, everyone else live", eq("ownerId", "u-1"), always, []],
-    ["every head", always, always, [{ column: "title", direction: "desc" }]],
-    ["u-2's heads, live tombstones hidden", eq("ownerId", "u-2"), ne("action", "delete"), []],
-    ["a filter over the chosen rows' draft", eq("ownerId", "u-3"), eq("draft", true), []],
+  const cases: ReadonlyArray<readonly [string, ListFilter, ListFilter, ReadonlyArray<ListOrder>]> =
     [
-      "ordered by the publication stamp",
-      never,
-      always,
-      [{ column: "publishedAt", direction: "desc" }],
-    ],
-    ["the unpublished heads by stamp", always, isNull("publishedAt"), []],
-  ];
+      ["the anonymous: live rows only", never, always, []],
+      ["u-1's own heads, everyone else live", eq("ownerId", "u-1"), always, []],
+      ["every head", always, always, [{ column: "title", direction: "desc" }]],
+      ["u-2's heads, live tombstones hidden", eq("ownerId", "u-2"), ne("action", "delete"), []],
+      ["a filter over the chosen rows' draft", eq("ownerId", "u-3"), eq("draft", true), []],
+      [
+        "ordered by the publication stamp",
+        never,
+        always,
+        [{ column: "publishedAt", direction: "desc" }],
+      ],
+      ["the unpublished heads by stamp", always, isNull("publishedAt"), []],
+    ];
   it.live.each(cases)("list: %s", ([_name, headFor, where, orderBy]) =>
     Effect.gen(function* () {
       const query = { headFor, where, orderBy, limit: 100, offset: 0 };

@@ -23,13 +23,13 @@ import {
 } from "../src/Subtype.ts";
 import { textOf } from "./fixtures.ts";
 
-export const assignments = <Following, E, R>(seams: {
-  readonly terms: LeafStore<LeafRow, Following, E, R>;
-  readonly notes: LeafStore<LeafRow, Following, E, R>;
-  readonly edges: EdgeStore<EdgeRow, Following, E, R>;
+export const assignments = <E, R>(seams: {
+  readonly terms: LeafStore<LeafRow, E, R>;
+  readonly notes: LeafStore<LeafRow, E, R>;
+  readonly edges: EdgeStore<EdgeRow, E, R>;
   readonly viewer: Effect.Effect<Viewer, never, R>;
   readonly policy: AccessPolicy;
-  readonly followers: FollowerSeam<Following, E, R>;
+  readonly followers: FollowerSeam<E, R>;
 }) =>
   defineEdgeOps({
     type: "note-terms",
@@ -64,7 +64,5 @@ export const assignments = <Following, E, R>(seams: {
   });
 
 // A note's terms: the edges at one end, without any the viewer can't read.
-export const termsOf = <Following, E, R>(
-  ops: ReturnType<typeof assignments<Following, E, R>>,
-  noteId: string,
-) => ops.list({ limit: 50, offset: 0, where: eq("noteId", noteId) });
+export const termsOf = <E, R>(ops: ReturnType<typeof assignments<E, R>>, noteId: string) =>
+  ops.list({ limit: 50, offset: 0, where: eq("noteId", noteId) });

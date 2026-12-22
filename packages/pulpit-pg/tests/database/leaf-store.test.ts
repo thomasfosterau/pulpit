@@ -21,7 +21,10 @@ import {
   isNull,
   lt,
   lte,
+  membersWhere,
+  memberValues,
   ne,
+  noMembers,
   noneOf,
   notPublished,
   or,
@@ -36,34 +39,42 @@ import {
   type ListOrder,
   type Viewer,
 } from "@thomasfosterau/pulpit/Subtype";
-import {
-  makeInMemoryLeafStore,
-  makeInMemoryVersionChain,
-  type InMemoryFollowing,
-} from "@thomasfosterau/pulpit/testing";
+import { makeInMemoryLeafStore, makeInMemoryVersionChain } from "@thomasfosterau/pulpit/testing";
 import type { ChainState } from "@thomasfosterau/pulpit/VersionChain";
-import { Expr } from "@thomasfosterau/effect-orm";
-import { unbound } from "@thomasfosterau/effect-orm/Query";
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
-import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import { beforeAll, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeLeafStores } from "../../src/LeafStore.ts";
 import { makeVersionChains } from "../../src/VersionChain.ts";
-import type { FilterSet } from "../../src/Filter.ts";
 import { testDatabase, truncate, withDb } from "../fixtures/database.ts";
-import { Db, follows, groupMembers, owners, tables, tree, views } from "../fixtures/tree.ts";
+import {
+  Db,
+  follows,
+  groupMembers,
+  owners,
+  seamRelations,
+  tables,
+  tree,
+  views,
+} from "../fixtures/tree.ts";
 
 const { transact: run } = testDatabase();
 
 const chains = makeVersionChains({ tree, tables, client: Db });
-const stores = makeLeafStores({ tree, tables, views, owners, client: Db });
+const stores = makeLeafStores({
+  tree,
+  tables,
+  views,
+  owners,
+  relations: seamRelations,
+  client: Db,
+});
 const store = stores.posts;
 
 const memoryChain = makeInMemoryVersionChain("posts");
@@ -153,25 +164,17 @@ const lookup = (
   key: string,
 ): ReadonlyArray<string> => R.get(table, key).pipe(Option.getOrElse(() => []));
 
-const sqlSeam: FollowerSeam<FilterSet, never, unknown> = {
+const sqlSeam: FollowerSeam<never, unknown> = {
   isFollower: (follower, owner) => Effect.succeed(Arr.contains(lookup(followsOf, follower), owner)),
-  following: (follower) =>
-    unbound
-      .select({ id: follows.ownerId })
-      .from(follows)
-      .where(Expr.eq(follows.followerId, follower)),
+  following: (follower) => membersWhere("follows", eq("followerId", follower)),
   isMember: (account, group) => Effect.succeed(Arr.contains(lookup(groupsOf, account), group)),
-  groups: (account) =>
-    unbound
-      .select({ id: groupMembers.groupId })
-      .from(groupMembers)
-      .where(Expr.eq(groupMembers.accountId, account)),
+  groups: (account) => membersWhere("groupMembers", eq("accountId", account)),
 };
-const memorySeam: FollowerSeam<InMemoryFollowing, never, unknown> = {
+const memorySeam: FollowerSeam<never, unknown> = {
   isFollower: sqlSeam.isFollower,
-  following: (follower) => HashSet.fromIterable(lookup(followsOf, follower)),
+  following: (follower) => memberValues(lookup(followsOf, follower)),
   isMember: (account, group) => Effect.succeed(Arr.contains(lookup(groupsOf, account), group)),
-  groups: (account) => HashSet.fromIterable(lookup(groupsOf, account)),
+  groups: (account) => memberValues(lookup(groupsOf, account)),
 };
 
 const policy: AccessPolicy = {
@@ -245,8 +248,8 @@ beforeAll(() =>
 
 /** The ids `list` reads in both stores, under `where` and `orderBy`, and their totals. */
 const listBoth = (
-  sqlWhere: ListFilter<FilterSet>,
-  memoryWhere: ListFilter<InMemoryFollowing>,
+  sqlWhere: ListFilter,
+  memoryWhere: ListFilter,
   orderBy: ReadonlyArray<ListOrder> = [],
   page: { readonly limit: number; readonly offset: number } = { limit: 100, offset: 0 },
 ) =>
@@ -260,7 +263,7 @@ const listBoth = (
   });
 
 /** A filter that names no seam set, in both readings at once. */
-const plain = (filter: ListFilter<never>) => listBoth(filter, filter);
+const plain = (filter: ListFilter) => listBoth(filter, filter);
 
 describe("LeafStore over PostgreSQL agrees with the in-memory store", () => {
   describe("every row × viewer through the kernel's read scope", () => {
@@ -270,9 +273,9 @@ describe("LeafStore over PostgreSQL agrees with the in-memory store", () => {
     it.live.each(matrix)("%s, includeDeleted %s", (cell) =>
       Effect.gen(function* () {
         const [, includeDeleted, viewer] = cell;
-        const searchScope = <F>(
+        const searchScope = (
           columns: HashSet.HashSet<string>,
-          followers: FollowerSeam<F, never, unknown>,
+          followers: FollowerSeam<never, unknown>,
         ) =>
           searchScopeFilter({ access, columns, policy, followers }, viewer, {
             includeDeleted,
@@ -350,7 +353,7 @@ describe("LeafStore over PostgreSQL agrees with the in-memory store", () => {
   });
 
   describe("every node of the filter contract", () => {
-    const cases: ReadonlyArray<readonly [string, ListFilter<never>]> = [
+    const cases: ReadonlyArray<readonly [string, ListFilter]> = [
       ["eq", eq("visibility", "public")],
       ["eq boolean", eq("draft", false)],
       ["eq number", eq("rank", 2)],
@@ -395,12 +398,12 @@ describe("LeafStore over PostgreSQL agrees with the in-memory store", () => {
     it.live("in / notIn over a subquery partition every row, a NULL column included", () =>
       Effect.gen(function* () {
         const both = yield* listBoth(
-          isIn("groupId", sqlSeam.groups?.("u-1") ?? Expr.sql`select null`.as(Schema.Null)),
-          isIn("groupId", memorySeam.groups?.("u-1") ?? HashSet.empty()),
+          isIn("groupId", sqlSeam.groups?.("u-1") ?? noMembers),
+          isIn("groupId", memorySeam.groups?.("u-1") ?? noMembers),
         );
         const complement = yield* listBoth(
-          isNotIn("groupId", sqlSeam.groups?.("u-1") ?? Expr.sql`select null`.as(Schema.Null)),
-          isNotIn("groupId", memorySeam.groups?.("u-1") ?? HashSet.empty()),
+          isNotIn("groupId", sqlSeam.groups?.("u-1") ?? noMembers),
+          isNotIn("groupId", memorySeam.groups?.("u-1") ?? noMembers),
         );
         expect(both.sql).toEqual(both.memory);
         expect(complement.sql).toEqual(complement.memory);
@@ -489,6 +492,26 @@ describe("LeafStore over PostgreSQL agrees with the in-memory store", () => {
           const fromMemory = yield* memory.distinct(query);
           expect(fromSql).toEqual(fromMemory);
         }),
+    );
+
+    it.live("over the ids a rule through a relation admits, as a read by id asks", () =>
+      Effect.gen(function* () {
+        const among = anyOf("id", [id(3), id(1), id(4)]);
+        const query = { column: "id", limit: 3, offset: 0, total: false } as const;
+        const fromSql = yield* run(
+          store.distinct({
+            ...query,
+            where: and(among, isIn("ownerId", sqlSeam.following("u-1"))),
+          }),
+        );
+        expect(fromSql).toEqual(
+          yield* memory.distinct({
+            ...query,
+            where: and(among, isIn("ownerId", memorySeam.following("u-1"))),
+          }),
+        );
+        expect(fromSql.rows).toEqual([id(3), id(4)]);
+      }),
     );
 
     it.live("pages the distinct values", () =>
