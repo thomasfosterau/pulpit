@@ -243,9 +243,13 @@ const harness = (recordsProposedBy: boolean) => {
 versionChainConformance(
   {
     type: "notes",
-    make: async () => {
+    make: () => {
       const { memory, chain } = harness(true);
-      return { chain, dropState: memory.dropState, raceNextAppend: memory.raceNextAppend };
+      return Promise.resolve({
+        chain,
+        dropState: memory.dropState,
+        raceNextAppend: memory.raceNextAppend,
+      });
     },
     run: (effect) => Effect.runPromiseExit(effect),
   },

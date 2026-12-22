@@ -34,7 +34,7 @@ import {
   views,
 } from "../fixtures/typed.ts";
 
-const { exec, direct, reset } = testDatabase();
+const { exec, direct } = testDatabase();
 
 const ports = Layer.mergeAll(
   SqlTransaction.layer,
@@ -70,15 +70,15 @@ versionChainConformance(
   {
     type: articles.type,
     localised: false,
-    make: async () => {
-      await reset();
-      return {
-        chain: articleChain,
-        dropState: (id, version) => Effect.runPromise(exec(deleteLevelRow(id, version))),
-        raceNextAppend: (id) =>
-          Effect.runPromise(exec(withDb((db) => db.insert(race).values({ id })))),
-      };
-    },
+    make: () =>
+      Effect.runPromise(
+        Effect.as(exec(truncate), {
+          chain: articleChain,
+          dropState: (id, version) => Effect.runPromise(exec(deleteLevelRow(id, version))),
+          raceNextAppend: (id) =>
+            Effect.runPromise(exec(withDb((db) => db.insert(race).values({ id })))),
+        }),
+      ),
     run: (effect) => Effect.runPromiseExit(run(effect)),
   },
   { describe, it, expect },

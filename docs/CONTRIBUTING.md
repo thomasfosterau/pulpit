@@ -17,7 +17,7 @@ A pnpm workspace: the kernel (`packages/pulpit`), its optional packages (`packag
 | Command | What it does |
 | --- | --- |
 | `vp check` | Format and lint (type-aware). `--fix` applies fixes. |
-| `vp run check` | The type gate: every package's `tsc` (including `tests/**/*.types.ts`) and the dist-consumer check against built `dist/`. A new package's `check` must be added to the root task in `vite.config.ts`. |
+| `vp run check` | The type gate: every package's `tsc` (including `tests/**/*.types.ts`), failing on Effect diagnostics too, and the dist-consumer check against built `dist/`. A new package's `check` must be added to the root task in `vite.config.ts`. |
 | `vp run -r test:unit` | Every package's unit tests. `vp test run tests/x.test.ts` from inside a package runs one file. |
 | `vp run -r test:coverage` | The suites under each package's coverage thresholds (`vite.package.ts`); never lower one to pass. |
 | `vp run -r build` | Every package's `dist/`. |
@@ -35,7 +35,7 @@ A pnpm workspace: the kernel (`packages/pulpit`), its optional packages (`packag
 - **Imports.** Effect modules as namespaces under the canonical aliases (`Arr`, `P`, `R`, `Str`, `Eq`, `Bool`; the rest by module name). Relative imports carry `.ts`.
 - **Exports.** Effect v4's layout: `index.ts` exports each module as a PascalCase namespace (`export * as VersionChain from "./VersionChain.ts"`), and each module is also importable on its own subpath, in a file of the same PascalCase name (`./VersionChain`, `src/VersionChain.ts`). `src/internal/` and the `./testing` fakes (like `effect/testing`) stay lowercase.
 - **No application vocabulary.** `page`, `post` and `album` are leaves an application binds; the kernel ships capabilities and recipes. Seams come before dependencies: persistence, transports and models are behind ports the application fills.
-- **Lints.** Fix findings in code. A rule is relaxed only in `vite.config.ts`, scoped to the files it can't apply to, with the reason.
+- **Lints.** Fix findings in code. A rule is relaxed only in `vite.config.ts`, scoped to the files it can't apply to, with the reason. An Effect diagnostic from `vp run check` (severities in `tsconfig.base.json`) is relaxed at its site with an `@effect-diagnostics` comment that gives the reason.
 - **Comments.** A file comment only for non-obvious context, under 50 words. TSDoc where it helps a consumer in their editor: what an export is for, its error channel and the invariant IDs it honours ([SECURITY.md](SECURITY.md#invariant-ids)); don't restate the signature. Every export and module header carries `@since <version>`, and every `@example` is a complete program that docgen runs (import the package by name, no `declare const`, must not throw). Inline comments only for what the code can't say. Never cite issues, PRs or CI runs; stable external documentation links are fine.
 - **Tests** follow the shared [testing policy](https://github.com/thomasfosterau/create/blob/trunk/docs/testing.md), and live in each package's `tests/`, mirroring the module they cover. They take `it` from `@effect/vitest` and the rest from `vite-plus/test`; a test that runs an Effect is `it.effect` (its `TestClock` starts at 0), or `it.live` for real time, as the PostgreSQL suite uses. `tests/*.types.ts` hold compile-time assertions. Test logic that can break; don't test what the type system or a lint already checks.
 
