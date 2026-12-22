@@ -27,12 +27,15 @@ import type {
   LiveView,
   PublicationStore,
 } from "@thomasfosterau/pulpit/Subtype";
+import { makeLeafLog } from "@thomasfosterau/pulpit-pg/Leaf";
+import type { Log } from "@thomasfosterau/pulpit/Leaf";
 import {
   makePublications,
   type Publications,
   type PublishGated,
 } from "@thomasfosterau/pulpit-pg/Publication";
 import {
+  makeLeafStore,
   makeLeafStores,
   makeNodeOwnerTable,
   OWNER_COLUMN,
@@ -154,6 +157,7 @@ export type _Root = Assert<
   Equals<
     keyof typeof PulpitPg,
     | "VersionChain"
+    | "Leaf"
     | "LeafStore"
     | "Filter"
     | "Publication"
@@ -212,6 +216,21 @@ export type _Owners = Assert<Equals<typeof owners, NodeOwnerTable>>;
 export type _OwnerColumn = Assert<Equals<typeof OWNER_COLUMN, "ownerId">>;
 export type _Stores = Assert<Equals<typeof stores, LeafStores<"post" | "page", Db>>>;
 export type _Store = Assert<Equals<(typeof stores)["post"], LeafStore<LeafRow, StoreError, Db>>>;
+
+const oneStore = makeLeafStore({
+  type: "post",
+  tree,
+  tables,
+  views: treeViews,
+  owners,
+  client: Db,
+});
+export type _OneStore = Assert<Equals<typeof oneStore, LeafStore<LeafRow, StoreError, Db>>>;
+
+// ── ./leaf ───────────────────────────────────────────────────────────────
+
+const leafLog = makeLeafLog({ type: "post", tables, client: Db });
+export type _LeafLog = Assert<Equals<typeof leafLog, Log<StoreError, Db>>>;
 
 // A localised leaf's store reads its keyed view (`VersionTree.views`' `keyed`).
 export type _KeyedViews = Assert<

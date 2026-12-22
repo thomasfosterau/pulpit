@@ -225,14 +225,14 @@ catalogs:
       specifier: ^0.1.0
       version: 0.1.0
     '@thomasfosterau/effect-orm':
-      specifier: ^0.6.0
-      version: 0.6.0
+      specifier: ^0.7.0
+      version: 0.7.0
     '@thomasfosterau/effect-orm-domain':
-      specifier: ^0.6.0
-      version: 0.6.0
+      specifier: ^0.7.0
+      version: 0.7.0
     '@thomasfosterau/effect-orm-pg':
-      specifier: ^0.6.0
-      version: 0.6.0
+      specifier: ^0.7.0
+      version: 0.7.0
     '@types/node':
       specifier: ^26.6.11
       version: 26.6.11
@@ -400,13 +400,13 @@ importers:
         version: 0.2.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
       '@thomasfosterau/effect-orm':
         specifier: 'catalog:'
-        version: 0.6.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
+        version: 0.7.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
       '@thomasfosterau/effect-orm-domain':
         specifier: 'catalog:'
-        version: 0.6.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(@thomasfosterau/effect-domain@0.2.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1))(effect@4.2.1)
+        version: 0.7.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(@thomasfosterau/effect-domain@0.2.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1))(effect@4.2.1)
       '@thomasfosterau/effect-orm-pg':
         specifier: 'catalog:'
-        version: 0.6.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
+        version: 0.7.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
       '@thomasfosterau/pulpit':
         specifier: workspace:*
         version: link:../pulpit
@@ -472,13 +472,13 @@ importers:
         version: 0.1.0(effect@4.2.1)
       '@thomasfosterau/effect-orm':
         specifier: 'catalog:'
-        version: 0.6.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
+        version: 0.7.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
       '@thomasfosterau/effect-orm-domain':
         specifier: 'catalog:'
-        version: 0.6.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(@thomasfosterau/effect-domain@0.2.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1))(effect@4.2.1)
+        version: 0.7.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(@thomasfosterau/effect-domain@0.2.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1))(effect@4.2.1)
       '@thomasfosterau/effect-orm-pg':
         specifier: 'catalog:'
-        version: 0.6.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
+        version: 0.7.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
       effect:
         specifier: 4.2.1
         version: 4.2.1
@@ -1470,19 +1470,19 @@ packages:
     peerDependencies:
       effect: 4.2.1
 
-  '@thomasfosterau/effect-orm-domain@0.6.0':
-    resolution: {integrity: sha512-PvajOc4KtxZVZ/AHYpmoOXI+q1tBjV1VHdLM+b94bUXd6rwKjJD9SD62Pi3+GsP1VHvztGO2JJkmEhFxHeXBig==}
+  '@thomasfosterau/effect-orm-domain@0.7.0':
+    resolution: {integrity: sha512-GJJKJ5tjhDDysgzuLkXYmWQlk8ASvXiR/TLCgpuTO/W9VBgh3mPJ40oJXu9R0kekAx6q2W70llegxladRIIo0Q==}
     peerDependencies:
-      '@thomasfosterau/effect-domain': ^0.1.0
+      '@thomasfosterau/effect-domain': ^0.2.0
       effect: 4.2.1
 
-  '@thomasfosterau/effect-orm-pg@0.6.0':
-    resolution: {integrity: sha512-go3tWVI/qTNjkp3Nr4r+BuJcKP0Xb6WgmY27/mZg6cWxpQ7NqCg/QcazWJ4OQpBeV2W1QSFxk3q/cLZHzqAQ4Q==}
+  '@thomasfosterau/effect-orm-pg@0.7.0':
+    resolution: {integrity: sha512-wJZE4ik6B21es+UiKzZzPhJsG+hc9DRshqs9TmLHzto5MzLPQAnX8yEGyYjQZse+spDdG5iVfVjErkeRZLO7tg==}
     peerDependencies:
       effect: 4.2.1
 
-  '@thomasfosterau/effect-orm@0.6.0':
-    resolution: {integrity: sha512-3aEidb20FYGgXjjQPnNVG5I2nDt6K2wlMRaoNrP3N7xcJyZAwDTcACJ+XSOYnoOGHwlx6Gj8Qdu3ACuRq6vnAw==}
+  '@thomasfosterau/effect-orm@0.7.0':
+    resolution: {integrity: sha512-ZYyfmaPx5qYegGPhp1D052ZaFOCrV4OV+zUW0t4LAha23ImyqAJw+S6NQtRGMD76qZCdSHmUPNKl+nBCquA/2A==}
     hasBin: true
     peerDependencies:
       '@effect/platform-node': ^4.2.1
@@ -3404,23 +3404,23 @@ snapshots:
     dependencies:
       effect: 4.2.1
 
-  '@thomasfosterau/effect-orm-domain@0.6.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(@thomasfosterau/effect-domain@0.2.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1))(effect@4.2.1)':
+  '@thomasfosterau/effect-orm-domain@0.7.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(@thomasfosterau/effect-domain@0.2.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1))(effect@4.2.1)':
     dependencies:
       '@thomasfosterau/effect-domain': 0.2.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
-      '@thomasfosterau/effect-orm': 0.6.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
-      '@thomasfosterau/effect-orm-pg': 0.6.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
+      '@thomasfosterau/effect-orm': 0.7.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
+      '@thomasfosterau/effect-orm-pg': 0.7.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
       effect: 4.2.1
     transitivePeerDependencies:
       - '@effect/platform-node'
 
-  '@thomasfosterau/effect-orm-pg@0.6.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)':
+  '@thomasfosterau/effect-orm-pg@0.7.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)':
     dependencies:
-      '@thomasfosterau/effect-orm': 0.6.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
+      '@thomasfosterau/effect-orm': 0.7.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
       effect: 4.2.1
     transitivePeerDependencies:
       - '@effect/platform-node'
 
-  '@thomasfosterau/effect-orm@0.6.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)':
+  '@thomasfosterau/effect-orm@0.7.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)':
     dependencies:
       effect: 4.2.1
     optionalDependencies:

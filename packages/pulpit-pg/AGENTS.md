@@ -7,7 +7,7 @@ The kernel's tree-bound seams over the tables and views `@thomasfosterau/effect-
 - `src/` imports only `effect`, `@thomasfosterau/pulpit` and `@thomasfosterau/effect-orm(-pg, -domain)` (peers; effect-orm-domain brings its own peer, `@thomasfosterau/effect-domain`, which `src/` never imports); never a SQL driver (`@effect/sql-pg`, `pg`, PGlite) or `node:*`. The client is the application's: a store takes its `Client.Service` key. Tests may use the dev-only `@effect/sql-pg`, `@effect/sql-pglite` and `@electric-sql/pglite`.
 - Import the kernel by name through its exports only, as `pulpit-wordpress` does ([its AGENTS.md](../pulpit-wordpress/AGENTS.md#boundary)).
 - No pulpit vocabulary in effect-orm: the owner row, `proposedBy` and the list filter are spelled here. A capability it lacks is a change there, never a patch here.
-- **Delegate the chain discipline.** Every `VersionChain` operation but `purge` is effect-orm-domain `VersionChain`'s own; map inputs and errors one to one and add nothing between the head read and the append. `versionChainConformance` proves it against the database.
+- **Delegate the chain discipline.** Every `VersionChain` operation but `purge` is effect-orm-domain `VersionChain`'s own; map inputs and errors one to one and add nothing between the head read and the append. `versionChainConformance` proves it against the database. A leaf declared as an effect-domain type has the kernel's `Leaf.chain` over effect-orm-domain's `InstanceRepository`; only its `Log` and its `LeafStore` live here.
 
 ## Invariants
 

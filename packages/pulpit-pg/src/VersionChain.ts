@@ -22,15 +22,15 @@
  * @since 0.0.0
  */
 
-import { and, eq } from "@thomasfosterau/effect-orm/Expr";
 import * as Table from "@thomasfosterau/effect-orm/Table";
 import * as Pg from "@thomasfosterau/effect-orm-domain/VersionChain";
-import { columnOf, type AnyTables, type Tree } from "@thomasfosterau/effect-orm-domain/VersionTree";
+import type { AnyTables, Tree } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import type { VersionChain } from "@thomasfosterau/pulpit/VersionChain";
 import * as Effect from "effect/Effect";
 import * as R from "effect/Record";
 import type { ClientKey } from "./internal/client.ts";
 import { fromLeafChain, type ErasedLeafChain } from "./internal/leaf-chain.ts";
+import { purgeNode } from "./internal/purge.ts";
 import { versionMetadataReader } from "./internal/version-metadata.ts";
 
 /**
@@ -123,19 +123,13 @@ export const makeVersionChains = <S, I>(config: {
   const chains = Pg.make(config);
   type Chains = typeof chains;
   const { client, tables } = config;
-  const identity = tables.root.identity;
-  const identityId = columnOf(identity, "id");
-  const identityType = columnOf(identity, "type");
   const versionColumns = Table.getColumns(tables.root.version);
   const recordsProposedBy = R.has(versionColumns, "proposedBy");
   const recordsChangeNote = R.has(versionColumns, "changeNote");
   const recordsMinor = R.has(versionColumns, "minor");
 
   const purge = (leaf: string) =>
-    Effect.fn(`${leaf}.purge`)(function* (id: string) {
-      const db = yield* client;
-      yield* db.deleteFrom(identity).where(and(eq(identityId, id), eq(identityType, leaf)));
-    });
+    Effect.fn(`${leaf}.purge`)(purgeNode({ level: leaf, tables, client }));
 
   // SAFETY: the kernel's state is untyped by design (a leaf's `Resource`
   // schema validates it above the port), so each typed leaf chain is read as
@@ -144,7 +138,7 @@ export const makeVersionChains = <S, I>(config: {
   const erased = chains as unknown as Readonly<Record<string, ErasedLeafChain<I>>>;
   const ports = R.map(erased, (chain, leaf) =>
     fromLeafChain(
-      { ...chain, metadata: versionMetadataReader({ type: leaf, tables, client }) },
+      { ...chain, metadata: versionMetadataReader({ type: leaf, level: leaf, tables, client }) },
       {
         type: leaf,
         purge: purge(leaf),

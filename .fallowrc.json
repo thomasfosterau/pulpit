@@ -47,6 +47,7 @@
     "packages/pulpit-wordpress/tests/**/*.types.ts",
     "packages/pulpit-pg/src/index.ts",
     "packages/pulpit-pg/src/VersionChain.ts",
+    "packages/pulpit-pg/src/Leaf.ts",
     "packages/pulpit-pg/src/LeafStore.ts",
     "packages/pulpit-pg/src/Filter.ts",
     "packages/pulpit-pg/src/Publication.ts",

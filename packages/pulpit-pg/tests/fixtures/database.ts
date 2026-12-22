@@ -83,14 +83,14 @@ const sqlLayer = (maxConnections: number) =>
 export const isServer = process.env["DATABASE_URL_TEST"] !== undefined;
 
 /**
- * Every fixture table, emptied: the tables of both test schemas, in one
+ * Every fixture table, emptied: the tables of every test schema, in one
  * `TRUNCATE … CASCADE`.
  */
 export const truncate = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ readonly name: string }>`
     SELECT format('%I.%I', schemaname, tablename) AS name FROM pg_tables
-    WHERE schemaname IN ('pulpit_test', 'pulpit_plain')`;
+    WHERE schemaname IN ('pulpit_test', 'pulpit_plain', 'pulpit_typed')`;
   yield* sql.unsafe(`TRUNCATE ${rows.map((row) => row.name).join(", ")} CASCADE`);
 }).pipe(Effect.orDie);
 

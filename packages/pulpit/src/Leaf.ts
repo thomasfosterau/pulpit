@@ -60,6 +60,7 @@ import {
   type VersionAction,
   type VersionChain,
   type VersionChainEntry,
+  type VersionChange,
   type VersionChangesPage,
   type VersionChangesRequest,
   VersionConflict,
@@ -443,6 +444,25 @@ export const make = <
 // ── The chain ─────────────────────────────────────────────────────────
 
 /**
+ * One version as a {@link Log} lists it: everything a {@link VersionChange}
+ * says of it but its content, which the chain reads from the aggregate's own
+ * history.
+ *
+ * @since 0.5.0
+ */
+export type LogRow = Omit<VersionChange, "state" | "locales">;
+
+/**
+ * One page of a {@link Log}. `more` reports rows past it under the same filters.
+ *
+ * @since 0.5.0
+ */
+export interface LogPage {
+  readonly rows: ReadonlyArray<LogRow>;
+  readonly more: boolean;
+}
+
+/**
  * What a chain needs beyond an aggregate's repository and history: the
  * cross-node log read, and the erasure's hard delete. effect-domain has
  * neither, since it reads one instance's history at a time and never deletes.
@@ -450,8 +470,8 @@ export const make = <
  * @since 0.5.0
  */
 export interface Log<E, R> {
-  /** {@link VersionChain.versions} */
-  readonly versions: (request: VersionChangesRequest) => Effect.Effect<VersionChangesPage, E, R>;
+  /** The rows of {@link VersionChain.versions}, without their content. */
+  readonly versions: (request: VersionChangesRequest) => Effect.Effect<LogPage, E, R>;
   /** {@link VersionChain.purge} */
   readonly purge: (id: string) => Effect.Effect<void, E, R>;
 }
@@ -720,6 +740,43 @@ export const chain = <
     );
   });
 
+  /** A listed version with its content; `none` for one this leaf, or this tenant, may not read. */
+  const changeAt = (row: LogRow) =>
+    Effect.gen(function* () {
+      const history = yield* aggregate.History;
+      const past = yield* history.at(row.id, row.version).pipe(
+        Effect.map(Option.flatMap(({ state }) => leaf.contentOf(state))),
+        Effect.catchTags({
+          CrossTenantAccess: () => Effect.succeed(Option.none<Content>()),
+          StoredStateInvalid: () =>
+            Effect.die(new BrokenChain({ type, id: row.id, version: row.version })),
+        }),
+      );
+      return Option.map(past, ({ state, locales }): VersionChange => ({
+        ...row,
+        state,
+        ...(!R.isEmptyRecord(locales) && { locales }),
+      }));
+    });
+
+  /** A page is empty only at the end of the log, so a caller can always resume after its last row. */
+  const versions = (
+    request: VersionChangesRequest,
+  ): Effect.Effect<
+    VersionChangesPage,
+    LogE | Errors.TransientFailure,
+    ChainServices<Name> | LogR
+  > =>
+    Effect.gen(function* () {
+      const { rows, more } = yield* options.log.versions(request);
+      const read = Arr.getSomes(yield* Effect.forEach(rows, changeAt, { concurrency: 1 }));
+      const last = Arr.last(rows);
+      if (Arr.isReadonlyArrayEmpty(read) && more && Option.isSome(last)) {
+        return yield* versions({ ...request, after: last.value });
+      }
+      return { rows: read, more };
+    }).pipe(Transaction.atomically);
+
   return {
     create: Effect.fnUntraced(function* (input) {
       const id = Option.isSome(input.id) ? input.id.value : yield* mint;
@@ -798,7 +855,7 @@ export const chain = <
         return Arr.map(Arr.reverse(found), entryOf);
       }).pipe(Transaction.atomically),
     head: (id) => Transaction.atomically(head(id)),
-    versions: options.log.versions,
+    versions,
     purge: options.log.purge,
   };
 };

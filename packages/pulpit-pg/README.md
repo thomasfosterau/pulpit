@@ -15,7 +15,7 @@ pnpm add @thomasfosterau/pulpit-pg @thomasfosterau/pulpit \
   @effect/sql-pg effect
 ```
 
-`@thomasfosterau/pulpit`, `@thomasfosterau/effect-orm`, `@thomasfosterau/effect-orm-pg` and `@thomasfosterau/effect-orm-domain` (`^0.6.0`), `@thomasfosterau/effect-domain` (`^0.1.0`) and `effect` are required peer dependencies, and so are their own peers (the kernel's). The SQL client is the application's: `@effect/sql-pg` for a server, or any other `SqlClient` that speaks PostgreSQL. Node.js 22.18 or newer is required.
+`@thomasfosterau/pulpit`, `@thomasfosterau/effect-orm`, `@thomasfosterau/effect-orm-pg` and `@thomasfosterau/effect-orm-domain` (`^0.7.0`), `@thomasfosterau/effect-domain` (`^0.2.0`) and `effect` are required peer dependencies, and so are their own peers (the kernel's). The SQL client is the application's: `@effect/sql-pg` for a server, or any other `SqlClient` that speaks PostgreSQL. Node.js 22.18 or newer is required.
 
 ## Example
 
@@ -60,7 +60,8 @@ Every module is a namespace on the root export (`import { VersionChain } from "@
 | Subpath | Contents |
 | --- | --- |
 | [`./VersionChain`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-pg.md#version-chain) | `makeVersionChains`: the kernel's `VersionChain` port for every leaf of a tree. |
-| [`./LeafStore`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-pg.md#leaf-store) | `makeLeafStores`: the kernel's `LeafStore` for every leaf view of a tree; `makeNodeOwnerTable`, the owner table. |
+| [`./Leaf`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-pg.md#leaf) | `makeLeafLog`: the version log and purge of a leaf declared as an effect-domain type. |
+| [`./LeafStore`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-pg.md#leaf-store) | `makeLeafStores`: the kernel's `LeafStore` for every leaf view of a tree; `makeLeafStore`, for one leaf declared as an effect-domain type; `makeNodeOwnerTable`, the owner table. |
 | [`./Publication`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-pg.md#publication) | `makePublications`: the live pointer (`PublicationStore`, `LiveView`, the gated store) for every leaf of a pointer. |
 | [`./Documents`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-pg.md#documents) | `makeDocumentTable` / `makeDocumentStore`: the kernel's content-addressed `DocumentStore`, one table per family. |
 | [`./Paths`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-pg.md#paths) | `makePathTable` / `makePathStore`: the kernel's `PathStore`, one table per routable namespace. |
