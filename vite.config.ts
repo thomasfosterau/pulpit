@@ -235,7 +235,10 @@ export default defineConfig({
       // failure into a 500 `WpRestError` before it leaves the adapter, so
       // the `unknown` never reaches a caller.
       {
-        files: ["packages/pulpit-wordpress/src/Api.ts"],
+        files: [
+          "packages/pulpit-wordpress/src/Api.ts",
+          "packages/pulpit-wordpress/src/internal/*.ts",
+        ],
         rules: {
           "effecttsgo/any-unknown-in-error-context": "off",
         },
