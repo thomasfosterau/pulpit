@@ -28,6 +28,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
 import * as Match from "effect/Match";
+import { identity } from "effect/Function";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
@@ -243,17 +244,17 @@ const harness = (recordsProposedBy: boolean) => {
 versionChainConformance(
   {
     type: "notes",
-    make: () => {
+    make: Effect.sync(() => {
       const { memory, chain } = harness(true);
-      return Promise.resolve({
+      return {
         chain,
-        dropState: memory.dropState,
-        raceNextAppend: memory.raceNextAppend,
-      });
-    },
-    run: (effect) => Effect.runPromiseExit(effect),
+        dropState: (id, version) => Effect.sync(() => memory.dropState(id, version)),
+        raceNextAppend: (id) => Effect.sync(() => memory.raceNextAppend(id)),
+      };
+    }),
+    run: identity,
   },
-  { describe, it, expect },
+  { describe, it: it.effect },
 );
 
 describe("fromLeafChain — proposedBy, the root version extra", () => {

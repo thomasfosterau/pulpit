@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Eq from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Match from "effect/Match";
+import { identity } from "effect/Function";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
@@ -23,6 +24,7 @@ import {
   applyPatch,
   defineVersionChain,
   diffStates,
+  NodeNotFound,
   StaleVersion,
   VersionNotFound,
   type AttributeChange,
@@ -36,6 +38,7 @@ import {
   makeInMemoryLeafStore,
   makeInMemoryVersionChain,
   versionChainConformance,
+  type ConformanceFailure,
   type InMemoryVersionChain,
 } from "../src/testing.ts";
 
@@ -753,15 +756,79 @@ describe("the version-chain laws, by property", () => {
 versionChainConformance(
   {
     type: "posts",
-    make: () => {
+    make: Effect.sync(() => {
       const chain = makeInMemoryVersionChain("posts");
-      return Promise.resolve({
+      return {
         chain,
-        dropState: chain.dropState,
-        raceNextAppend: chain.raceNextAppend,
-      });
-    },
-    run: (effect) => Effect.runPromiseExit(effect),
+        dropState: (id, version) => Effect.sync(() => chain.dropState(id, version)),
+        raceNextAppend: (id) => Effect.sync(() => chain.raceNextAppend(id)),
+      };
+    }),
+    run: identity,
   },
-  { describe, it, expect },
+  { describe, it: it.effect },
 );
+
+/** The messages of the cases that fail against the chain `broken` makes of a sound one. */
+const failures = (broken: (chain: InMemoryVersionChain) => Partial<VersionChain<never, never>>) =>
+  Effect.gen(function* () {
+    const cases: Array<Effect.Effect<void, ConformanceFailure>> = [];
+    versionChainConformance(
+      {
+        type: "posts",
+        make: Effect.sync(() => {
+          const chain = makeInMemoryVersionChain("posts");
+          return { chain: { ...chain, ...broken(chain) } };
+        }),
+        run: identity,
+      },
+      {
+        describe: (_name, body) => body(),
+        it: (_name, body) => {
+          cases.push(body());
+        },
+      },
+    );
+    const exits = yield* Effect.forEach(cases, Effect.exit, { concurrency: 1 });
+    const messages = Arr.map(Arr.getSomes(Arr.map(exits, Exit.findErrorOption)), String);
+    return messages.join("\n");
+  });
+
+describe("the conformance suite fails a chain that breaks its contract", () => {
+  it.effect("passes a sound one", () =>
+    Effect.gen(function* () {
+      expect(yield* failures(() => ({}))).toBe("");
+    }),
+  );
+  it.effect("a wrong value", () =>
+    Effect.gen(function* () {
+      const messages = yield* failures(() => ({ head: () => Effect.succeedNone }));
+      expect(messages).toContain('expected some([1n,"delete"])');
+    }),
+  );
+  it.effect("an error that names another leaf", () =>
+    Effect.gen(function* () {
+      const messages = yield* failures(() => ({
+        history: (id) => new NodeNotFound({ type: "pages", id }),
+      }));
+      expect(messages).toContain('"type":"pages"');
+    }),
+  );
+  it.effect("a success where a typed failure is due", () =>
+    Effect.gen(function* () {
+      const messages = yield* failures((chain) => ({
+        history: (id, limit) =>
+          Effect.catchTag(chain.history(id, limit), "NodeNotFound", () => Effect.succeed([])),
+      }));
+      expect(messages).toContain("expected a typed failure, got []");
+    }),
+  );
+  it.effect("a typed failure where a value is due", () =>
+    Effect.gen(function* () {
+      const messages = yield* failures(() => ({
+        delete: (id) => new NodeNotFound({ type: "posts", id }),
+      }));
+      expect(messages).toContain("unexpected failure");
+    }),
+  );
+});

@@ -135,8 +135,5 @@ export const testDatabase = (options: { readonly connections?: number } = {}) =>
     transact,
     direct,
     exec,
-    /** `transact`'s exit, as a promise, for the kernel's conformance suites. */
-    runPromise: <A, E>(effect: Effect.Effect<A, E, Db | SqlClient.SqlClient>) =>
-      Effect.runPromiseExit(transact(effect)),
   };
 };

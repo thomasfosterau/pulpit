@@ -63,6 +63,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Eq from "effect/Equal";
 import * as Exit from "effect/Exit";
+import { format } from "effect/Formatter";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Layer from "effect/Layer";
@@ -156,6 +157,7 @@ import type { FollowerSeam } from "./Viewer.ts";
 import {
   localesOf,
   MAX_HISTORY_LIMIT,
+  type NodeAlreadyExists,
   NodeNotFound,
   StaleVersion,
   VersionConflict,
@@ -169,6 +171,7 @@ import {
   type VersionChainEntry,
   type VersionCursor,
   type VersionRow,
+  type VersionSnapshot,
 } from "./VersionChain.ts";
 
 // ── The clock and the follower set ────────────────────────────────────
@@ -622,69 +625,77 @@ export const makeInMemoryLeafChain = <
 
 /**
  * How a {@link versionChainConformance} case fails when the chain answers
- * other than the case expects: thrown at the test runner's Promise boundary,
- * which reports it as the case's failure.
+ * other than the case expects; its message holds both values. A `cause` is
+ * the chain's own failure, where the case expected none.
+ *
+ * @since 0.5.0
  */
-class ConformanceFailure extends Schema.TaggedError<
+export class ConformanceFailure extends Schema.TaggedError<
   ConformanceFailure,
   { readonly brand: unique symbol }
->()("ConformanceFailure", { message: Schema.String }) {}
+>()("ConformanceFailure", {
+  message: Schema.String,
+  cause: Schema.optionalKey(Schema.Defect()),
+}) {}
 
 /**
  * The slice of a test runner {@link versionChainConformance} registers its
  * cases through, passed in rather than imported so `./testing` needs no
- * test-runner dependency: vitest's (and
- * vite-plus/test's) `describe`, `it` and `expect` fit it as they are.
+ * test-runner dependency. vitest's (and vite-plus/test's) `describe` fits as
+ * it is, as does `@effect/vitest`'s `it.effect`, its `it.live` for a chain
+ * that needs real time, or the `it.effect` its `layer(…)` hands a suite, for
+ * a harness that needs that layer's services (`R`).
  *
  * @since 0.2.0
  */
-export interface ConformanceRunner {
+export interface ConformanceRunner<R = never> {
   readonly describe: (name: string, body: () => void) => void;
-  readonly it: (name: string, body: () => Promise<void>) => void;
-  readonly expect: <A>(actual: A) => {
-    readonly toEqual: (expected: A) => void;
-    readonly toBe: (expected: A) => void;
-    readonly toMatchObject: (expected: Partial<A>) => void;
-  };
+  readonly it: (name: string, body: () => Effect.Effect<void, ConformanceFailure, R>) => void;
 }
 
 /**
  * One fresh {@link VersionChain} for a conformance case, and the faults the
  * harness can inject into it. Each simulation is optional: a case that needs
- * one the harness lacks is not registered (a real database reaches a partial
- * chain only through a broken table, and a lost race through a second
- * connection, which its own integration suite drives).
+ * one the harness lacks passes without checking anything (a real database
+ * reaches a partial chain only through a broken table, and a lost race
+ * through a second connection, which its own integration suite drives).
  *
  * @since 0.2.0
  */
-export interface ConformanceChain<E, R> {
+export interface ConformanceChain<E, R, RHarness = never> {
   readonly chain: VersionChain<E, R>;
   /** Make the state at `(id, version)` unreconstructable (a level with no row there). */
-  readonly dropState?: (id: string, version: bigint) => void | Promise<void>;
+  readonly dropState?: (id: string, version: bigint) => Effect.Effect<void, never, RHarness>;
   /** Make the next append for `id` find its version taken by a concurrent writer. */
-  readonly raceNextAppend?: (id: string) => void | Promise<void>;
+  readonly raceNextAppend?: (id: string) => Effect.Effect<void, never, RHarness>;
 }
 
 /**
  * How {@link versionChainConformance} reaches the implementation under test.
+ * `R` is what the chain's operations need, and `RHarness` what is left for
+ * the {@link ConformanceRunner} to provide.
  *
  * @since 0.2.0
  */
-export interface ConformanceHarness<E, R> {
+export interface ConformanceHarness<E, R, RHarness = never> {
   /** The leaf's wire type: every error the chain raises must name it. */
   readonly type: string;
   /** `false` for a leaf with no locale level, whose chain refuses `locales`. Default: `true`. */
   readonly localised?: boolean;
   /** A fresh, empty chain for one case (a new in-memory chain; a truncated table). */
-  readonly make: () => Promise<ConformanceChain<E, R>>;
-  /** Run one of the chain's effects to its exit (providing its transaction, for a database). */
-  readonly run: <A, E2>(effect: Effect.Effect<A, E2, R>) => Promise<Exit.Exit<A, E2>>;
+  readonly make: Effect.Effect<ConformanceChain<E, R, RHarness>, never, RHarness>;
+  /**
+   * Provide one of the chain's operations with what it needs: a database's
+   * commits each in a transaction of its own; an in-memory chain's is `identity`.
+   */
+  readonly run: <A, E2>(effect: Effect.Effect<A, E2, R>) => Effect.Effect<A, E2, RHarness>;
 }
 
 /**
  * The version chain's conformance suite: every invariant
  * `./VersionChain`'s module doc states, as cases registered through
- * `runner`, against whatever `harness` makes. The kernel's unit suite runs
+ * `runner`, against whatever `harness` makes. Each case is an Effect that
+ * fails with a {@link ConformanceFailure}. The kernel's unit suite runs
  * it against {@link makeInMemoryVersionChain}, and pulpit-pg's database
  * suite against its effect-orm chain, so the two cannot drift.
  *
@@ -692,85 +703,124 @@ export interface ConformanceHarness<E, R> {
  * ```ts
  * import { strictEqual } from "node:assert";
  * import * as Effect from "effect/Effect";
- * import { makeInMemoryVersionChain, versionChainConformance } from "@thomasfosterau/pulpit/testing";
+ * import { identity } from "effect/Function";
+ * import {
+ *   type ConformanceFailure,
+ *   makeInMemoryVersionChain,
+ *   versionChainConformance,
+ * } from "@thomasfosterau/pulpit/testing";
  *
- * // A runner that only counts the cases, where a test file passes vitest's.
- * let cases = 0;
+ * // A runner that collects the cases, where a test file passes vitest's
+ * // `describe` and `@effect/vitest`'s `it.effect`.
+ * const cases: Array<Effect.Effect<void, ConformanceFailure>> = [];
  * versionChainConformance(
  *   {
  *     type: "posts",
- *     make: async () => ({ chain: makeInMemoryVersionChain("posts") }),
- *     run: (effect) => Effect.runPromiseExit(effect),
+ *     make: Effect.sync(() => ({ chain: makeInMemoryVersionChain("posts") })),
+ *     run: identity,
  *   },
  *   {
  *     describe: (_name, body) => body(),
- *     it: () => {
- *       cases += 1;
+ *     it: (_name, body) => {
+ *       cases.push(body());
  *     },
- *     expect: () => ({ toEqual: () => {}, toBe: () => {}, toMatchObject: () => {} }),
  *   },
  * );
- * strictEqual(cases > 30, true);
+ * strictEqual(cases.length > 30, true);
+ * await Effect.runPromise(Effect.all(cases, { concurrency: 1, discard: true }));
  * ```
  *
  * @since 0.2.0
  */
-export const versionChainConformance = <E, R>(
-  harness: ConformanceHarness<E, R>,
-  runner: ConformanceRunner,
+export const versionChainConformance = <E, R, RHarness = never>(
+  harness: ConformanceHarness<E, R, RHarness>,
+  runner: ConformanceRunner<RHarness>,
 ): void => {
-  const { type } = harness;
-  const { describe, it, expect } = runner;
+  const { type, run } = harness;
+  const { describe, it } = runner;
   const ACTOR = Option.some("u-author");
   const ID = "00000000-0000-4000-8000-00000000abcd";
   const OTHER = "00000000-0000-4000-8000-00000000beef";
   const initial: ChainState = { title: "First", body: "Hello", summary: "s" };
 
-  // The suite's helpers live at the test runner's Promise boundary: a thrown
-  // `ConformanceFailure` is how a case fails.
-  // @effect-diagnostics asyncFunction:off
-  /** Run to the value, or throw the failure (so a case fails on it). */
-  const value = async <A, E2>(effect: Effect.Effect<A, E2, R>): Promise<A> => {
-    const exit = await harness.run(effect);
-    if (Exit.isSuccess(exit)) return exit.value;
-    throw new ConformanceFailure({
-      message: `${type} conformance: unexpected failure ${String(exit.cause)}`,
-    });
-  };
+  /** Fail the case unless `actual` is structurally `expected`. */
+  const expectEqual = <A>(actual: A, expected: NoInfer<A>) =>
+    Eq.equals(actual, expected)
+      ? Effect.void
+      : Effect.fail(
+          new ConformanceFailure({
+            message: `${type} conformance: expected ${format(expected)}, got ${format(actual)}`,
+          }),
+        );
+  /** Fail the case unless `actual` has every field of `expected`, structurally equal. */
+  const expectFields = (
+    actual:
+      | E
+      | VersionSnapshot
+      | NodeAlreadyExists
+      | NodeNotFound
+      | StaleVersion
+      | VersionConflict
+      | VersionNotFound,
+    expected: Readonly<Record<string, ChainState | bigint | string>>,
+  ) =>
+    expectEqual(
+      R.map(expected, (_, key) => (P.hasProperty(actual, key) ? actual[key] : undefined)),
+      expected,
+    );
+
+  /** Run to the value, failing the case on a typed failure. */
+  const value = <A, E2>(effect: Effect.Effect<A, E2, R>) =>
+    Effect.mapError(
+      run(effect),
+      (cause) =>
+        new ConformanceFailure({
+          message: `${type} conformance: unexpected failure ${format(cause)}`,
+          cause,
+        }),
+    );
   /** The failure's `_tag`, `"success"`, or `"defect"` for a die. */
-  const outcome = async <A, E2>(effect: Effect.Effect<A, E2, R>): Promise<string> => {
-    const exit = await harness.run(effect);
-    if (Exit.isSuccess(exit)) return "success";
-    return Option.match(Exit.findErrorOption(exit), {
-      onNone: () => "defect",
-      onSome: (error) =>
-        P.hasProperty(error, "_tag") && P.isString(error._tag) ? error._tag : "error",
+  const outcome = <A, E2>(effect: Effect.Effect<A, E2, R>) =>
+    Effect.map(Effect.exit(run(effect)), (exit) => {
+      if (Exit.isSuccess(exit)) return "success";
+      return Option.match(Exit.findErrorOption(exit), {
+        onNone: () => "defect",
+        onSome: (error) =>
+          P.hasProperty(error, "_tag") && P.isString(error._tag) ? error._tag : "error",
+      });
     });
-  };
-  /** The typed failure itself, or throw (so a case fails) when there is none. */
-  const failure = async <A, E2>(effect: Effect.Effect<A, E2, R>): Promise<E2> => {
-    const error = Exit.findErrorOption(await harness.run(effect));
-    if (Option.isSome(error)) return error.value;
-    throw new ConformanceFailure({ message: `${type} conformance: expected a typed failure` });
-  };
+  /** The typed failure itself, failing the case when there is none. */
+  const failure = <A, E2>(effect: Effect.Effect<A, E2, R>) =>
+    Effect.matchEffect(run(effect), {
+      onFailure: Effect.succeed,
+      onSuccess: (success) =>
+        Effect.fail(
+          new ConformanceFailure({
+            message: `${type} conformance: expected a typed failure, got ${format(success)}`,
+          }),
+        ),
+    });
 
   /** A fresh chain holding node `ID` at version 0 with `initial`. */
-  const created = async () => {
-    const context = await harness.make();
-    await value(context.chain.create({ id: Option.some(ID), state: initial, actorId: ACTOR }));
+  const created = Effect.fnUntraced(function* () {
+    const context = yield* harness.make;
+    yield* value(context.chain.create({ id: Option.some(ID), state: initial, actorId: ACTOR }));
     return context;
-  };
+  });
   /** A fresh chain holding `ID` and `OTHER`, each at version 0 with `initial`. */
-  const createdWithOther = async () => {
-    const context = await created();
-    await value(context.chain.create({ id: Option.some(OTHER), state: initial, actorId: ACTOR }));
+  const createdWithOther = Effect.fnUntraced(function* () {
+    const context = yield* created();
+    yield* value(context.chain.create({ id: Option.some(OTHER), state: initial, actorId: ACTOR }));
     return context;
-  };
+  });
   /** The chain's versions and actions, oldest first. */
-  const actions = async (chain: VersionChain<E, R>, id: string = ID) =>
-    Arr.map(await value(chain.history(id)), (entry) => [entry.version, entry.action] as const);
-  const stateAt = async (chain: VersionChain<E, R>, version: bigint, id: string = ID) =>
-    (await value(chain.getVersion(id, version))).state;
+  const actions = (chain: VersionChain<E, R>, id: string = ID) =>
+    Effect.map(
+      value(chain.history(id)),
+      Arr.map((entry) => [entry.version, entry.action] as const),
+    );
+  const stateAt = (chain: VersionChain<E, R>, version: bigint, id: string = ID) =>
+    Effect.map(value(chain.getVersion(id, version)), (snapshot) => snapshot.state);
 
   /** Each write that extends an existing chain, under a precondition. */
   const extending: ReadonlyArray<
@@ -802,517 +852,643 @@ export const versionChainConformance = <E, R>(
 
   describe(`VersionChain conformance: ${type}`, () => {
     describe("create — never an upsert", () => {
-      it("inserts the node at version 0, minting an id when none is given", async () => {
-        const { chain } = await harness.make();
-        const written = await value(
-          chain.create({ id: Option.none(), state: initial, actorId: ACTOR }),
-        );
-        expect(written.version).toBe(0n);
-        expect(await actions(chain, written.id)).toEqual([[0n, "create"]]);
-        expect(await stateAt(chain, 0n, written.id)).toEqual(initial);
-      });
-      it("uses a caller's id, and fails NodeAlreadyExists on a taken one, writing nothing", async () => {
-        const { chain } = await created();
-        expect(
-          await failure(chain.create({ id: Option.some(ID), state: {}, actorId: ACTOR })),
-        ).toMatchObject({
-          _tag: "NodeAlreadyExists",
-          type,
-          id: ID,
-        });
-        expect(await actions(chain)).toEqual([[0n, "create"]]);
-      });
+      it("inserts the node at version 0, minting an id when none is given", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* harness.make;
+          const written = yield* value(
+            chain.create({ id: Option.none(), state: initial, actorId: ACTOR }),
+          );
+          yield* expectEqual(written.version, 0n);
+          yield* expectEqual(yield* actions(chain, written.id), [[0n, "create"]]);
+          yield* expectEqual(yield* stateAt(chain, 0n, written.id), initial);
+        }));
+      it("uses a caller's id, and fails NodeAlreadyExists on a taken one, writing nothing", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* created();
+          yield* expectFields(
+            yield* failure(chain.create({ id: Option.some(ID), state: {}, actorId: ACTOR })),
+            {
+              _tag: "NodeAlreadyExists",
+              type,
+              id: ID,
+            },
+          );
+          yield* expectEqual(yield* actions(chain), [[0n, "create"]]);
+        }));
     });
 
     describe("update — append-only, tri-state (VERSION-CHAIN-001/002)", () => {
-      it("appends at N_max + 1: a value sets, null clears, an absent or undefined key carries forward", async () => {
-        const { chain } = await created();
-        const written = await value(
-          chain.update({
-            id: ID,
-            patch: { title: "Second", summary: null, body: undefined },
-            actorId: ACTOR,
-          }),
-        );
-        expect(written).toEqual({ id: ID, version: 1n });
-        expect(await stateAt(chain, 1n)).toEqual({ title: "Second", body: "Hello", summary: null });
-      });
-      it("never rewrites an existing version", async () => {
-        const { chain } = await created();
-        const before = await value(chain.history(ID));
-        await value(chain.update({ id: ID, patch: { title: "Second" }, actorId: ACTOR }));
-        await value(chain.update({ id: ID, patch: { title: "Third" }, actorId: ACTOR }));
-        expect(await stateAt(chain, 0n)).toEqual(initial);
-        expect<typeof before>((await value(chain.history(ID))).slice(0, 1)).toEqual(before);
-        expect(await actions(chain)).toEqual([
-          [0n, "create"],
-          [1n, "update"],
-          [2n, "update"],
-        ]);
-      });
-      it("fails NodeNotFound for an unknown id", async () => {
-        const { chain } = await harness.make();
-        expect(await failure(chain.update({ id: OTHER, patch: {}, actorId: ACTOR }))).toMatchObject(
-          {
-            _tag: "NodeNotFound",
-            type,
-            id: OTHER,
-          },
-        );
-      });
-      it("never resurrects a tombstone (VERSION-CHAIN-006)", async () => {
-        const { chain } = await created();
-        await value(chain.delete(ID, ACTOR));
-        expect(
-          await outcome(chain.update({ id: ID, patch: { title: "Back" }, actorId: ACTOR })),
-        ).toBe("NodeNotFound");
-        expect(await actions(chain)).toEqual([
-          [0n, "create"],
-          [1n, "delete"],
-        ]);
-      });
+      it("appends at N_max + 1: a value sets, null clears, an absent or undefined key carries forward", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* created();
+          const written = yield* value(
+            chain.update({
+              id: ID,
+              patch: { title: "Second", summary: null, body: undefined },
+              actorId: ACTOR,
+            }),
+          );
+          yield* expectEqual(written, { id: ID, version: 1n });
+          yield* expectEqual(yield* stateAt(chain, 1n), {
+            title: "Second",
+            body: "Hello",
+            summary: null,
+          });
+        }));
+      it("never rewrites an existing version", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* created();
+          const before = yield* value(chain.history(ID));
+          yield* value(chain.update({ id: ID, patch: { title: "Second" }, actorId: ACTOR }));
+          yield* value(chain.update({ id: ID, patch: { title: "Third" }, actorId: ACTOR }));
+          yield* expectEqual(yield* stateAt(chain, 0n), initial);
+          yield* expectEqual(Arr.take(yield* value(chain.history(ID)), 1), [...before]);
+          yield* expectEqual(yield* actions(chain), [
+            [0n, "create"],
+            [1n, "update"],
+            [2n, "update"],
+          ]);
+        }));
+      it("fails NodeNotFound for an unknown id", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* harness.make;
+          yield* expectFields(
+            yield* failure(chain.update({ id: OTHER, patch: {}, actorId: ACTOR })),
+            {
+              _tag: "NodeNotFound",
+              type,
+              id: OTHER,
+            },
+          );
+        }));
+      it("never resurrects a tombstone (VERSION-CHAIN-006)", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* created();
+          yield* value(chain.delete(ID, ACTOR));
+          yield* expectEqual(
+            yield* outcome(chain.update({ id: ID, patch: { title: "Back" }, actorId: ACTOR })),
+            "NodeNotFound",
+          );
+          yield* expectEqual(yield* actions(chain), [
+            [0n, "create"],
+            [1n, "delete"],
+          ]);
+        }));
     });
 
     describe("restore — the explicit resurrection surface", () => {
-      it("writes over a tombstone as an update, carrying the tombstone's state forward", async () => {
-        const { chain } = await created();
-        await value(chain.delete(ID, ACTOR));
-        expect(
-          await value(chain.restore({ id: ID, patch: { title: "Back" }, actorId: ACTOR })),
-        ).toEqual({
-          id: ID,
-          version: 2n,
-        });
-        expect(await actions(chain)).toEqual([
-          [0n, "create"],
-          [1n, "delete"],
-          [2n, "update"],
-        ]);
-        expect(await stateAt(chain, 2n)).toEqual({ ...initial, title: "Back" });
-      });
-      it("fails NodeNotFound for an unknown id", async () => {
-        const { chain } = await harness.make();
-        expect(await outcome(chain.restore({ id: OTHER, patch: {}, actorId: ACTOR }))).toBe(
-          "NodeNotFound",
-        );
-      });
+      it("writes over a tombstone as an update, carrying the tombstone's state forward", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* created();
+          yield* value(chain.delete(ID, ACTOR));
+          yield* expectEqual(
+            yield* value(chain.restore({ id: ID, patch: { title: "Back" }, actorId: ACTOR })),
+            {
+              id: ID,
+              version: 2n,
+            },
+          );
+          yield* expectEqual(yield* actions(chain), [
+            [0n, "create"],
+            [1n, "delete"],
+            [2n, "update"],
+          ]);
+          yield* expectEqual(yield* stateAt(chain, 2n), { ...initial, title: "Back" });
+        }));
+      it("fails NodeNotFound for an unknown id", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* harness.make;
+          yield* expectEqual(
+            yield* outcome(chain.restore({ id: OTHER, patch: {}, actorId: ACTOR })),
+            "NodeNotFound",
+          );
+        }));
     });
 
     describe("delete — the tombstone", () => {
-      it("appends a delete version that carries the full state forward", async () => {
-        const { chain } = await created();
-        expect(await value(chain.delete(ID, ACTOR))).toEqual({
-          id: ID,
-          version: 1n,
-          alreadyDeleted: false,
-        });
-        expect(await stateAt(chain, 1n)).toEqual(initial);
-      });
-      it("is idempotent: on a tombstone it returns it and writes nothing, whatever the precondition", async () => {
-        const { chain } = await created();
-        await value(chain.delete(ID, ACTOR));
-        expect(await value(chain.delete(ID, ACTOR, { expectedVersion: 99n }))).toEqual({
-          id: ID,
-          version: 1n,
-          alreadyDeleted: true,
-        });
-        expect(await actions(chain)).toEqual([
-          [0n, "create"],
-          [1n, "delete"],
-        ]);
-      });
-      it("fails NodeNotFound for an unknown id", async () => {
-        const { chain } = await harness.make();
-        expect(await outcome(chain.delete(OTHER, ACTOR))).toBe("NodeNotFound");
-      });
+      it("appends a delete version that carries the full state forward", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* created();
+          yield* expectEqual(yield* value(chain.delete(ID, ACTOR)), {
+            id: ID,
+            version: 1n,
+            alreadyDeleted: false,
+          });
+          yield* expectEqual(yield* stateAt(chain, 1n), initial);
+        }));
+      it("is idempotent: on a tombstone it returns it and writes nothing, whatever the precondition", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* created();
+          yield* value(chain.delete(ID, ACTOR));
+          yield* expectEqual(yield* value(chain.delete(ID, ACTOR, { expectedVersion: 99n })), {
+            id: ID,
+            version: 1n,
+            alreadyDeleted: true,
+          });
+          yield* expectEqual(yield* actions(chain), [
+            [0n, "create"],
+            [1n, "delete"],
+          ]);
+        }));
+      it("fails NodeNotFound for an unknown id", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* harness.make;
+          yield* expectEqual(yield* outcome(chain.delete(OTHER, ACTOR)), "NodeNotFound");
+        }));
     });
 
     describe("getVersion / restoreVersion — history as data", () => {
-      it("getVersion reconstructs any version, and fails VersionNotFound for an unknown one", async () => {
-        const { chain } = await created();
-        await value(chain.update({ id: ID, patch: { title: "Second" }, actorId: ACTOR }));
-        const first = await value(chain.getVersion(ID, 0n));
-        expect(first).toMatchObject({ version: 0n, action: "create", state: initial });
-        expect(first.timestamp instanceof Date).toBe(true);
-        expect(await failure(chain.getVersion(ID, 7n))).toMatchObject({
-          _tag: "VersionNotFound",
-          type,
-          id: ID,
-          version: 7n,
-        });
-        expect(await outcome(chain.getVersion(OTHER, 0n))).toBe("VersionNotFound");
-      });
-      it("restoreVersion re-applies a version as a NEW update version", async () => {
-        const { chain } = await created();
-        await value(
-          chain.update({ id: ID, patch: { title: "Second", summary: null }, actorId: ACTOR }),
-        );
-        expect(await value(chain.restoreVersion(ID, 0n, ACTOR))).toEqual({ id: ID, version: 2n });
-        expect(await stateAt(chain, 2n)).toEqual(initial);
-        expect(await actions(chain)).toEqual([
-          [0n, "create"],
-          [1n, "update"],
-          [2n, "update"],
-        ]);
-      });
-      it("restoreVersion restores over a tombstone, and from one", async () => {
-        const { chain } = await created();
-        await value(chain.delete(ID, ACTOR));
-        await value(chain.restoreVersion(ID, 1n, ACTOR));
-        expect(await actions(chain)).toEqual([
-          [0n, "create"],
-          [1n, "delete"],
-          [2n, "update"],
-        ]);
-        expect(await stateAt(chain, 2n)).toEqual(initial);
-      });
-      it("restoreVersion fails VersionNotFound for an unknown version, writing nothing", async () => {
-        const { chain } = await created();
-        expect(await failure(chain.restoreVersion(ID, 5n, ACTOR))).toMatchObject({
-          _tag: "VersionNotFound",
-          type,
-          version: 5n,
-        });
-        expect(await outcome(chain.restoreVersion(OTHER, 0n, ACTOR))).toBe("VersionNotFound");
-        expect(await actions(chain)).toEqual([[0n, "create"]]);
-      });
+      it("getVersion reconstructs any version, and fails VersionNotFound for an unknown one", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* created();
+          yield* value(chain.update({ id: ID, patch: { title: "Second" }, actorId: ACTOR }));
+          const first = yield* value(chain.getVersion(ID, 0n));
+          yield* expectFields(first, { version: 0n, action: "create", state: initial });
+          yield* expectEqual(first.timestamp instanceof Date, true);
+          yield* expectFields(yield* failure(chain.getVersion(ID, 7n)), {
+            _tag: "VersionNotFound",
+            type,
+            id: ID,
+            version: 7n,
+          });
+          yield* expectEqual(yield* outcome(chain.getVersion(OTHER, 0n)), "VersionNotFound");
+        }));
+      it("restoreVersion re-applies a version as a NEW update version", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* created();
+          yield* value(
+            chain.update({ id: ID, patch: { title: "Second", summary: null }, actorId: ACTOR }),
+          );
+          yield* expectEqual(yield* value(chain.restoreVersion(ID, 0n, ACTOR)), {
+            id: ID,
+            version: 2n,
+          });
+          yield* expectEqual(yield* stateAt(chain, 2n), initial);
+          yield* expectEqual(yield* actions(chain), [
+            [0n, "create"],
+            [1n, "update"],
+            [2n, "update"],
+          ]);
+        }));
+      it("restoreVersion restores over a tombstone, and from one", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* created();
+          yield* value(chain.delete(ID, ACTOR));
+          yield* value(chain.restoreVersion(ID, 1n, ACTOR));
+          yield* expectEqual(yield* actions(chain), [
+            [0n, "create"],
+            [1n, "delete"],
+            [2n, "update"],
+          ]);
+          yield* expectEqual(yield* stateAt(chain, 2n), initial);
+        }));
+      it("restoreVersion fails VersionNotFound for an unknown version, writing nothing", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* created();
+          yield* expectFields(yield* failure(chain.restoreVersion(ID, 5n, ACTOR)), {
+            _tag: "VersionNotFound",
+            type,
+            version: 5n,
+          });
+          yield* expectEqual(
+            yield* outcome(chain.restoreVersion(OTHER, 0n, ACTOR)),
+            "VersionNotFound",
+          );
+          yield* expectEqual(yield* actions(chain), [[0n, "create"]]);
+        }));
     });
 
     describe("history — bounded (PERF-DB-001)", () => {
-      it("lists the chain oldest first, every entry with its timestamp", async () => {
-        const { chain } = await created();
-        await value(chain.update({ id: ID, patch: {}, actorId: ACTOR }));
-        await value(chain.delete(ID, ACTOR));
-        const entries = await value(chain.history(ID));
-        expect(Arr.map(entries, (entry) => [entry.version, entry.action])).toEqual([
-          [0n, "create"],
-          [1n, "update"],
-          [2n, "delete"],
-        ]);
-        expect(entries.every((entry) => entry.timestamp instanceof Date)).toBe(true);
-      });
-      it("applies the limit, clamping a non-positive one to 1 and an oversized one to the cap", async () => {
-        const { chain } = await created();
-        await value(chain.update({ id: ID, patch: {}, actorId: ACTOR }));
-        await value(chain.update({ id: ID, patch: {}, actorId: ACTOR }));
-        expect((await value(chain.history(ID, 2))).length).toBe(2);
-        expect((await value(chain.history(ID, 0))).length).toBe(1);
-        expect((await value(chain.history(ID, 1_000_000))).length).toBe(3);
-        expect((await value(chain.history(ID))).length).toBe(3);
-      });
-      it("fails NodeNotFound for an id with no versions", async () => {
-        const { chain } = await harness.make();
-        expect(await failure(chain.history(OTHER))).toMatchObject({
-          _tag: "NodeNotFound",
-          type,
-          id: OTHER,
-        });
-      });
+      it("lists the chain oldest first, every entry with its timestamp", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* created();
+          yield* value(chain.update({ id: ID, patch: {}, actorId: ACTOR }));
+          yield* value(chain.delete(ID, ACTOR));
+          const entries = yield* value(chain.history(ID));
+          yield* expectEqual(
+            Arr.map(entries, (entry) => [entry.version, entry.action]),
+            [
+              [0n, "create"],
+              [1n, "update"],
+              [2n, "delete"],
+            ],
+          );
+          yield* expectEqual(
+            entries.every((entry) => entry.timestamp instanceof Date),
+            true,
+          );
+        }));
+      it("applies the limit, clamping a non-positive one to 1 and an oversized one to the cap", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* created();
+          yield* value(chain.update({ id: ID, patch: {}, actorId: ACTOR }));
+          yield* value(chain.update({ id: ID, patch: {}, actorId: ACTOR }));
+          yield* expectEqual((yield* value(chain.history(ID, 2))).length, 2);
+          yield* expectEqual((yield* value(chain.history(ID, 0))).length, 1);
+          yield* expectEqual((yield* value(chain.history(ID, 1_000_000))).length, 3);
+          yield* expectEqual((yield* value(chain.history(ID))).length, 3);
+        }));
+      it("fails NodeNotFound for an id with no versions", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* harness.make;
+          yield* expectFields(yield* failure(chain.history(OTHER)), {
+            _tag: "NodeNotFound",
+            type,
+            id: OTHER,
+          });
+        }));
     });
 
     describe("head", () => {
-      it("is none for an unknown id, and the latest entry once written", async () => {
-        const { chain } = await created();
-        expect(await value(chain.head(OTHER))).toEqual(Option.none());
-        await value(chain.delete(ID, ACTOR));
-        expect(
-          Option.map(await value(chain.head(ID)), (entry) => [entry.version, entry.action]),
-        ).toEqual(Option.some([1n, "delete"]));
-      });
+      it("is none for an unknown id, and the latest entry once written", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* created();
+          yield* expectEqual(yield* value(chain.head(OTHER)), Option.none());
+          yield* value(chain.delete(ID, ACTOR));
+          yield* expectEqual(
+            Option.map(
+              yield* value(chain.head(ID)),
+              (entry) => [entry.version, entry.action] as const,
+            ),
+            Option.some([1n, "delete"] as const),
+          );
+        }));
     });
 
     describe("change metadata and cross-node versions", () => {
-      it("records a note and minor flag on every write and reads them back", async () => {
-        const { chain } = await harness.make();
-        await value(
-          chain.create({
-            id: Option.some(ID),
-            state: initial,
-            actorId: ACTOR,
-            changeNote: "Created",
-            minor: false,
-          }),
-        );
-        await value(
-          chain.update({
-            id: ID,
-            patch: { title: "Second" },
-            actorId: ACTOR,
-            changeNote: "Typo",
-            minor: true,
-          }),
-        );
-        await value(
-          chain.restore({
-            id: ID,
-            patch: { title: "Third" },
-            actorId: ACTOR,
-            changeNote: "Edited",
-            minor: false,
-          }),
-        );
-        await value(chain.delete(ID, ACTOR, { changeNote: "Deleted", minor: false }));
-        await value(chain.restoreVersion(ID, 0n, ACTOR, { changeNote: "Restored", minor: true }));
-        const entries = await value(chain.history(ID));
-        expect(Arr.map(entries, (entry) => [entry.changeNote, entry.minor])).toEqual([
-          [Option.some("Created"), false],
-          [Option.some("Typo"), true],
-          [Option.some("Edited"), false],
-          [Option.some("Deleted"), false],
-          [Option.some("Restored"), true],
-        ]);
-        expect(
-          Option.map(await value(chain.head(ID)), (entry) => [entry.changeNote, entry.minor]),
-        ).toEqual(Option.some([Option.some("Restored"), true]));
-        expect((await value(chain.getVersion(ID, 1n))).changeNote).toEqual(Option.some("Typo"));
-      });
-
-      it("walks every raw version newest first without gaps or repeats, and derives chain dates", async () => {
-        const { chain } = await createdWithOther();
-        await value(
-          chain.update({
-            id: ID,
-            patch: { title: "Second" },
-            actorId: ACTOR,
-            changeNote: "Typo",
-            minor: true,
-          }),
-        );
-        await value(
-          chain.update({
-            id: OTHER,
-            patch: { title: "Other" },
-            actorId: ACTOR,
-            changeNote: "Other edit",
-          }),
-        );
-        await value(chain.update({ id: ID, patch: { title: "Third" }, actorId: ACTOR }));
-
-        const first = await value(chain.versions({ limit: 2 }));
-        expect(first.rows.length).toBe(2);
-        expect(first.more).toBe(true);
-        const walk = async (page: typeof first): Promise<ReadonlyArray<VersionChange>> => {
-          if (!page.more) return page.rows;
-          const last = Arr.last(page.rows);
-          if (Option.isNone(last)) {
-            throw new ConformanceFailure({ message: `${type}: a more page had no last row` });
-          }
-          const next = await value(
-            chain.versions({
-              limit: 2,
-              after: {
-                timestamp: last.value.timestamp,
-                id: last.value.id,
-                version: last.value.version,
-              },
+      it("records a note and minor flag on every write and reads them back", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* harness.make;
+          yield* value(
+            chain.create({
+              id: Option.some(ID),
+              state: initial,
+              actorId: ACTOR,
+              changeNote: "Created",
+              minor: false,
             }),
           );
-          return [...page.rows, ...(await walk(next))];
-        };
-        const all = await walk(first);
-        expect(all.length).toBe(5);
-        expect(
-          HashSet.size(
-            HashSet.fromIterable(Arr.map(all, (row) => versionKey(row.id, row.version))),
-          ),
-        ).toBe(5);
-        expect(
-          all.every((row, index) => {
-            const previous = all[index - 1];
-            if (previous === undefined) return true;
-            const timestamp = Order.Number(previous.timestamp.getTime(), row.timestamp.getTime());
-            if (timestamp !== 0) return timestamp > 0;
-            const id = byCodePoint(previous.id, row.id);
-            return id !== 0 ? id < 0 : previous.version >= row.version;
-          }),
-        ).toBe(true);
+          yield* value(
+            chain.update({
+              id: ID,
+              patch: { title: "Second" },
+              actorId: ACTOR,
+              changeNote: "Typo",
+              minor: true,
+            }),
+          );
+          yield* value(
+            chain.restore({
+              id: ID,
+              patch: { title: "Third" },
+              actorId: ACTOR,
+              changeNote: "Edited",
+              minor: false,
+            }),
+          );
+          yield* value(chain.delete(ID, ACTOR, { changeNote: "Deleted", minor: false }));
+          yield* value(
+            chain.restoreVersion(ID, 0n, ACTOR, { changeNote: "Restored", minor: true }),
+          );
+          const entries = yield* value(chain.history(ID));
+          yield* expectEqual(
+            Arr.map(entries, (entry) => [entry.changeNote, entry.minor]),
+            [
+              [Option.some("Created"), false],
+              [Option.some("Typo"), true],
+              [Option.some("Edited"), false],
+              [Option.some("Deleted"), false],
+              [Option.some("Restored"), true],
+            ],
+          );
+          yield* expectEqual(
+            Option.map(yield* value(chain.head(ID)), (entry) => [entry.changeNote, entry.minor]),
+            Option.some([Option.some("Restored"), true]),
+          );
+          yield* expectEqual(
+            (yield* value(chain.getVersion(ID, 1n))).changeNote,
+            Option.some("Typo"),
+          );
+        }));
 
-        const exact = await value(chain.versions({ id: ID, version: 1n, limit: 10 }));
-        const minor = Arr.head(exact.rows);
-        const createdPage = await value(chain.versions({ id: ID, version: 0n, limit: 1 }));
-        const creation = Arr.head(createdPage.rows);
-        expect(Option.map(minor, (row) => row.changeNote)).toEqual(
-          Option.some(Option.some("Typo")),
-        );
-        expect(Option.map(minor, (row) => row.minor)).toEqual(Option.some(true));
-        expect(Option.map(minor, (row) => row.createdAt)).toEqual(
-          Option.map(creation, (row) => row.timestamp),
-        );
-        expect(Option.map(minor, (row) => row.modifiedAt)).toEqual(
-          Option.map(creation, (row) => row.timestamp),
-        );
-        const latestPage = await value(chain.versions({ id: ID, version: 2n, limit: 1 }));
-        const latest = Arr.head(latestPage.rows);
-        expect(Option.map(latest, (row) => row.modifiedAt)).toEqual(
-          Option.map(latest, (row) => row.timestamp),
-        );
-        const substantive = await value(chain.versions({ limit: 100, excludeMinor: true }));
-        expect(substantive.rows.length).toBe(4);
-        expect(substantive.rows.every((row) => !row.minor)).toBe(true);
-        expect((await value(chain.versions({ limit: 0 }))).rows.length).toBe(1);
-      });
+      it("walks every raw version newest first without gaps or repeats, and derives chain dates", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* createdWithOther();
+          yield* value(
+            chain.update({
+              id: ID,
+              patch: { title: "Second" },
+              actorId: ACTOR,
+              changeNote: "Typo",
+              minor: true,
+            }),
+          );
+          yield* value(
+            chain.update({
+              id: OTHER,
+              patch: { title: "Other" },
+              actorId: ACTOR,
+              changeNote: "Other edit",
+            }),
+          );
+          yield* value(chain.update({ id: ID, patch: { title: "Third" }, actorId: ACTOR }));
+
+          const first = yield* value(chain.versions({ limit: 2 }));
+          yield* expectEqual(first.rows.length, 2);
+          yield* expectEqual(first.more, true);
+          const walk = Effect.fnUntraced(function* (
+            page: typeof first,
+          ): Effect.fn.Return<ReadonlyArray<VersionChange>, ConformanceFailure, RHarness> {
+            if (!page.more) return page.rows;
+            const last = Arr.last(page.rows);
+            if (Option.isNone(last)) {
+              return yield* new ConformanceFailure({
+                message: `${type} conformance: a page with more had no last row`,
+              });
+            }
+            const next = yield* value(
+              chain.versions({
+                limit: 2,
+                after: {
+                  timestamp: last.value.timestamp,
+                  id: last.value.id,
+                  version: last.value.version,
+                },
+              }),
+            );
+            return [...page.rows, ...(yield* walk(next))];
+          });
+          const all = yield* walk(first);
+          yield* expectEqual(all.length, 5);
+          yield* expectEqual(
+            HashSet.size(
+              HashSet.fromIterable(Arr.map(all, (row) => versionKey(row.id, row.version))),
+            ),
+            5,
+          );
+          yield* expectEqual(
+            all.every((row, index) => {
+              const previous = all[index - 1];
+              if (previous === undefined) return true;
+              const timestamp = Order.Number(previous.timestamp.getTime(), row.timestamp.getTime());
+              if (timestamp !== 0) return timestamp > 0;
+              const id = byCodePoint(previous.id, row.id);
+              return id !== 0 ? id < 0 : previous.version >= row.version;
+            }),
+            true,
+          );
+
+          const exact = yield* value(chain.versions({ id: ID, version: 1n, limit: 10 }));
+          const minor = Arr.head(exact.rows);
+          const createdPage = yield* value(chain.versions({ id: ID, version: 0n, limit: 1 }));
+          const creation = Arr.head(createdPage.rows);
+          yield* expectEqual(
+            Option.map(minor, (row) => row.changeNote),
+            Option.some(Option.some("Typo")),
+          );
+          yield* expectEqual(
+            Option.map(minor, (row) => row.minor),
+            Option.some(true),
+          );
+          yield* expectEqual(
+            Option.map(minor, (row) => row.createdAt),
+            Option.map(creation, (row) => row.timestamp),
+          );
+          yield* expectEqual(
+            Option.map(minor, (row) => row.modifiedAt),
+            Option.map(creation, (row) => row.timestamp),
+          );
+          const latestPage = yield* value(chain.versions({ id: ID, version: 2n, limit: 1 }));
+          const latest = Arr.head(latestPage.rows);
+          yield* expectEqual(
+            Option.map(latest, (row) => row.modifiedAt),
+            Option.map(latest, (row) => row.timestamp),
+          );
+          const substantive = yield* value(chain.versions({ limit: 100, excludeMinor: true }));
+          yield* expectEqual(substantive.rows.length, 4);
+          yield* expectEqual(
+            substantive.rows.every((row) => !row.minor),
+            true,
+          );
+          yield* expectEqual((yield* value(chain.versions({ limit: 0 }))).rows.length, 1);
+        }));
     });
 
     describe("expectedVersion — a precondition on the append", () => {
       Arr.forEach(extending, ([name, write]) => {
-        it(`${name}: writes when the expected version is the head`, async () => {
-          const { chain } = await created();
-          expect(await outcome(write(chain, { expectedVersion: 0n }))).toBe("success");
-          expect((await value(chain.history(ID))).length).toBe(2);
-        });
-        it(`${name}: a stale or ahead expected version is StaleVersion, carrying the head, and writes nothing`, async () => {
-          const { chain } = await created();
-          await value(chain.update({ id: ID, patch: {}, actorId: ACTOR }));
-          expect(await failure(write(chain, { expectedVersion: 0n }))).toMatchObject({
-            _tag: "StaleVersion",
-            type,
-            id: ID,
-            expected: 0n,
-            current: 1n,
-          });
-          expect(await outcome(write(chain, { expectedVersion: 9n }))).toBe("StaleVersion");
-          expect((await value(chain.history(ID))).length).toBe(2);
-        });
-        it(`${name}: without one it extends whatever the head is`, async () => {
-          const { chain } = await created();
-          await value(chain.update({ id: ID, patch: {}, actorId: ACTOR }));
-          expect(await outcome(write(chain, {}))).toBe("success");
-        });
+        it(`${name}: writes when the expected version is the head`, () =>
+          Effect.gen(function* () {
+            const { chain } = yield* created();
+            yield* expectEqual(yield* outcome(write(chain, { expectedVersion: 0n })), "success");
+            yield* expectEqual((yield* value(chain.history(ID))).length, 2);
+          }));
+        it(`${name}: a stale or ahead expected version is StaleVersion, carrying the head, and writes nothing`, () =>
+          Effect.gen(function* () {
+            const { chain } = yield* created();
+            yield* value(chain.update({ id: ID, patch: {}, actorId: ACTOR }));
+            yield* expectFields(yield* failure(write(chain, { expectedVersion: 0n })), {
+              _tag: "StaleVersion",
+              type,
+              id: ID,
+              expected: 0n,
+              current: 1n,
+            });
+            yield* expectEqual(
+              yield* outcome(write(chain, { expectedVersion: 9n })),
+              "StaleVersion",
+            );
+            yield* expectEqual((yield* value(chain.history(ID))).length, 2);
+          }));
+        it(`${name}: without one it extends whatever the head is`, () =>
+          Effect.gen(function* () {
+            const { chain } = yield* created();
+            yield* value(chain.update({ id: ID, patch: {}, actorId: ACTOR }));
+            yield* expectEqual(yield* outcome(write(chain, {})), "success");
+          }));
       });
-      it("restore over a tombstone checks the tombstone's version; update still refuses it", async () => {
-        const { chain } = await created();
-        await value(chain.delete(ID, ACTOR));
-        expect(
-          await outcome(chain.restore({ id: ID, patch: {}, actorId: ACTOR, expectedVersion: 0n })),
-        ).toBe("StaleVersion");
-        expect(
-          await outcome(chain.update({ id: ID, patch: {}, actorId: ACTOR, expectedVersion: 1n })),
-        ).toBe("NodeNotFound");
-        expect(
-          await outcome(chain.restore({ id: ID, patch: {}, actorId: ACTOR, expectedVersion: 1n })),
-        ).toBe("success");
-      });
-      it("an unknown id is NodeNotFound, and an unknown restore target VersionNotFound, before the precondition", async () => {
-        const { chain } = await created();
-        expect(
-          await outcome(
-            chain.update({ id: OTHER, patch: {}, actorId: ACTOR, expectedVersion: 3n }),
-          ),
-        ).toBe("NodeNotFound");
-        expect(await outcome(chain.delete(OTHER, ACTOR, { expectedVersion: 3n }))).toBe(
-          "NodeNotFound",
-        );
-        expect(await outcome(chain.restoreVersion(ID, 8n, ACTOR, { expectedVersion: 3n }))).toBe(
-          "VersionNotFound",
-        );
-      });
-      it("is race-safe: two writers expecting the same head cannot both write", async () => {
-        const { chain } = await created();
-        const results = await Promise.all([
-          outcome(
-            chain.update({ id: ID, patch: { title: "A" }, actorId: ACTOR, expectedVersion: 0n }),
-          ),
-          outcome(
-            chain.update({ id: ID, patch: { title: "B" }, actorId: ACTOR, expectedVersion: 0n }),
-          ),
-        ]);
-        expect(Arr.filter(results, (result) => result === "success").length).toBe(1);
-        expect(
-          Arr.filter(results, (result) => result === "StaleVersion" || result === "VersionConflict")
-            .length,
-        ).toBe(1);
-        expect((await value(chain.history(ID))).length).toBe(2);
-      });
+      it("restore over a tombstone checks the tombstone's version; update still refuses it", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* created();
+          yield* value(chain.delete(ID, ACTOR));
+          yield* expectEqual(
+            yield* outcome(
+              chain.restore({ id: ID, patch: {}, actorId: ACTOR, expectedVersion: 0n }),
+            ),
+            "StaleVersion",
+          );
+          yield* expectEqual(
+            yield* outcome(
+              chain.update({ id: ID, patch: {}, actorId: ACTOR, expectedVersion: 1n }),
+            ),
+            "NodeNotFound",
+          );
+          yield* expectEqual(
+            yield* outcome(
+              chain.restore({ id: ID, patch: {}, actorId: ACTOR, expectedVersion: 1n }),
+            ),
+            "success",
+          );
+        }));
+      it("an unknown id is NodeNotFound, and an unknown restore target VersionNotFound, before the precondition", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* created();
+          yield* expectEqual(
+            yield* outcome(
+              chain.update({ id: OTHER, patch: {}, actorId: ACTOR, expectedVersion: 3n }),
+            ),
+            "NodeNotFound",
+          );
+          yield* expectEqual(
+            yield* outcome(chain.delete(OTHER, ACTOR, { expectedVersion: 3n })),
+            "NodeNotFound",
+          );
+          yield* expectEqual(
+            yield* outcome(chain.restoreVersion(ID, 8n, ACTOR, { expectedVersion: 3n })),
+            "VersionNotFound",
+          );
+        }));
+      it("is race-safe: two writers expecting the same head cannot both write", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* created();
+          const results = yield* Effect.all(
+            [
+              outcome(
+                chain.update({
+                  id: ID,
+                  patch: { title: "A" },
+                  actorId: ACTOR,
+                  expectedVersion: 0n,
+                }),
+              ),
+              outcome(
+                chain.update({
+                  id: ID,
+                  patch: { title: "B" },
+                  actorId: ACTOR,
+                  expectedVersion: 0n,
+                }),
+              ),
+            ],
+            { concurrency: "unbounded" },
+          );
+          yield* expectEqual(Arr.filter(results, (result) => result === "success").length, 1);
+          yield* expectEqual(
+            Arr.filter(
+              results,
+              (result) => result === "StaleVersion" || result === "VersionConflict",
+            ).length,
+            1,
+          );
+          yield* expectEqual((yield* value(chain.history(ID))).length, 2);
+        }));
     });
 
     const localeCases = () => {
       // A translated column is never a shared one (a tree rejects a key both
       // levels of one path declare), so the locale level writes `heading`.
-      it("a version carries its locale level: set, drop (null) and carry forward, restored together", async () => {
-        const { chain } = await harness.make();
-        await value(
-          chain.create({
-            id: Option.some(ID),
-            state: { title: "a" },
-            locales: { en: { heading: "Hello" }, fr: { heading: "Salut" } },
-            actorId: ACTOR,
-          }),
-        );
-        await value(
-          chain.update({
-            id: ID,
-            patch: {},
-            locales: { en: { heading: "Hi" }, fr: null },
-            actorId: ACTOR,
-          }),
-        );
-        expect(localesOf(await value(chain.getVersion(ID, 1n)))).toEqual({
-          en: { heading: "Hi" },
-        });
-        await value(chain.restoreVersion(ID, 0n, ACTOR));
-        expect(localesOf(await value(chain.getVersion(ID, 2n)))).toEqual({
-          en: { heading: "Hello" },
-          fr: { heading: "Salut" },
-        });
-      });
+      it("a version carries its locale level: set, drop (null) and carry forward, restored together", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* harness.make;
+          yield* value(
+            chain.create({
+              id: Option.some(ID),
+              state: { title: "a" },
+              locales: { en: { heading: "Hello" }, fr: { heading: "Salut" } },
+              actorId: ACTOR,
+            }),
+          );
+          yield* value(
+            chain.update({
+              id: ID,
+              patch: {},
+              locales: { en: { heading: "Hi" }, fr: null },
+              actorId: ACTOR,
+            }),
+          );
+          yield* expectEqual(localesOf(yield* value(chain.getVersion(ID, 1n))), {
+            en: { heading: "Hi" },
+          });
+          yield* value(chain.restoreVersion(ID, 0n, ACTOR));
+          yield* expectEqual(localesOf(yield* value(chain.getVersion(ID, 2n))), {
+            en: { heading: "Hello" },
+            fr: { heading: "Salut" },
+          });
+        }));
     };
     if (harness.localised ?? true) describe("locales — the keyed level", localeCases);
 
     describe("purge — the erasure's whole-chain delete", () => {
-      it("deletes the node's whole chain and nothing else; an unknown id is a no-op", async () => {
-        const { chain } = await createdWithOther();
-        await value(chain.update({ id: ID, patch: {}, actorId: ACTOR }));
-        await value(chain.purge(ID));
-        expect(await value(chain.head(ID))).toEqual(Option.none());
-        expect(await outcome(chain.history(ID))).toBe("NodeNotFound");
-        expect(await outcome(chain.getVersion(ID, 0n))).toBe("VersionNotFound");
-        expect(await actions(chain, OTHER)).toEqual([[0n, "create"]]);
-        expect(await outcome(chain.purge("00000000-0000-4000-8000-0000000000ff"))).toBe("success");
-      });
+      it("deletes the node's whole chain and nothing else; an unknown id is a no-op", () =>
+        Effect.gen(function* () {
+          const { chain } = yield* createdWithOther();
+          yield* value(chain.update({ id: ID, patch: {}, actorId: ACTOR }));
+          yield* value(chain.purge(ID));
+          yield* expectEqual(yield* value(chain.head(ID)), Option.none());
+          yield* expectEqual(yield* outcome(chain.history(ID)), "NodeNotFound");
+          yield* expectEqual(yield* outcome(chain.getVersion(ID, 0n)), "VersionNotFound");
+          yield* expectEqual(yield* actions(chain, OTHER), [[0n, "create"]]);
+          yield* expectEqual(
+            yield* outcome(chain.purge("00000000-0000-4000-8000-0000000000ff")),
+            "success",
+          );
+        }));
     });
 
     describe("faults the harness can inject", () => {
       Arr.forEach(extending, ([name, write]) => {
-        it(`${name}: a lost race at the append is VersionConflict, never retried over`, async () => {
-          const context = await created();
+        it(`${name}: a lost race at the append is VersionConflict, never retried over`, () =>
+          Effect.gen(function* () {
+            const context = yield* created();
+            if (context.raceNextAppend === undefined) return;
+            yield* context.raceNextAppend(ID);
+            yield* expectFields(yield* failure(write(context.chain, { expectedVersion: 0n })), {
+              _tag: "VersionConflict",
+              id: ID,
+              version: 1n,
+            });
+            yield* expectEqual(yield* actions(context.chain), [[0n, "create"]]);
+          }));
+      });
+      it("a create that loses the race for its id is NodeAlreadyExists", () =>
+        Effect.gen(function* () {
+          const context = yield* harness.make;
           if (context.raceNextAppend === undefined) return;
-          await context.raceNextAppend(ID);
-          expect(await failure(write(context.chain, { expectedVersion: 0n }))).toMatchObject({
-            _tag: "VersionConflict",
-            id: ID,
-            version: 1n,
-          });
-          expect(await actions(context.chain)).toEqual([[0n, "create"]]);
-        });
-      });
-      it("a create that loses the race for its id is NodeAlreadyExists", async () => {
-        const context = await harness.make();
-        if (context.raceNextAppend === undefined) return;
-        await context.raceNextAppend(ID);
-        expect(
-          await outcome(context.chain.create({ id: Option.some(ID), state: {}, actorId: ACTOR })),
-        ).toBe("NodeAlreadyExists");
-      });
-      it("no partial restore: a version some level cannot rebuild is VersionNotFound, before anything is written", async () => {
-        const context = await created();
-        if (context.dropState === undefined) return;
-        await value(context.chain.update({ id: ID, patch: { title: "Second" }, actorId: ACTOR }));
-        await context.dropState(ID, 0n);
-        expect(await outcome(context.chain.getVersion(ID, 0n))).toBe("VersionNotFound");
-        expect(await outcome(context.chain.restoreVersion(ID, 0n, ACTOR))).toBe("VersionNotFound");
-        expect(await actions(context.chain)).toEqual([
-          [0n, "create"],
-          [1n, "update"],
-        ]);
-      });
-      it("a head with no reconstructable state is a defect, not a typed miss", async () => {
-        const context = await created();
-        if (context.dropState === undefined) return;
-        await context.dropState(ID, 0n);
-        expect(await outcome(context.chain.update({ id: ID, patch: {}, actorId: ACTOR }))).toBe(
-          "defect",
-        );
-      });
+          yield* context.raceNextAppend(ID);
+          yield* expectEqual(
+            yield* outcome(
+              context.chain.create({ id: Option.some(ID), state: {}, actorId: ACTOR }),
+            ),
+            "NodeAlreadyExists",
+          );
+        }));
+      it("no partial restore: a version some level cannot rebuild is VersionNotFound, before anything is written", () =>
+        Effect.gen(function* () {
+          const context = yield* created();
+          if (context.dropState === undefined) return;
+          yield* value(
+            context.chain.update({ id: ID, patch: { title: "Second" }, actorId: ACTOR }),
+          );
+          yield* context.dropState(ID, 0n);
+          yield* expectEqual(yield* outcome(context.chain.getVersion(ID, 0n)), "VersionNotFound");
+          yield* expectEqual(
+            yield* outcome(context.chain.restoreVersion(ID, 0n, ACTOR)),
+            "VersionNotFound",
+          );
+          yield* expectEqual(yield* actions(context.chain), [
+            [0n, "create"],
+            [1n, "update"],
+          ]);
+        }));
+      it("a head with no reconstructable state is a defect, not a typed miss", () =>
+        Effect.gen(function* () {
+          const context = yield* created();
+          if (context.dropState === undefined) return;
+          yield* context.dropState(ID, 0n);
+          yield* expectEqual(
+            yield* outcome(context.chain.update({ id: ID, patch: {}, actorId: ACTOR })),
+            "defect",
+          );
+        }));
     });
   });
 };

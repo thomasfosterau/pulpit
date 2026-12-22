@@ -10,6 +10,7 @@
 import { it } from "@effect/vitest";
 import { Aggregate, Archive, FieldRole, Ontology, Type } from "@thomasfosterau/effect-domain";
 import * as Effect from "effect/Effect";
+import { identity } from "effect/Function";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
@@ -258,15 +259,15 @@ const Posts = Aggregate.forRoot(Localised, {
 versionChainConformance(
   {
     type: "posts",
-    make: () => {
+    make: Effect.sync(() => {
       const chain = makeInMemoryLeafChain(Leaf.make(Posts, Localised));
-      return Promise.resolve({
+      return {
         chain,
-        dropState: chain.dropState,
-        raceNextAppend: chain.raceNextAppend,
-      });
-    },
-    run: (effect) => Effect.runPromiseExit(effect),
+        dropState: (id, version) => Effect.sync(() => chain.dropState(id, version)),
+        raceNextAppend: (id) => Effect.sync(() => chain.raceNextAppend(id)),
+      };
+    }),
+    run: identity,
   },
-  { describe, it, expect },
+  { describe, it: it.effect },
 );

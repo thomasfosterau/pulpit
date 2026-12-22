@@ -26,7 +26,7 @@ import { makeVersionChains } from "../../src/VersionChain.ts";
 import { testDatabase, truncate, withDb } from "../fixtures/database.ts";
 import { Db, owners, race, tables, tree, views } from "../fixtures/tree.ts";
 
-const { transact, exec, runPromise } = testDatabase();
+const { transact, exec } = testDatabase();
 const chains = makeVersionChains({ tree, tables, client: Db });
 const stores = makeLeafStores({ tree, tables, views, owners, client: Db });
 const notesVersion = tables.levels.notes.version;
@@ -34,32 +34,25 @@ const notesVersion = tables.levels.notes.version;
 versionChainConformance(
   {
     type: "notes",
-    make: () =>
-      Effect.runPromise(
-        Effect.as(exec(truncate), {
-          chain: chains.notes,
-          dropState: (id, version) =>
-            Effect.runPromise(
-              exec(
-                withDb((db) =>
-                  db
-                    .deleteFrom(notesVersion)
-                    .where(
-                      Expr.and(
-                        Expr.eq(notesVersion.id, id),
-                        Expr.eq(notesVersion.version, version),
-                      ),
-                    ),
+    make: Effect.as(exec(truncate), {
+      chain: chains.notes,
+      dropState: (id, version) =>
+        Effect.asVoid(
+          exec(
+            withDb((db) =>
+              db
+                .deleteFrom(notesVersion)
+                .where(
+                  Expr.and(Expr.eq(notesVersion.id, id), Expr.eq(notesVersion.version, version)),
                 ),
-              ),
             ),
-          raceNextAppend: (id) =>
-            Effect.runPromise(exec(withDb((db) => db.insert(race).values({ id })))),
-        }),
-      ),
-    run: runPromise,
+          ),
+        ),
+      raceNextAppend: (id) => Effect.asVoid(exec(withDb((db) => db.insert(race).values({ id })))),
+    }),
+    run: transact,
   },
-  { describe, it, expect },
+  { describe, it: it.live },
 );
 
 describe("makeVersionChains over the database — beyond the conformance suite", () => {
