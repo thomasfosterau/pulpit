@@ -72,6 +72,7 @@ import {
   type ListFilter,
   noMembers,
   memberValues,
+  membersWhere,
 } from "../src/Filter.ts";
 import {
   canViewOwned,
@@ -96,6 +97,7 @@ import {
   type LeafRow,
   type ListOrder,
   type ListRequest,
+  type ReadableRule,
   type SearchField,
   type SubtypeDefinition,
   type Viewer,
@@ -3665,6 +3667,7 @@ describe("subtypeHandlers — a write that hides the row from its own writer evi
     Effect.gen(function* () {
       const { chain, handlers, actAs, cached, faults, publicRow } = cachedReference();
       const updated = yield* publicRow();
+      const renamed = yield* publicRow();
       const deleted = yield* publicRow();
       // Hold the handler's cache step open, interrupt the handler while it
       // waits there, then let the step go on: the interrupt must wait for it.
@@ -3680,14 +3683,20 @@ describe("subtypeHandlers — a write that hides the row from its own writer evi
           yield* Deferred.succeed(release, undefined);
           yield* Fiber.join(interrupter);
         });
-      // A moderator's re-read sees the now-private row; its write-through is
-      // what evicts the superseded public resource.
+      // The public can't read the now-private row, so its superseded resource
+      // is evicted, though the moderator can still read it.
       yield* interruptedDuring(
-        "set",
+        "delete",
         actAs(as(moderator), handlers.update({ id: updated, patch: { visibility: "private" } })),
       );
+      MutableHashMap.remove(cached, renamed);
+      yield* interruptedDuring(
+        "set",
+        actAs(as(contributor), handlers.update({ id: renamed, patch: { name: "Quercus robur" } })),
+      );
       yield* interruptedDuring("delete", actAs(as(contributor), handlers.delete(deleted)));
-      expect(chain.rows()).toHaveLength(4);
+      expect(chain.rows()).toHaveLength(6);
+      expect(MutableHashMap.has(cached, renamed)).toBe(true);
       expect(MutableHashMap.has(cached, updated)).toBe(false);
       expect(MutableHashMap.has(cached, deleted)).toBe(false);
     }),
@@ -5288,4 +5297,354 @@ describe("defineSubtype — the live pointer", () => {
     const { ops } = ownedPosts();
     expect(Option.isNone(ops.publication)).toBe(true);
   });
+});
+
+/** The parents {@link parentedPosts} hang under: a deleted one hides its children. */
+const LIVE_PARENTS = membersWhere("parents", eq("deleted", false));
+
+/** Children of a live parent, for every viewer but one shown deleted rows. */
+const underLiveParent: ReadableRule = (_viewer, { includeDeleted }) =>
+  includeDeleted ? always : isIn("parentId", LIVE_PARENTS);
+
+/** A resource that names the hidden link only to a signed-in viewer. */
+const toParented = (row: LeafRow, viewer: Viewer) => ({
+  id: row.id,
+  title: row["title"] ?? null,
+  link: Option.isSome(viewer) ? "private" : null,
+});
+
+/**
+ * A leaf whose rows read only while their parent is live. `distinctReads`
+ * counts the store's `distinct` calls, the read a rule costs; `log` is what
+ * the lock, the head reads, and the appended step did, in order.
+ */
+const parentedPosts = (
+  options: {
+    readonly access?: LeafAccess;
+    readonly gated?: boolean;
+    readonly readable?: ReadableRule;
+    readonly appended?: Effect.Effect<void, WriteRejected>;
+  } = {},
+) => {
+  const access = options.access ?? ownedAccess();
+  const parents = MutableHashMap.make(["p-live", false], ["p-gone", true]);
+  const log: Array<string> = [];
+  const chain = makeInMemoryVersionChain("posts");
+  const store = makeInMemoryLeafStore(chain, {
+    columns: ["title", "visibility", "draft", "parentId"],
+    relations: {
+      parents: {
+        key: "id",
+        rows: () => Arr.map(Arr.fromIterable(parents), ([id, deleted]) => ({ id, deleted })),
+      },
+    },
+  });
+  const publication = makeInMemoryPublication({ chain, leaves: store });
+  let distinctReads = 0;
+  const heads = options.gated === true ? publication.leaves : store;
+  let viewer: Viewer = anonymous;
+  let grant = Option.none<string>();
+  const ops = defineSubtype({
+    type: "posts",
+    access,
+    chain: {
+      ...chain,
+      head: (id: string) =>
+        Effect.andThen(
+          Effect.sync(() => log.push("head")),
+          chain.head(id),
+        ),
+    },
+    leaves: {
+      ...heads,
+      distinct: (query) =>
+        Effect.suspend(() => {
+          distinctReads += 1;
+          return heads.distinct(query);
+        }),
+    },
+    viewer: Effect.sync(() => viewer),
+    policy: gardeneriaPolicy,
+    followers: follows,
+    toResource: toParented,
+    readable: options.readable ?? underLiveParent,
+    lock: (id) => Effect.sync(() => void log.push(`lock ${id}`)),
+    appended: ({ action, version }) =>
+      Effect.andThen(
+        Effect.sync(() => log.push(`${action} ${version}`)),
+        options.appended ?? Effect.void,
+      ),
+    ...(options.gated === true && {
+      publication: {
+        live: publication.live,
+        facts: publication.facts,
+        preview: Effect.sync(() => grant),
+      },
+    }),
+  });
+  const actAs = <A, E>(who: Viewer, effect: Effect.Effect<A, E>) =>
+    Effect.suspend(() => {
+      viewer = who;
+      return effect;
+    });
+  /** A public post under a parent, written by its owner (an admin, on a reference leaf). */
+  const post = (id: string, parentId: string) =>
+    actAs(
+      as(access.kind === "owned" ? member : admin),
+      ops.create({
+        id: Option.some(id),
+        state: { title: id, visibility: "public", draft: false, parentId },
+      }),
+    );
+  const setParentDeleted = (id: string, deleted: boolean) => {
+    MutableHashMap.set(parents, id, deleted);
+  };
+  const preview = (id: string) => {
+    grant = Option.some(id);
+  };
+  const started = () => {
+    log.length = 0;
+  };
+  return {
+    ops,
+    actAs,
+    post,
+    setParentDeleted,
+    preview,
+    log,
+    started,
+    reads: () => distinctReads,
+    store,
+  };
+};
+
+const allRows = (includeDeleted = false): ListRequest => ({
+  limit: 10,
+  offset: 0,
+  includeDeleted,
+  where: always,
+});
+
+describe("defineSubtype — a leaf's own read rule (`readable`)", () => {
+  it.effect("hides the same row from every read, the owner's included (SEC-AUTH-ENUM-001)", () =>
+    Effect.gen(function* () {
+      const { ops, actAs, post, store } = parentedPosts();
+      yield* post("a", "p-live");
+      yield* post("b", "p-gone");
+      yield* Effect.forEach(
+        [anonymous, as(otherMember), as(member)],
+        Effect.fnUntraced(function* (who) {
+          const read = actAs(who, ops.getMany(["a", "b"]));
+          expect([...HashMap.keys(yield* read)]).toEqual(["a"]);
+          expect((yield* actAs(who, ops.get("a"))).id).toBe("a");
+          expect(yield* tagOf(actAs(who, ops.get("b")))).toEqual(Option.some("NodeNotFound"));
+          expect(yield* actAs(who, ops.list(allRows()))).toMatchObject({
+            rows: [{ id: "a" }],
+            total: 1,
+          });
+        }),
+        { concurrency: 1 },
+      );
+      expect(Option.isNone(yield* ops.publicResource("b"))).toBe(true);
+      expect(Option.isSome(yield* ops.publicResource("a"))).toBe(true);
+      const scope = {
+        access: ownedAccess(),
+        columns: store.columns,
+        policy: gardeneriaPolicy,
+        followers: follows,
+      };
+      const searched = (extra: { readonly readable?: ReadableRule }) =>
+        store.list({
+          where: searchScopeFilter({ ...scope, ...extra }, anonymous, allRows()),
+          orderBy: [],
+          limit: 10,
+          offset: 0,
+        });
+      expect(
+        Arr.map((yield* searched({ readable: underLiveParent })).rows, (row) => row.id),
+      ).toEqual(["a"]);
+      expect((yield* searched({})).rows).toHaveLength(2);
+    }),
+  );
+
+  it.effect("follows the parent, with no write to the row", () =>
+    Effect.gen(function* () {
+      const { ops, actAs, post, setParentDeleted } = parentedPosts();
+      yield* post("a", "p-live");
+      setParentDeleted("p-live", true);
+      expect(yield* tagOf(actAs(anonymous, ops.get("a")))).toEqual(Option.some("NodeNotFound"));
+      expect(
+        yield* actAs(anonymous, ops.owners({ includeDeleted: false, limit: 10, offset: 0 })),
+      ).toMatchObject({ rows: [] });
+      setParentDeleted("p-live", false);
+      expect((yield* actAs(anonymous, ops.get("a"))).id).toBe("a");
+      expect(
+        yield* actAs(anonymous, ops.owners({ includeDeleted: false, limit: 10, offset: 0 })),
+      ).toMatchObject({ rows: [member.id] });
+    }),
+  );
+
+  it.effect("tells the rule deleted rows are shown only on the view-deleted rung", () =>
+    Effect.gen(function* () {
+      const { ops, actAs, post } = parentedPosts();
+      yield* post("b", "p-gone");
+      expect(yield* actAs(as(moderator), ops.list(allRows()))).toMatchObject({ rows: [] });
+      expect(yield* actAs(as(moderator), ops.list(allRows(true)))).toMatchObject({
+        rows: [{ id: "b" }],
+      });
+      expect((yield* actAs(as(moderator), ops.get("b"))).id).toBe("b");
+      expect(yield* actAs(as(member), ops.list(allRows(true)))).toMatchObject({ rows: [] });
+    }),
+  );
+
+  it.effect("costs a read by id one query, and none where it narrows nothing", () =>
+    Effect.gen(function* () {
+      const { ops, actAs, post, reads } = parentedPosts();
+      yield* post("a", "p-live");
+      yield* post("c", "p-live");
+      const before = reads();
+      yield* actAs(as(moderator), ops.getMany(["a", "c"]));
+      expect(reads() - before).toBe(0);
+      yield* actAs(anonymous, ops.getMany(["a", "c"]));
+      expect(reads() - before).toBe(1);
+    }),
+  );
+
+  it.effect("a hidden reference row refuses its writes as `get` does", () =>
+    Effect.gen(function* () {
+      const { ops, actAs, post, log, started } = parentedPosts({ access: { kind: "reference" } });
+      yield* post("b", "p-gone");
+      started();
+      expect(
+        yield* tagOf(actAs(as(contributor), ops.update({ id: "b", patch: { title: "x" } }))),
+      ).toEqual(Option.some("NodeNotFound"));
+      expect(log).toEqual([]);
+    }),
+  );
+
+  it.effect("narrows live rows on a gated leaf, and a preview grant bypasses it", () =>
+    atClock(
+      Effect.gen(function* () {
+        const { ops, actAs, post, preview } = parentedPosts({
+          access: ownedAccess({ draft: true }),
+          gated: true,
+        });
+        yield* post("a", "p-live");
+        yield* post("b", "p-gone");
+        const { publish, scheduled } = present(ops.publication);
+        yield* actAs(as(member), publish("a"));
+        yield* actAs(as(member), publish("b", { at: hour(1) }));
+        // The member's scheduled post hangs under a deleted parent.
+        expect(HashMap.size(yield* actAs(as(member), scheduled(["a", "b"])))).toBe(0);
+        yield* TestClock.setTime(hour(2).getTime());
+        expect([...HashMap.keys(yield* actAs(anonymous, ops.getMany(["a", "b"])))]).toEqual(["a"]);
+        expect(yield* actAs(anonymous, ops.list(allRows()))).toMatchObject({
+          rows: [{ id: "a" }],
+        });
+        preview("b");
+        expect((yield* actAs(anonymous, ops.get("b"))).id).toBe("b");
+      }),
+    ),
+  );
+});
+
+describe("defineSubtype — a resource shaped for its viewer", () => {
+  it.effect("reads are shaped for the reader, and the cache holds the anonymous shape", () =>
+    Effect.gen(function* () {
+      const { ops, actAs, post } = parentedPosts();
+      yield* post("a", "p-live");
+      expect((yield* actAs(as(member), ops.get("a"))).link).toBe("private");
+      expect((yield* actAs(anonymous, ops.get("a"))).link).toBeNull();
+      const cached = MutableHashMap.empty<string, unknown>();
+      const handlers = subtypeHandlers(ops, {
+        inTransaction: Effect.succeed(false),
+        transact: (effect) => effect,
+        cache: Option.some({
+          set: (id, resource) => Effect.sync(() => void MutableHashMap.set(cached, id, resource)),
+          delete: (id) => Effect.sync(() => void MutableHashMap.remove(cached, id)),
+        }),
+      });
+      const written = yield* actAs(
+        as(member),
+        handlers.update({ id: "a", patch: { title: "again" } }),
+      );
+      expect(readBack(written)).toEqual({ id: "a", title: "again", link: "private" });
+      // CACHE-AUTH-005: what a public cache serves is what the public reads.
+      expect(MutableHashMap.get(cached, "a")).toEqual(
+        Option.some({ id: "a", title: "again", link: null }),
+      );
+    }),
+  );
+});
+
+describe("defineSubtype — `lock` and `appended`", () => {
+  it.effect("locks after the gate and before the head, then records the version", () =>
+    Effect.gen(function* () {
+      const { ops, actAs, post, log, started } = parentedPosts();
+      yield* post("a", "p-live");
+      expect(log).toEqual(["create 0"]);
+      started();
+      yield* actAs(as(member), ops.update({ id: "a", patch: { title: "v1" } }));
+      expect(log[0]).toBe("lock a");
+      expect(Arr.last(log)).toEqual(Option.some("update 1"));
+      const steps = Effect.fnUntraced(function* <A, E>(write: Effect.Effect<A, E>) {
+        started();
+        yield* actAs(as(member), write);
+        return Arr.filter(log, (step) => step !== "head");
+      });
+      expect(yield* steps(ops.delete("a"))).toEqual(["lock a", "delete 2"]);
+      // Deleting a deleted node appends nothing.
+      expect(yield* steps(ops.delete("a"))).toEqual(["lock a"]);
+      expect(yield* steps(ops.restore({ id: "a", patch: {} }))).toEqual(["lock a", "restore 3"]);
+      expect(yield* steps(ops.restoreVersion("a", 0n))).toEqual(["lock a", "restoreVersion 4"]);
+    }),
+  );
+
+  it.effect("a refused caller neither locks nor records", () =>
+    Effect.gen(function* () {
+      const { ops, actAs, post, log, started } = parentedPosts();
+      yield* post("a", "p-live");
+      started();
+      expect(
+        yield* tagOf(actAs(as(otherMember), ops.update({ id: "a", patch: { title: "x" } }))),
+      ).toEqual(Option.some("Forbidden"));
+      expect(yield* tagOf(actAs(anonymous, ops.delete("a")))).toEqual(Option.some("Unauthorized"));
+      expect(log).toEqual([]);
+    }),
+  );
+
+  it.effect("the publication operations lock; only a discarded draft records a version", () =>
+    atClock(
+      Effect.gen(function* () {
+        const { ops, actAs, post, log, started } = parentedPosts({
+          access: ownedAccess({ draft: true }),
+          gated: true,
+        });
+        yield* post("a", "p-live");
+        const { publish, unpublish, discardDraft } = present(ops.publication);
+        const steps = Effect.fnUntraced(function* <A, E>(write: Effect.Effect<A, E>) {
+          started();
+          yield* actAs(as(member), write);
+          return Arr.filter(log, (step) => step !== "head");
+        });
+        expect(yield* steps(publish("a"))).toEqual(["lock a"]);
+        // The head is already live, so there is nothing to discard.
+        expect(yield* steps(discardDraft("a"))).toEqual(["lock a"]);
+        yield* actAs(as(member), ops.update({ id: "a", patch: { title: "v1" } }));
+        expect(yield* steps(discardDraft("a"))).toEqual(["lock a", "restoreVersion 2"]);
+        expect(yield* steps(unpublish("a"))).toEqual(["lock a"]);
+      }),
+    ),
+  );
+
+  it.effect("a failure recording the version fails the write", () =>
+    Effect.gen(function* () {
+      const { post } = parentedPosts({
+        appended: Effect.fail(
+          new WriteRejected({ type: "posts", id: "a", action: "create", reason: "snapshot" }),
+        ),
+      });
+      expect(yield* tagOf(post("a", "p-live"))).toEqual(Option.some("WriteRejected"));
+    }),
+  );
 });

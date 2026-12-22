@@ -292,13 +292,13 @@ export interface CollectionOps<Member, E, R> {
  * @since 0.1.0
  */
 export const hideRecordedOrder =
-  <Resource>(
+  <Resource, Args extends ReadonlyArray<unknown>>(
     column: string,
-    toResource: (row: LeafRow) => Resource,
-  ): ((row: LeafRow) => Resource) =>
-  (row) => {
+    toResource: (row: LeafRow, ...args: Args) => Resource,
+  ): ((row: LeafRow, ...args: Args) => Resource) =>
+  (row, ...args) => {
     const { [column]: _recorded, ...rest } = row;
-    return toResource({ ...rest, id: row.id, version: row.version, action: row.action });
+    return toResource({ ...rest, id: row.id, version: row.version, action: row.action }, ...args);
   };
 
 /** The order with positions `0…n-1`. */

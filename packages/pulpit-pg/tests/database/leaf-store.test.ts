@@ -494,6 +494,26 @@ describe("LeafStore over PostgreSQL agrees with the in-memory store", () => {
         }),
     );
 
+    it.live("over the ids a rule through a relation admits, as a read by id asks", () =>
+      Effect.gen(function* () {
+        const among = anyOf("id", [id(3), id(1), id(4)]);
+        const query = { column: "id", limit: 3, offset: 0, total: false } as const;
+        const fromSql = yield* run(
+          store.distinct({
+            ...query,
+            where: and(among, isIn("ownerId", sqlSeam.following("u-1"))),
+          }),
+        );
+        expect(fromSql).toEqual(
+          yield* memory.distinct({
+            ...query,
+            where: and(among, isIn("ownerId", memorySeam.following("u-1"))),
+          }),
+        );
+        expect(fromSql.rows).toEqual([id(3), id(4)]);
+      }),
+    );
+
     it.live("pages the distinct values", () =>
       Effect.gen(function* () {
         const query = { column: "title", where: always, limit: 3, offset: 2 } as const;

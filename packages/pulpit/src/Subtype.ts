@@ -115,6 +115,8 @@ import type { Visibility } from "./Content.ts";
 import { EDITORIAL_COLUMNS, editorialViolation, type EditorialFacet } from "./Editorial.ts";
 import {
   always,
+  isAlways,
+  MAX_SET_VALUES,
   and,
   anyOf,
   eq,
@@ -1705,6 +1707,29 @@ const sortableColumns = (
 };
 
 /**
+ * A leaf's own read rule: the filter its rows must also match for `viewer`.
+ * `includeDeleted` is whether this read shows them deleted rows.
+ * See {@link SubtypeDefinition.readable}.
+ *
+ * @since 0.5.0
+ */
+export type ReadableRule = (
+  viewer: Viewer,
+  request: { readonly includeDeleted: boolean },
+) => ListFilter;
+
+/**
+ * A version a write has just appended, as {@link SubtypeDefinition.appended}
+ * is given it.
+ *
+ * @since 0.5.0
+ */
+export interface AppendedVersion extends ChainWrite {
+  /** What the write did; a discarded draft is a `restoreVersion`. */
+  readonly action: WriteAction;
+}
+
+/**
  * A leaf's declaration: its type and access, its seams, and its row → resource mapper.
  *
  * @since 0.1.0
@@ -1724,8 +1749,59 @@ export interface SubtypeDefinition<Row extends LeafRow, Resource, E, R> {
   readonly policy: AccessPolicy;
   /** The follower seam; {@link nobodyFollows} when the runtime provides none. */
   readonly followers: FollowerSeam<E, R>;
-  /** Shape a view row into the resource (sync; links resolved by the caller's mapper). */
-  readonly toResource: (row: Row) => Resource;
+  /**
+   * Shape a view row into the resource for the viewer reading it (sync;
+   * links resolved by the caller's mapper). The viewer decides only what the
+   * resource shows of a row they may already read, a private link left out
+   * for instance. What a public cache holds is always shaped for the
+   * anonymous viewer (`CACHE-AUTH-005`).
+   */
+  readonly toResource: (row: Row, viewer: Viewer) => Resource;
+  /**
+   * The leaf's own read rule beyond its access kind: a filter every read is
+   * narrowed by, so a row it refuses is missing to `get`, `getMany`, `list`,
+   * their localised forms, `owners`, a search scope and the public reads
+   * alike (`SEC-AUTH-ENUM-001`). It narrows and never widens. Omitted, the
+   * access kind alone decides. A predicate that should hide a row from lists
+   * and still serve it by id is a {@link ListRequest.where} instead.
+   *
+   * The store answers it, so it may test a relation (`membersWhere`): a row
+   * whose parent is deleted or private, for instance. `includeDeleted` is
+   * whether this read shows the viewer deleted rows: what a list asked for,
+   * and always true by id, for a viewer on the view-deleted rung; false for
+   * anyone else. Return {@link always} for a viewer it doesn't narrow, and a
+   * read by id costs nothing more.
+   *
+   * On a localised leaf it may name shared columns only, and a node with no
+   * locale matches nothing but `always`. A preview grant bypasses it. An edge
+   * end reads its node by access alone, so a family over this leaf adds the
+   * rule to its own `where`. A rule over another node goes stale in a cache
+   * when that node changes: evict this one's entry then.
+   *
+   * @since 0.5.0
+   */
+  readonly readable?: ReadableRule;
+  /**
+   * Run in the caller's transaction once a write to an existing node has
+   * passed its gate, before its head is read: a row lock, so two writers
+   * queue instead of one failing `VersionConflict`. `update`, `restore`,
+   * `delete`, `restoreVersion` and the publication operations run it;
+   * `create` has no node to lock. Its failure stops the write.
+   *
+   * @since 0.5.0
+   */
+  readonly lock?: (id: string) => Effect.Effect<void, E, R>;
+  /**
+   * Run in the caller's transaction after a write appended its version, for
+   * rows of the application's that follow the version (a snapshot table's).
+   * Its failure fails the write, so the version and those rows commit
+   * together or not at all. A write that appended nothing (deleting a
+   * deleted node, publishing) doesn't run it. For effects outside the
+   * transaction, use an after hook ({@link SubtypeDefinition.hooks}).
+   *
+   * @since 0.5.0
+   */
+  readonly appended?: (write: AppendedVersion) => Effect.Effect<void, E, R>;
   /**
    * The columns a list may sort by ({@link ListRequest.orderBy}); each must
    * be one of the view's `LeafStore.columns`, holding a scalar orderable
@@ -2127,6 +2203,14 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
   definition: SubtypeDefinition<Row, Resource, E, R>,
 ): SubtypeOps<Resource, E, R> => {
   const { type, access, leaves, policy, followers, toResource } = definition;
+  /** What every list's scope is read from ({@link searchScopeFilter}). */
+  const scoped = {
+    access,
+    columns: leaves.columns,
+    policy,
+    followers,
+    ...(definition.readable !== undefined && { readable: definition.readable }),
+  };
   const hooks = definition.hooks ?? Effect.succeed(noHooks<Resource, E, R>());
   const editorial = Option.fromUndefinedOr(definition.editorial);
   // The history reads run no hook, so they read through a chain bound without one.
@@ -2288,6 +2372,58 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
         readsHeadOf(viewer, head) ? Effect.succeedSome(head) : live.get(head.id),
     });
 
+  /** The heads a viewer below the head-reading rungs reads (see {@link ownHeadsOf}). */
+  const ownHeads = (viewer: Viewer): ListFilter => ownHeadsOf(access, viewer);
+
+  /** The leaf's own read rule as a read by id applies it. */
+  const ownRule = (viewer: Viewer): ListFilter =>
+    readableFilter(Option.fromUndefinedOr(definition.readable), policy, viewer, true);
+
+  /** Distinct values over the rows `list` reads for the viewer: heads, or live rows and their own heads. */
+  const distinctFor = (viewer: Viewer, query: DistinctQuery) =>
+    Option.match(publication, {
+      onNone: () => leaves.distinct(query),
+      onSome: ({ live }) =>
+        readsHeadByRung(viewer)
+          ? leaves.distinct(query)
+          : live.distinct({ ...query, headFor: ownHeads(viewer) }),
+    });
+
+  /**
+   * The rows the leaf's own read rule admits, asked of the store over the
+   * rows `list` would read, so a read by id and a list never disagree.
+   */
+  const admitted = Effect.fnUntraced(function* (viewer: Viewer, rows: ReadonlyArray<Row>) {
+    const rule = ownRule(viewer);
+    if (isAlways(rule) || !Arr.isReadonlyArrayNonEmpty(rows)) return rows;
+    const ids = Arr.dedupe(Arr.map(rows, (row) => row.id));
+    const pages = yield* Effect.forEach(
+      Arr.chunksOf(ids, Math.min(MAX_SET_VALUES, MAX_PAGE_LIMIT)),
+      (chunk) =>
+        distinctFor(viewer, {
+          column: "id",
+          where: and(anyOf("id", chunk), rule),
+          limit: chunk.length,
+          offset: 0,
+          total: false,
+        }),
+      { concurrency: 1 },
+    );
+    const found = HashSet.fromIterable(Arr.flatMap(pages, (page) => page.rows));
+    return Arr.filter(rows, (row) => HashSet.has(found, row.id));
+  });
+
+  /** The rows the viewer may see: by access, then by the leaf's own read rule. */
+  const visibleRows = (
+    viewer: Viewer,
+    rows: ReadonlyArray<Row>,
+    audience: FollowerSeam<E, R> = followers,
+  ) =>
+    Effect.flatMap(
+      Effect.filter(rows, (row) => visible(viewer, row, audience)),
+      (shown) => admitted(viewer, shown),
+    );
+
   /**
    * The row `get` serves the viewer: a missing or hidden row is the same
    * {@link NodeNotFound} (SEC-AUTH-ENUM-001). `get` and the reference write
@@ -2299,9 +2435,9 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     audience: FollowerSeam<E, R> = followers,
   ) {
     const head = yield* leaves.get(id);
-    const row = Option.isSome(head) ? yield* chosenRow(viewer, head.value) : Option.none();
-    if (Option.isSome(row) && (yield* visible(viewer, row.value, audience))) return row.value;
-    return yield* new NodeNotFound({ type, id });
+    const row = Option.isSome(head) ? yield* chosenRow(viewer, head.value) : Option.none<Row>();
+    const shown = Arr.head(yield* visibleRows(viewer, Option.toArray(row), audience));
+    return Option.isSome(shown) ? shown.value : yield* new NodeNotFound({ type, id });
   });
 
   /** Whether this request holds a preview grant for `id` (a publish-gated leaf's alone). */
@@ -2327,6 +2463,14 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
       access.kind === "reference" ? Effect.asVoid(visibleRow(viewer, id)) : Effect.void,
     );
 
+  /** {@link writer} for a write to an existing node: the gate, then the leaf's lock on it. */
+  const lockedWriter = (viewer: Viewer, id: string) =>
+    Effect.tap(writer(viewer, id), () => definition.lock?.(id) ?? Effect.void);
+
+  /** Hands the version a write appended to the leaf's `appended` seam. */
+  const recorded = ({ id, version }: ChainWrite, action: WriteAction) =>
+    definition.appended?.({ id, version, action }) ?? Effect.void;
+
   const create = Effect.fn(`${type}.create`)(function* (input: CreateRequest) {
     const account = yield* requireCreator(access, yield* knownViewerOf(definition.viewer), policy);
     yield* lockedLocales(
@@ -2337,37 +2481,47 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     );
     const written = yield* chain.create({ ...input, actorId: actor(account) });
     if (access.kind === "owned") yield* leaves.stampOwner(written.id, account.id);
+    yield* recorded(written, "create");
     return written;
   });
 
   const update = Effect.fn(`${type}.update`)(function* (input: UpdateRequest) {
-    const account = yield* writer(yield* knownViewerOf(definition.viewer), input.id);
+    const account = yield* lockedWriter(yield* knownViewerOf(definition.viewer), input.id);
     yield* lockedLocales(input.id, "update", input.patch, input.locales ?? {});
-    return yield* chain.update({ ...input, actorId: actor(account) });
+    const written = yield* chain.update({ ...input, actorId: actor(account) });
+    yield* recorded(written, "update");
+    return written;
   });
 
   const restore = Effect.fn(`${type}.restore`)(function* (input: RestoreRequest) {
-    const account = yield* writer(yield* knownViewerOf(definition.viewer), input.id);
+    const account = yield* lockedWriter(yield* knownViewerOf(definition.viewer), input.id);
     yield* lockedLocales(input.id, "restore", input.patch, input.locales ?? {});
-    return yield* chain.restore({ ...input, actorId: actor(account) });
+    const written = yield* chain.restore({ ...input, actorId: actor(account) });
+    yield* recorded(written, "restore");
+    return written;
   });
 
   const softDelete = Effect.fn(`${type}.delete`)(function* (
     id: string,
     precondition: Precondition = {},
   ) {
-    const account = yield* writer(yield* knownViewerOf(definition.viewer), id);
-    return yield* chain.delete(id, actor(account), precondition);
+    const account = yield* lockedWriter(yield* knownViewerOf(definition.viewer), id);
+    const written = yield* chain.delete(id, actor(account), precondition);
+    if (!written.alreadyDeleted) yield* recorded(written, "delete");
+    return written;
   });
 
   const get = Effect.fn(`${type}.get`)(function* (id: string) {
+    const viewer = yield* knownViewerOf(definition.viewer);
     // A preview grant serves exactly its node's head, unless tombstoned.
     if (yield* previewing(id)) {
       const head = yield* leaves.get(id);
-      if (Option.isSome(head) && head.value.action !== "delete") return toResource(head.value);
+      if (Option.isSome(head) && head.value.action !== "delete") {
+        return toResource(head.value, viewer);
+      }
     }
     // Hidden and missing are the same answer (SEC-AUTH-ENUM-001).
-    return toResource(yield* visibleRow(yield* knownViewerOf(definition.viewer), id));
+    return toResource(yield* visibleRow(viewer, id), viewer);
   });
 
   const owners = Effect.fn(`${type}.owners`)(function* (request: OwnersRequest) {
@@ -2376,20 +2530,13 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     const among = request.among === undefined ? always : anyOf(access.ownerColumn, request.among);
     const query: DistinctQuery = {
       column: access.ownerColumn,
-      where: searchScopeFilter({ access, columns: leaves.columns, policy, followers }, viewer, {
+      where: searchScopeFilter(scoped, viewer, {
         includeDeleted: request.includeDeleted,
         where: among,
       }),
       ...pageWindow(request),
     };
-    // The same choice `list` makes: the head by rung, else live rows and the viewer's own heads.
-    return yield* Option.match(publication, {
-      onNone: () => leaves.distinct(query),
-      onSome: ({ live }) =>
-        readsHeadByRung(viewer)
-          ? leaves.distinct(query)
-          : live.distinct({ ...query, headFor: ownHeads(viewer) }),
-    });
+    return yield* distinctFor(viewer, query);
   });
 
   const getLocalised = Effect.fn(`${type}.getLocalised`)(function* (
@@ -2430,7 +2577,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
       Arr.findFirst(readable, (row) => row[LOCALE_COLUMN] === tag).pipe(
         Option.map((row): LocalisedResource<Resource> => ({
           locale: tag,
-          resource: toResource(row),
+          resource: toResource(row, viewer),
         })),
       ),
     );
@@ -2459,12 +2606,11 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     const viewer = yield* knownViewerOf(definition.viewer);
     const rows = yield* chosenRows(viewer, yield* leaves.getMany(Arr.dedupe(ids)));
     const audience = memoizedFollowers(followers);
-    const shown = yield* Effect.filter(rows, (row) => visible(viewer, row, audience));
-    return HashMap.fromIterable(Arr.map(shown, (row) => [row.id, toResource(row)] as const));
+    const shown = yield* visibleRows(viewer, rows, audience);
+    return HashMap.fromIterable(
+      Arr.map(shown, (row) => [row.id, toResource(row, viewer)] as const),
+    );
   });
-
-  /** The heads a viewer below the head-reading rungs reads (see {@link ownHeadsOf}). */
-  const ownHeads = (viewer: Viewer): ListFilter => ownHeadsOf(access, viewer);
 
   const readLocalised = Effect.fnUntraced(function* (
     viewer: Viewer,
@@ -2497,7 +2643,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     const previewIds = yield* Effect.filter(unique, (id) => previewing(id));
     const audience = memoizedFollowers(followers);
     const query: LocalisedListQuery = {
-      where: anyOf("id", unique),
+      where: and(anyOf("id", unique), or(anyOf("id", previewIds), ownRule(viewer))),
       orderBy: [],
       limit: Math.min(unique.length, MAX_PAGE_LIMIT),
       offset: 0,
@@ -2513,7 +2659,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     const found = Arr.filterMap(shown, (row) => {
       const tag = row[LOCALE_COLUMN];
       return P.isString(tag) && Arr.contains(wanted, tag)
-        ? Result.succeed([row.id, { locale: tag, resource: toResource(row) }] as const)
+        ? Result.succeed([row.id, { locale: tag, resource: toResource(row, viewer) }] as const)
         : Result.failVoid;
     });
     return HashMap.fromIterable(found);
@@ -2522,11 +2668,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
   const list = Effect.fn(`${type}.list`)(function* (request: ListRequest) {
     const orderBy = yield* checkedOrder(type, isSortable, request.orderBy ?? []);
     const viewer = yield* knownViewerOf(definition.viewer);
-    const where = searchScopeFilter(
-      { access, columns: leaves.columns, policy, followers },
-      viewer,
-      request,
-    );
+    const where = searchScopeFilter(scoped, viewer, request);
     const query: Parameters<typeof leaves.list>[0] = {
       where,
       orderBy,
@@ -2541,7 +2683,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
           ? leaves.list(query)
           : live.list({ ...query, headFor: ownHeads(viewer) }),
     });
-    return { ...page, rows: page.rows.map(toResource) };
+    return { ...page, rows: Arr.map(page.rows, (row) => toResource(row, viewer)) };
   });
 
   const listLocalised = Effect.fn(`${type}.listLocalised`)(function* (
@@ -2553,10 +2695,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     const locales = Arr.dedupe(request.locales);
     const query: LocalisedListQuery = {
       // `list`'s own scope, narrowed to the requested locales' rows.
-      where: and(
-        searchScopeFilter({ access, columns: leaves.columns, policy, followers }, viewer, request),
-        localeIn(locales),
-      ),
+      where: and(searchScopeFilter(scoped, viewer, request), localeIn(locales)),
       orderBy,
       ...pageWindow(request),
       locales,
@@ -2568,7 +2707,10 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     const rows = Arr.filterMap(page.rows, (row) => {
       const tag = row[LOCALE_COLUMN];
       return P.isString(tag) && locales.includes(tag)
-        ? Result.succeed<LocalisedResource<Resource>>({ locale: tag, resource: toResource(row) })
+        ? Result.succeed<LocalisedResource<Resource>>({
+            locale: tag,
+            resource: toResource(row, viewer),
+          })
         : Result.failVoid;
     });
     return { ...page, rows };
@@ -2598,13 +2740,15 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     version: bigint,
     precondition: Precondition = {},
   ) {
-    const account = yield* writer(yield* knownViewerOf(definition.viewer), id);
-    return yield* chain.restoreVersion(id, version, actor(account), precondition);
+    const account = yield* lockedWriter(yield* knownViewerOf(definition.viewer), id);
+    const written = yield* chain.restoreVersion(id, version, actor(account), precondition);
+    yield* recorded(written, "restoreVersion");
+    return written;
   });
 
   const publicResource = Effect.fn(`${type}.publicResource`)(function* (id: string) {
     return yield* visibleRow(Option.none(), id).pipe(
-      Effect.map((row) => Option.some(toResource(row))),
+      Effect.map((row) => Option.some(toResource(row, Option.none()))),
       Effect.catchTag("NodeNotFound", () => Effect.succeed(Option.none<Resource>())),
     );
   });
@@ -2641,9 +2785,9 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
         }));
     const shown = yield* Effect.filter(rows, (row) => visible(Option.none(), row));
     return Option.some({
-      current: toResource(current.value),
+      current: toResource(current.value, Option.none()),
       changes: Arr.map(shown, (row) => ({
-        resource: toResource(row),
+        resource: toResource(row, Option.none()),
         locale: Option.liftPredicate(row[LOCALE_COLUMN], P.isString),
       })),
     });
@@ -2683,7 +2827,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
   const publicationOps = Option.map(publication, ({ facts }): PublicationOps<E, R> => ({
     publish: Effect.fn(`${type}.publish`)(function* (id: string, options: PublishOptions = {}) {
       const viewer = yield* knownViewerOf(definition.viewer);
-      const account = yield* writer(viewer, id);
+      const account = yield* lockedWriter(viewer, id);
       const head = yield* definition.chain.head(id);
       if (Option.isNone(head) || head.value.action === "delete") {
         return yield* new NodeNotFound({ type, id });
@@ -2707,7 +2851,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     }),
     unpublish: Effect.fn(`${type}.unpublish`)(function* (id: string) {
       const viewer = yield* knownViewerOf(definition.viewer);
-      const account = yield* writer(viewer, id);
+      const account = yield* lockedWriter(viewer, id);
       const head = yield* definition.chain.head(id);
       if (Option.isNone(head)) return yield* new NodeNotFound({ type, id });
       yield* beforePublication("unpublish", id, viewer, account);
@@ -2726,14 +2870,16 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
       id: string,
       precondition: Precondition = {},
     ) {
-      const account = yield* writer(yield* knownViewerOf(definition.viewer), id);
+      const account = yield* lockedWriter(yield* knownViewerOf(definition.viewer), id);
       const live = Option.flatMap(yield* facts.effective(id), (fact) => fact.version);
       if (Option.isNone(live)) return yield* new NotPublished({ type, id });
       const head = yield* definition.chain.head(id);
       if (Option.exists(head, (entry) => entry.version === live.value)) {
         return { id, version: live.value };
       }
-      return yield* chain.restoreVersion(id, live.value, actor(account), precondition);
+      const written = yield* chain.restoreVersion(id, live.value, actor(account), precondition);
+      yield* recorded(written, "restoreVersion");
+      return written;
     }),
     facts: Effect.fn(`${type}.publicationFacts`)(function* (id: string) {
       return yield* historyRead(id, facts.facts(id, MAX_HISTORY_LIMIT));
@@ -2746,7 +2892,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
         yield* leaves.getMany(Arr.dedupe(ids)),
         (head) => head.action !== "delete" && readsHeadOf(viewer, head),
       );
-      const shown = yield* Effect.filter(heads, (head) => visible(viewer, head));
+      const shown = yield* visibleRows(viewer, heads);
       if (!Arr.isReadonlyArrayNonEmpty(shown)) return HashMap.empty<string, PublicationFact>();
       const pending = yield* facts.scheduled(Arr.map(shown, (head) => head.id));
       return HashMap.fromIterable(Arr.map(pending, (fact) => [fact.id, fact] as const));
@@ -2882,11 +3028,31 @@ export const defineSearchProjection = (declaration: {
 };
 
 /**
+ * The leaf's own read rule for a viewer, or `always` for a leaf without one.
+ * Deleted rows are the view-deleted rung's alone, whatever was asked.
+ */
+const readableFilter = (
+  rule: Option.Option<ReadableRule>,
+  policy: AccessPolicy,
+  viewer: Viewer,
+  includeDeleted: boolean,
+): ListFilter =>
+  Option.match(rule, {
+    onNone: () => always,
+    onSome: (admits) =>
+      admits(viewer, {
+        includeDeleted: includeDeleted && Option.exists(knownViewer(viewer), policy.canViewDeleted),
+      }),
+  });
+
+/**
  * The read scope a search over one leaf must apply to its hits: exactly the
  * filter {@link defineSubtype}'s `list` reads under (`list` calls this), the
  * soft-delete arm, the access kind's privacy arm (owned visibility and draft
  * through {@link ownedListFilter}; the reference privacy arm with its
- * followers, `PUB-009`) and the family's own `where`, so a search can never
+ * followers, `PUB-009`), the leaf's own `readable` rule when it declares one
+ * (pass it, or the search shows rows `list` hides) and the family's own
+ * `where`, so a search can never
  * surface a row `list` hides (`SEC-AUTH-ENUM-001`). The application renders
  * it into its search query as the list store renders it into the list's. On
  * a leaf with the live pointer ({@link SubtypeDefinition.publication}) the
@@ -2902,6 +3068,8 @@ export const searchScopeFilter = (
     readonly columns: HashSet.HashSet<string>;
     readonly policy: AccessPolicy;
     readonly followers: FollowerSeam<unknown, unknown>;
+    /** The leaf's {@link SubtypeDefinition.readable}, when it declares one. */
+    readonly readable?: ReadableRule;
   },
   viewer: Viewer,
   request: Pick<ListRequest, "includeDeleted" | "where">,
@@ -2911,7 +3079,12 @@ export const searchScopeFilter = (
     access.kind === "owned"
       ? ownedListFilter(access, columns, readScopeFor(viewer, policy, followers))
       : referencePrivacyFilter(viewer, policy, columns, Option.some({ access, followers }));
-  return and(softDeleteFilter(viewer, policy, request.includeDeleted), privacy, request.where);
+  return and(
+    softDeleteFilter(viewer, policy, request.includeDeleted),
+    privacy,
+    readableFilter(Option.fromUndefinedOr(leaf.readable), policy, viewer, request.includeDeleted),
+    request.where,
+  );
 };
 
 /** Whether the viewer's rung reads every head: the view-private rung, or a reference leaf's corpus writers. */
@@ -3053,11 +3226,12 @@ export interface ResourceCacheSeam<Resource, R> {
 }
 
 /**
- * The resource cache's write-through as an {@link AfterWriteHook}: a write
- * whose writer re-read the resource sets it, and any other (a `delete`, or a
- * write whose re-read failed or no longer shows the row) evicts it
- * (`CACHE-AUTH-005`). {@link subtypeHandlers} runs it first, before the
- * leaf's own after hooks, whenever its config has a cache. Its failures reach
+ * The resource cache's write-through as an {@link AfterWriteHook}: an event
+ * with a resource sets it, and one without (a `delete`, or a row that no
+ * longer reads) evicts it (`CACHE-AUTH-005`). {@link subtypeHandlers} runs it
+ * first, before the leaf's own after hooks, whenever its config has a cache,
+ * and gives it the anonymous reader's resource. A caller running it alone
+ * must do the same: the event an after hook is shown holds the writer's. Its failures reach
  * the hooks' `afterFailure` policy; a cache-fronted leaf should choose
  * `"defect"` so the client or job retries a failed eviction.
  *
@@ -3100,11 +3274,12 @@ export interface CommittedWrite<Resource> extends ChainWrite {
  *
  * Every write re-reads the row after the chain write and hands it to the
  * leaf's after hooks ({@link LifecycleHooks}), the cache write-through
- * ({@link cacheWriteThrough}) first, so it writes the resource through the
- * cache; that write-through is why these exist rather than each route
+ * first; that write-through is why these exist rather than each route
  * calling the operation directly: the cache serves
  * anonymous reads, and a write that skipped it would leave them on the
- * superseded content until the TTL expired. The re-read runs as the writer,
+ * superseded content until the TTL expired. So what it holds is the resource
+ * as an anonymous reader gets it, never the writer's re-read, and a row the
+ * public can't read is evicted. The re-read runs as the writer,
  * so a write that hides the row from its own writer fails it
  * (`NodeNotFound`) after the write committed; the handler then evicts the
  * entry, as it does for any re-read failure, so the cache never keeps the
@@ -3298,24 +3473,24 @@ export const subtypeHandlers = <Resource, E, R>(
     );
 
   /**
-   * The cache write-through. On a publish-gated leaf the writer's re-read
-   * is the head, which must never reach a public cache, so the cache is
-   * given the resource as an anonymous reader gets it (the live version),
-   * or evicts (`CACHE-AUTH-005`).
+   * The cache write-through. The writer's re-read is shaped for the writer
+   * and, on a publish-gated leaf, is the head, so it never reaches a public
+   * cache: the cache is given the resource as an anonymous reader gets it,
+   * or evicts (`CACHE-AUTH-005`). A row its own writer can't re-read evicts
+   * without another read.
    */
   const cacheHook = (
     cache: ResourceCacheSeam<Resource, R>,
-  ): AfterWriteHook<Resource, CacheEvictionFailed, R> =>
-    Option.isNone(ops.publication)
-      ? cacheWriteThrough(cache)
-      : {
-          name: "cache",
-          run: (event) =>
-            ops.publicResource(event.write.id).pipe(
-              Effect.flatMap((resource) => cacheWriteThrough(cache).run({ ...event, resource })),
-              Effect.catchCause(() => cache.delete(event.write.id, event.write.version)),
-            ),
-        };
+  ): AfterWriteHook<Resource, CacheEvictionFailed, R> => ({
+    name: "cache",
+    run: (event) =>
+      Option.isNone(event.resource)
+        ? cache.delete(event.write.id, event.write.version)
+        : ops.publicResource(event.write.id).pipe(
+            Effect.flatMap((resource) => cacheWriteThrough(cache).run({ ...event, resource })),
+            Effect.catchCause(() => cache.delete(event.write.id, event.write.version)),
+          ),
+  });
 
   /**
    * The cache step inside an outer transaction: the write hasn't committed,
