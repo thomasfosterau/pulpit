@@ -1,6 +1,6 @@
 # History and review
 
-The append-only version chain and its compare (`./VersionChain`), leaves declared as effect-domain types (`./Leaf`), an editor's autosave buffer (`./WorkingCopy`), suggested edits (`./Proposals`) and the moderation workflow (`./Moderation`).
+The append-only version chain and its compare (`./VersionChain`), leaves declared as effect-domain types (`./Leaf`) and the traits they include (`./Traits`), an editor's autosave buffer (`./WorkingCopy`), suggested edits (`./Proposals`) and the moderation workflow (`./Moderation`).
 
 ## `./VersionChain`
 
@@ -79,6 +79,45 @@ const chain = makeInMemoryLeafChain(comments); // or Leaf.chain(comments, { log 
 A leaf made here has no locale level yet; writing one fails `InvalidContent`.
 
 **Entry points:** `make`, `chain`. `./testing`'s `makeInMemoryLeafChain` is a leaf's chain in memory.
+
+## `./Traits`
+
+A leaf's shared axes as effect-domain traits. A type includes the ones its content has, and each brings its columns, its commands and its part of the leaf's declaration.
+
+```ts
+import { Archive, Audit, Type } from "@thomasfosterau/effect-domain";
+import * as Schema from "effect/Schema";
+import * as Traits from "@thomasfosterau/pulpit/Traits";
+
+const Comment = Type.make("comments", {
+  fields: { body: Schema.String, ...Audit.fields, ...Archive.fields },
+  traits: [Traits.Owned, Traits.moderated({ reReviewOn: ["body"] })],
+});
+
+const comments = defineSubtype({
+  ...Traits.declarationOf(Comment), // type, access (and editorial)
+  // …chain, leaves, viewer, policy…
+});
+const declaration = Traits.moderationOf(Comment); // for moderationHook and defineModeration
+```
+
+| Trait | Columns, and what a write that omits them stores | Commands |
+| --- | --- | --- |
+| `Owned` | `visibility` (`private`) |  |
+| `Visible` | `visibility` (`private`), on reference content |  |
+| `Grouped` | `groupId` (none) |  |
+| `Drafted` | `draft` (`true`), `publishedAt` (none) | `Publish`, `Unpublish` |
+| `moderated({ reReviewOn })` | `moderationState` (`pending`), `moderatedAt`, `moderatedBy` (none) | `Moderate` |
+| `editorial(facet)` | `status`, `confidence`, `importance` (none), each limited to the facet's values |  |
+
+- **Defaults fail closed**, and they apply to stored rows too: a version written before its type gained a trait reads as private, a draft and unreviewed.
+- **The review rule holds on every write** of a leaf made with [`./Leaf`](#leaf), through its chain or its commands. A create asking for any state but `pending` fails `InvalidContent`, and an edit, restore or `restoreVersion` that changes a `reReviewOn` field of approved content stores `pending`.
+- **Commands carry no authorisation.** `Moderate` records who decided but doesn't check that they may. Go through `defineModeration` and `defineSubtype` for that, and keep `moderationHook`: only it knows who is writing.
+- **The owner is not a column.** It stays the node's owner stamp (`LeafStore.stampOwner`).
+- `Drafted` and `moderated` need `Owned`, since a reference leaf's reads check neither: `declarationOf` throws `DeclarationError` without it. `Owned` and `Visible` can't be combined.
+- A leaf that publishes through a live-version log (`defineSubtype`'s `publication`) doesn't include `Drafted`: going live there writes no version. Proposals are plain rows, so they have no trait either.
+
+**Entry points:** the traits above, `declarationOf` and `moderationOf`.
 
 ## `./WorkingCopy`
 

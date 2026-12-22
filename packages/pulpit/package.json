@@ -40,6 +40,7 @@
     "./Registry": "./src/Registry.ts",
     "./VersionChain": "./src/VersionChain.ts",
     "./Leaf": "./src/Leaf.ts",
+    "./Traits": "./src/Traits.ts",
     "./Filter": "./src/Filter.ts",
     "./Subtype": "./src/Subtype.ts",
     "./Publication": "./src/Publication.ts",
@@ -96,6 +97,10 @@
       "./Leaf": {
         "types": "./dist/Leaf.d.ts",
         "default": "./dist/Leaf.js"
+      },
+      "./Traits": {
+        "types": "./dist/Traits.d.ts",
+        "default": "./dist/Traits.js"
       },
       "./Filter": {
         "types": "./dist/Filter.d.ts",

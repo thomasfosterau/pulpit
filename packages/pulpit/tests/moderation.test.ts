@@ -289,6 +289,13 @@ describe("moderatePatch — the rules, case by case", () => {
     ).toEqual(Result.succeed(old));
   });
 
+  it("a restored version that drops a reviewed attribute needs a new review", () => {
+    const restored = { title: "t", moderationState: "approved" };
+    expect(
+      apply(event("restoreVersion", Option.some(approved), restored, Option.some(moderator))),
+    ).toEqual(Result.succeed({ ...restored, moderationState: "pending" }));
+  });
+
   it("a delete is untouched: withdrawal needs no decision", () => {
     expect(apply(event("delete", Option.some(approved), {}, Option.some(member)))).toEqual(
       Result.succeed({}),

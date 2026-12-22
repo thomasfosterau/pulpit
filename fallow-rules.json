@@ -28,9 +28,13 @@
     {
       "id": "browser-entries-stay-off-effect-auth",
       "kind": "banned-import",
-      "specifiers": ["@thomasfosterau/effect-auth", "./subtype.ts"],
-      "files": ["packages/pulpit/src/Registry.ts", "packages/pulpit/src/Content.ts"],
-      "message": "`./registry` and `./content` load in the browser: never import effect-auth (its root entry re-exports node:crypto modules), directly or through ./subtype.ts. See packages/pulpit/AGENTS.md \u2192 Boundary.",
+      "specifiers": ["@thomasfosterau/effect-auth", "./Subtype.ts"],
+      "files": [
+        "packages/pulpit/src/Registry.ts",
+        "packages/pulpit/src/Content.ts",
+        "packages/pulpit/src/Traits.ts"
+      ],
+      "message": "`./Registry`, `./Content` and `./Traits` load in the browser: never import effect-auth (its root entry re-exports node:crypto modules), directly or through ./Subtype.ts. See packages/pulpit/AGENTS.md \u2192 Boundary.",
       "severity": "error"
     }
   ]

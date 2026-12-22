@@ -62,8 +62,9 @@ import { Cacheability, OwnedAccess } from "@thomasfosterau/effect-auth";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
-import * as Schema from "effect/Schema";
+import type * as Schema from "effect/Schema";
 import { always, and, gt, lte, notPublished, published, type ListFilter } from "./Filter.ts";
+import { ModerationState as States } from "./internal/moderation-rules.ts";
 
 /**
  * A moderated family's review state (`PUB-005`): only `approved` is
@@ -73,7 +74,8 @@ import { always, and, gt, lte, notPublished, published, type ListFilter } from "
  *
  * @since 0.1.0
  */
-export const ModerationState = Schema.Literals(["pending", "approved", "rejected"]);
+export const ModerationState: Schema.Literals<readonly ["pending", "approved", "rejected"]> =
+  States;
 /**
  * The {@link ModerationState} literal union: `"pending" | "approved" | "rejected"`.
  *

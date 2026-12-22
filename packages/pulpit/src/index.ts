@@ -41,6 +41,14 @@ export * as VersionChain from "./VersionChain.ts";
  */
 export * as Leaf from "./Leaf.ts";
 
+/**
+ * A leaf's axes as effect-domain traits: ownership and visibility, groups,
+ * publication, moderation and editorial metadata, with the commands that
+ * change them and the declarations derived from them (`declarationOf`,
+ * `moderationOf`).
+ */
+export * as Traits from "./Traits.ts";
+
 /** The list-filter vocabulary the read predicates render into, and its in-memory evaluator. */
 export * as Filter from "./Filter.ts";
 

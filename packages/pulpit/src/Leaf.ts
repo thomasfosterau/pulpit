@@ -40,7 +40,9 @@ import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
+import { changesAny } from "./internal/moderation-rules.ts";
 import { mintNodeId } from "./internal/node-id.ts";
+import { moderationOf } from "./Traits.ts";
 import {
   applyLocalePatch,
   applyPatch,
@@ -210,8 +212,45 @@ const forLeaf = <C extends Aggregate.Tagged & { readonly leaf: string }>(
     ),
   );
 
+/** The state a write stores, given the one it replaces (none for a create) and the one it asks for. */
+type Settle = (
+  before: Option.Option<ChainState>,
+  after: ChainState,
+) => Effect.Effect<ChainState, InvalidContent>;
+
+const asAsked: Settle = (_, after) => Effect.succeed(after);
+
+/**
+ * A moderated type's review rule, whichever way a write arrives: content is
+ * created `pending`, and approved content whose reviewed fields change goes
+ * back there.
+ */
+const reviewing = (type: Type.Any): Settle =>
+  Option.match(moderationOf(type), {
+    onNone: () => asAsked,
+    onSome:
+      ({ column, reReviewOn }): Settle =>
+      (before, after) => {
+        const asked = after[column] ?? "pending";
+        if (Option.isNone(before)) {
+          return asked === "pending"
+            ? Effect.succeed(after)
+            : Effect.fail(
+                new InvalidContent({ type: type.name, message: `${type.name} is created pending` }),
+              );
+        }
+        return Effect.succeed(
+          before.value[column] === "approved" &&
+            asked === "approved" &&
+            changesAny(reReviewOn, before.value, after)
+            ? { ...after, [column]: "pending" }
+            : after,
+        );
+      },
+  });
+
 /** The handlers of a leaf's commands, over its content model. */
-const handlersOf = <State>(model: Model<State>) => {
+const handlersOf = <State>(model: Model<State>, settle: Settle) => {
   const edited = Effect.fnUntraced(function* (
     state: State,
     command: Edit | RestoreEdit,
@@ -233,7 +272,10 @@ const handlersOf = <State>(model: Model<State>) => {
     const base = command.replace ? { state: {}, locales: {} } : content.value;
     const next = yield* model.build(
       {
-        state: applyPatch(base.state, command.patch),
+        state: yield* settle(
+          Option.some(content.value.state),
+          applyPatch(base.state, command.patch),
+        ),
         locales: applyLocalePatch(base.locales, command.locales),
         stable: content.value.stable,
       },
@@ -243,8 +285,11 @@ const handlersOf = <State>(model: Model<State>) => {
   });
   return {
     create: ({ state, locales, stable }: Create) =>
-      Effect.map(model.build({ state, locales, stable }, Option.none()), (next) =>
-        Decision.accept(next, []),
+      settle(Option.none(), state).pipe(
+        Effect.flatMap((settled) =>
+          model.build({ state: settled, locales, stable }, Option.none()),
+        ),
+        Effect.map((next) => Decision.accept(next, [])),
       ),
     edited,
   };
@@ -267,7 +312,7 @@ export const makePlain = <
   base: Aggregate.Aggregate<Name, string, State, Event, C, E>,
   model: Model<State> & { readonly archived: (state: State) => State },
 ): Leaf<Name, State, Event, C, E> => {
-  const { create, edited } = handlersOf(model);
+  const { create, edited } = handlersOf(model, asAsked);
   return {
     ...model,
     aggregate: base
@@ -362,6 +407,10 @@ const typedModel = <Members extends Type.Any>(type: Members): Model<Type.Instanc
  * instance. Leave `Archive.Restore` to the leaf: a handler `base` declares for
  * it on `type` itself would take {@link RestoreEdit} first.
  *
+ * On a type that includes `./Traits`' `moderated`, a create stores `pending`
+ * content only, and an edit or restore that changes a field needing review
+ * sends approved content back to `pending`.
+ *
  * @since 0.5.0
  */
 export const make = <
@@ -375,7 +424,7 @@ export const make = <
   type: Members & { readonly fields: typeof Archive.fields },
 ): Leaf<Root["name"], Type.Instance<Members>, Event, C, E> => {
   const model = typedModel<Members>(type);
-  const { create, edited } = handlersOf(model);
+  const { create, edited } = handlersOf(model, reviewing(type));
   const aggregate = base
     .creates(forLeaf(Create, type.name), create)
     .on(type)
