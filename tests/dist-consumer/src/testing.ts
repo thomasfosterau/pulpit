@@ -92,7 +92,7 @@ export type _Conformance = Assert<
 export type _Leaf = Assert<
   Equals<
     Parameters<typeof makeInMemoryLeafStore>,
-    [chain: InMemoryVersionChain, options: InMemoryLeafStoreOptions]
+    [chain: Pick<InMemoryVersionChain, "rows">, options: InMemoryLeafStoreOptions]
   >
 >;
 export type _LeafReturn = Assert<

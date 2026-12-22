@@ -14,7 +14,7 @@ import type * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { Guard } from "@thomasfosterau/effect-auth";
-import { Type } from "@thomasfosterau/effect-domain";
+import { type Locale, Type } from "@thomasfosterau/effect-domain";
 import { Resource } from "@thomasfosterau/effect-jsonapi";
 import {
   Blobs,
@@ -366,7 +366,6 @@ import {
   defineTranslation,
   humanLineageHook,
   lineageOf,
-  type LocaleLineage,
   type SweepSummary,
   type TranslationOps,
 } from "@thomasfosterau/pulpit/Translation";
@@ -1735,7 +1734,9 @@ export type _TranslationSweep = Assert<
     Effect.Effect<SweepSummary, StoreFailure | TranslatorError, Transaction | Translator>
   >
 >;
-export type _LineageOf = Assert<Equals<ReturnType<typeof lineageOf>, Option.Option<LocaleLineage>>>;
+export type _LineageOf = Assert<
+  Equals<ReturnType<typeof lineageOf>, Option.Option<Locale.Lineage>>
+>;
 export type _HumanLineageHook = Assert<Equals<ReturnType<typeof humanLineageHook>["name"], string>>;
 
 // ── notifications ───────────────────────────────────────────

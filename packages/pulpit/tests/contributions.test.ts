@@ -311,7 +311,7 @@ const proposalOf = (locales: ProposalRow["locales"]): ProposalRow => ({
 const machine = (title: string) => ({
   title,
   derivedFrom: "en",
-  derivedFromVersion: "0",
+  derivedFromRevision: 0,
   derivation: "machine",
 });
 
@@ -329,7 +329,7 @@ describe("an accepted translation proposal", () => {
       const de = {
         title: "Hallo",
         derivedFrom: "en",
-        derivedFromVersion: "0",
+        derivedFromRevision: 0,
         derivation: "human",
       };
       yield* chain.update({ id: "n-1", patch: {}, locales: { fr, de }, actorId: Option.none() });

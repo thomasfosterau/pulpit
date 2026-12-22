@@ -171,6 +171,7 @@ const ContentLive = Layer.mergeAll(
 - **`makeLeafLog({ type, tables, leaves?, client })`** is the chain's `Log`. `versions` lists the root version rows of the leaf's nodes, newest first. `purge` is the one identity-row delete, scoped to the leaf, that cascades through its chain.
 - **`makeLeafStore({ type, ...stored, views, owners, relations?, client })`**, in [`./LeafStore`](#leafstore), is the leaf's `LeafStore`: `makeLeafStores` for the one type, found by name because an `OntologyTree`'s leaves are named at run time. A type with no view throws a `VersionTreeError` at module load.
 - **Leaves can share an aggregate.** `InstanceRepository.layer` takes the application's aggregate, once, however many leaves `Leaf.make` makes of its types. Each leaf's log and store see only its own nodes.
+- **A localised type needs nothing more.** `OntologyTree.make` gives a type with translatable fields a `locale` level, and `makeLeafStore` reads it as [a localised leaf](#localised-leaves). A locale's row shows its own text, and the base locale's for a field it lacks; its lineage is in the `derivedFrom`, `derivedFromRevision` and `derivation` columns. The level's own bookkeeping columns stay hidden. One limit: a locale that sets a field to `null` is stored as lacking it, so it reads the base locale's value.
 - **Leave `Audit.createdAt` out of a leaf's type.** The version tables already date every version, and the views expose the first one as `createdAt`, so `VersionTree.views` refuses a type that declares its own.
 - **A field with a default needs its column named.** `Column.fromSchema` can't infer one through a decoding default, so pass it in `OntologyTree.make`'s `columns`.
 
@@ -219,7 +220,7 @@ What each store does, over the leaf's view:
 A leaf with a keyed level (`VersionTree.define`'s `keyed: { … }`, the kernel's locale level) gets a keyed view from `VersionTree.views` (`views.keyed[leaf]`), and `makeLeafStores` reads it with nothing more to pass: `views` carries it. Its store is the kernel's localised `LeafStore` ([Seams → `LeafStore`](seams.md#leafstorerow-e-r-the-current-version-view), "A localised leaf's view"):
 
 - **`columns`, `list` and `distinct`** read the keyed rows, one per `(id, locale)` and one `NULL`-locale row for a node with no locale, so the filter's `locale([…])` arm renders over the `locale` column and a translated column (an aliased expression in the view) filters, orders and reads distinct values like any other. A node with two locales is two rows, and counts twice in `total`.
-- **`get` / `getMany`** read the shared row, one per node, as for an unkeyed leaf.
+- **`get` / `getMany`** read the shared row, one per node, as for an unkeyed leaf. On a leaf declared as an effect-domain type it holds the base locale's text.
 - **`listLocalised({ locales, … })`** reads, per node, the row of its most preferred carried locale (`DISTINCT ON (id) … WHERE locale = ANY($locales) ORDER BY id, array_position($locales, locale)`), then the filter, order and page over those rows. Tags match exactly (`en` is not `en-AU`; the kernel's `localeChain` widens a request before it reaches here); a node carrying none of them is absent, and an empty `locales` reads none.
 
 The database suite runs every read here against the kernel's `makeInMemoryLeafStore(chain, { localised: true })` over the same writes, a dropped locale included.

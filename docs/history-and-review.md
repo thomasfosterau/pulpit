@@ -76,7 +76,7 @@ const chain = makeInMemoryLeafChain(comments); // or Leaf.chain(comments, { log 
 
 **What the backend adds.** effect-domain reads one instance's history at a time and never deletes, so `chain` takes a `Log` for the cross-node `versions` and for `purge`. Every operation is one transaction, and joins the caller's when one is open.
 
-A leaf made here has no locale level yet; writing one fails `InvalidContent`.
+**A type with `FieldRole.translatable` fields is localised.** Its `locales` are effect-domain's locale facets: the base locale's text is the type's own columns, and every other locale holds the translatable fields it has, its revision and its lineage ([`./Translation`](participation.md#translation)). The base stays the base while the node carries it as an original; otherwise the first original locale takes over. A write naming a field that isn't translatable, a tag that isn't canonical or an incomplete lineage fails `InvalidContent`. No translatable field may be named `derivedFrom`, `derivedFromRevision` or `derivation`: `make` throws.
 
 **Entry points:** `make`, `chain`. `./testing`'s `makeInMemoryLeafChain` is a leaf's chain in memory.
 

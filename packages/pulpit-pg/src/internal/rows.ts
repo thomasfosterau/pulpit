@@ -12,7 +12,15 @@
  * @since 0.0.0
  */
 
-import { and, asc, desc, isNotNull, sql, type AnyExpr } from "@thomasfosterau/effect-orm/Expr";
+import {
+  and,
+  asc,
+  desc,
+  isNotNull,
+  nullable,
+  sql,
+  type AnyExpr,
+} from "@thomasfosterau/effect-orm/Expr";
 import * as Table from "@thomasfosterau/effect-orm/Table";
 import { VersionTreeError } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import {
@@ -312,6 +320,42 @@ export const viewId = (leaf: string, view: Table.AnyTable): FilterColumn =>
     throw new VersionTreeError({ message: `pulpit-pg: leaf "${leaf}"'s view has no id column` });
   });
 
+/** The keyed column `OntologyTree` holds a translatable field's text in. */
+const translationField = (field: string): string => `${field}InLocale`;
+
+/** The columns an ontology's locale level keeps beside its text. */
+const FACET_COLUMNS = { base: "localeBase", revision: "localeRevision", lineage: "localeLineage" };
+
+/**
+ * A view's columns as a row reads them. A keyed view of `OntologyTree`'s
+ * holds the base locale's text under each field and a translation beside it:
+ * a row reads its own locale's text, or the base's for a field it lacks, and
+ * its lineage in the kernel's `lineageColumns`.
+ */
+const rowColumnsOf = (view: Table.AnyTable): FilterColumns => {
+  const columns = columnsOf(view);
+  const lineage = R.get(columns, FACET_COLUMNS.lineage);
+  if (Option.isNone(lineage) || !R.has(columns, FACET_COLUMNS.base)) return columns;
+  const translations = R.fromEntries(
+    Arr.getSomes(
+      Arr.map(R.toEntries(columns), ([field, base]) =>
+        Option.map(
+          R.get(columns, translationField(field)),
+          (own) => [field, sql`coalesce(${own}, ${base})`.as(base.schema)] as const,
+        ),
+      ),
+    ),
+  );
+  const helpers = [...R.values(FACET_COLUMNS), ...Arr.map(R.keys(translations), translationField)];
+  return {
+    ...R.filter(columns, (_, key) => !Arr.contains(helpers, key)),
+    ...translations,
+    derivedFrom: sql`${lineage.value}->>'source'`.as(nullable(Schema.String)),
+    derivedFromRevision: sql`(${lineage.value}->>'sourceRevision')::int`.as(nullable(Schema.Int)),
+    derivation: sql`${lineage.value}->>'method'`.as(nullable(Schema.String)),
+  };
+};
+
 /**
  * A view's columns plus the owner, LEFT JOINed in as `ownerId`, and
  * `extra` (computed or overriding columns): the selection a row source
@@ -323,7 +367,7 @@ export const ownedSelection = (
   view: Table.AnyTable,
   owners: NodeOwnerTable,
   extra: FilterColumns = {},
-): FilterColumns => ({ ...columnsOf(view), [OWNER_COLUMN]: owners.ownerId, ...extra });
+): FilterColumns => ({ ...rowColumnsOf(view), [OWNER_COLUMN]: owners.ownerId, ...extra });
 
 /**
  * A view's rows with the owner LEFT JOINed in, under `selection`, as a
@@ -494,7 +538,7 @@ export const storeOver = <I>(
  * @since 0.0.0
  */
 export const ownedKeys = (view: Table.AnyTable, extra: ReadonlyArray<string> = []) =>
-  HashSet.fromIterable([...R.keys(columnsOf(view)), OWNER_COLUMN, ...extra]);
+  HashSet.fromIterable([...R.keys(rowColumnsOf(view)), OWNER_COLUMN, ...extra]);
 
 /**
  * How a search branch ranks a source's rows for a query (docs/seams.md →
