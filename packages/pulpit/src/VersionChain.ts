@@ -200,6 +200,12 @@ export interface VersionSnapshot extends VersionChainEntry {
    * snapshot, or reports the version absent.
    */
   readonly locales?: LocaleStates;
+  /**
+   * How often each locale's text has changed, which `./Translation` reads
+   * staleness from; absent from a chain that doesn't count it, or a version
+   * with no locale.
+   */
+  readonly revisions?: Readonly<Record<string, number>>;
 }
 
 /**

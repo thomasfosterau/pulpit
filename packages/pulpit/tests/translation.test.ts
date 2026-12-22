@@ -1,20 +1,19 @@
 /**
  * Translation lineage, staleness and the sweep, over the
- * in-memory `VersionChain`.
+ * in-memory chain of a typed leaf.
  *
  * - Lineage reads fail closed: a malformed column set is an original locale.
  * - `pending` lists missing targets and stale derived locales, and nothing
  *   once the sweep has translated them; a shared-column edit, a dropped
- *   source or a tombstoned node lists nothing; an unreadable source version
- *   reads as stale.
+ *   source or a tombstoned node lists nothing.
  * - The sweep lands one write per node in `direct` mode, marked `machine`
  *   and attributed to the bot, and one proposal per node in `proposal` mode,
  *   skipping locales a pending bot proposal covers.
  * - A concurrent edit, a refused landing and a column that isn't plain text
  *   are conflict entries, never a failed page; the translator's own failure
  *   stops the page.
- * - Staleness follows the recorded source hash, and the source version only
- *   for a row with no hash.
+ * - Staleness follows the source's revision, so a chain that counts none
+ *   lists only what is missing.
  * - A document column goes through its own translator; the models that
  *   answered are named per locale.
  * - Paging is keyset on the candidates, with the limit clamped.
@@ -25,6 +24,7 @@
  */
 
 import { layer } from "@effect/vitest";
+import { Aggregate, Archive, FieldRole, Ontology, Type } from "@thomasfosterau/effect-domain";
 import * as Translator from "@thomasfosterau/effect-l10n/Translator";
 import { describe, expect, test } from "vite-plus/test";
 import * as Arr from "effect/Array";
@@ -33,14 +33,13 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { makeInMemoryVersionChain } from "../src/testing.ts";
+import * as Leaf from "../src/Leaf.ts";
+import { makeInMemoryLeafChain, makeInMemoryVersionChain } from "../src/testing.ts";
 import {
-  defaultLineageColumns,
   defineTranslation,
   humanLineageHook,
   lineageOf,
   lineagePatch,
-  sourceHashOf,
   stampHumanLineage,
   type ColumnTranslator,
   type TranslationCandidates,
@@ -69,7 +68,19 @@ const prefixing = Layer.succeed(Translator.Translator, {
   translate: ({ targetLocale, text }) => Effect.succeed({ text: `${targetLocale}:${text}`, agent }),
 });
 
-const helloHash = sourceHashOf(columns, { title: "Hello" });
+const Page = Type.make("pages", {
+  fields: {
+    slug: Schema.String,
+    title: FieldRole.translatable(Schema.optionalKey(Schema.String)),
+    body: FieldRole.translatable(Schema.optionalKey(Schema.Json)),
+    ...Archive.fields,
+  },
+});
+const Pages = Aggregate.forRoot(Page, {
+  partition: Aggregate.partition(Ontology.make([Page]), { roots: [Page] }),
+  id: Schema.String,
+  events: [],
+});
 
 /** Candidate nodes in ascending id order, keyset-paged. */
 const candidatesOf = (ids: () => ReadonlyArray<string>): TranslationCandidates<never, never> => ({
@@ -86,7 +97,7 @@ const candidatesOf = (ids: () => ReadonlyArray<string>): TranslationCandidates<n
 });
 
 const fixture = () => {
-  const port = makeInMemoryVersionChain("pages");
+  const port = makeInMemoryLeafChain(Leaf.make(Pages, Page));
   const ops = defineVersionChain("pages", port, {
     beforeAppendLocales: (event) => Effect.succeed(stampHumanLineage(declaration, event)),
   });
@@ -119,8 +130,6 @@ const fixture = () => {
   return { port, ops, ids, create, translation, direct, head };
 };
 
-const titledAt = (millis: number) => ({ title: DateTime.toDate(DateTime.makeUnsafe(millis)) });
-
 /** Translates a document's text, returning everything it was given. */
 const documentTranslator: ColumnTranslator<never, Translator.Translator> = ({
   id,
@@ -138,92 +147,28 @@ const documentTranslator: ColumnTranslator<never, Translator.Translator> = ({
     source: Schema.is(Schema.Json)(value) ? value : null,
   }));
 
+const fromEnglish = { source: "en", sourceRevision: 0 };
 const first = { after: Option.none<string>(), limit: 100 };
 
 describe("lineageOf (fails closed)", () => {
-  const lineage = {
-    derivedFrom: "en",
-    derivedFromVersion: "4",
-    derivedFromHash: "0a1b2c3d",
-    derivation: "machine",
-  };
-  const read = {
-    source: "en",
-    sourceVersion: 4n,
-    sourceHash: Option.some("0a1b2c3d"),
-    method: "machine",
-  };
-  test("reads a complete lineage, the version from a decimal string or a bigint", () => {
-    expect(lineageOf(defaultLineageColumns, lineage)).toEqual(Option.some(read));
-    expect(lineageOf(defaultLineageColumns, { ...lineage, derivedFromVersion: 4n })).toEqual(
-      Option.some(read),
-    );
-  });
+  const lineage = { derivedFrom: "en", derivedFromRevision: 4, derivation: "machine" };
 
-  test.each([{ hash: undefined }, { hash: null }, { hash: "XYZ" }, { hash: 7 }])(
-    "reads a source hash of $hash as none, and the rest of the lineage",
-    ({ hash }) => {
-      const { derivedFromHash: _, ...unhashed } = lineage;
-      const state = hash === undefined ? unhashed : { ...unhashed, derivedFromHash: hash };
-      expect(lineageOf(defaultLineageColumns, state)).toEqual(
-        Option.some({ ...read, sourceHash: Option.none() }),
-      );
-    },
-  );
+  test("reads back what lineagePatch writes", () => {
+    const read = { source: "en", sourceRevision: 4, method: "machine" } as const;
+    expect(lineagePatch(read)).toEqual(lineage);
+    expect(lineageOf({ title: "Bonjour", ...lineage })).toEqual(Option.some(read));
+  });
 
   test.each([
     { label: "no columns", state: {} },
     { label: "a non-string source", state: { ...lineage, derivedFrom: 3 } },
+    { label: "a source that is no language tag", state: { ...lineage, derivedFrom: "not a tag" } },
     { label: "an unknown method", state: { ...lineage, derivation: "robot" } },
-    { label: "a non-decimal version", state: { ...lineage, derivedFromVersion: "4.5" } },
-    { label: "a negative version", state: { ...lineage, derivedFromVersion: "-1" } },
-    { label: "a numeric version", state: { ...lineage, derivedFromVersion: 4 } },
+    { label: "no revision", state: { ...lineage, derivedFromRevision: null } },
+    { label: "a fractional revision", state: { ...lineage, derivedFromRevision: 4.5 } },
+    { label: "a negative revision", state: { ...lineage, derivedFromRevision: -1 } },
   ])("reads $label as an original locale", ({ state }) => {
-    expect(lineageOf(defaultLineageColumns, state)).toEqual(Option.none());
-  });
-
-  test("lineagePatch writes the version as a decimal string, valid JSON", () => {
-    const patch = lineagePatch(defaultLineageColumns, {
-      source: "en",
-      sourceVersion: 12n,
-      sourceHash: Option.none(),
-      method: "machine",
-    });
-    expect(patch).toEqual({
-      derivedFrom: "en",
-      derivedFromVersion: "12",
-      derivedFromHash: null,
-      derivation: "machine",
-    });
-    expect(Schema.is(Schema.Json)(patch)).toBe(true);
-  });
-});
-
-describe("sourceHashOf", () => {
-  // Stored in rows: a change to these is a change to every recorded hash.
-  test("hashes the canonical JSON of the listed columns, whatever their order", () => {
-    const state = { body: { type: "doc", n: 2 }, title: "Hello", at: 5n };
-    const hash = sourceHashOf(["title", "body", "at"], state);
-    expect(hash).toBe("fd22232d");
-    expect(sourceHashOf(["at", "body", "title"], { ...state, slug: "x" })).toBe(hash);
-    expect(helloHash).toBe("3e9f611b");
-  });
-
-  test("tells a changed, emptied or moved text apart, and a null from nothing never", () => {
-    const hashes = [
-      sourceHashOf(columns, { title: "Hello" }),
-      sourceHashOf(columns, { title: "hello" }),
-      sourceHashOf(columns, { title: "" }),
-      sourceHashOf(columns, { body: "Hello" }),
-      sourceHashOf(columns, {}),
-    ];
-    expect(Arr.dedupe(hashes)).toHaveLength(hashes.length);
-    expect(sourceHashOf(columns, { title: null })).toBe(sourceHashOf(columns, {}));
-  });
-
-  test("hashes a date by its instant", () => {
-    expect(sourceHashOf(columns, titledAt(0))).toBe(sourceHashOf(columns, titledAt(0)));
-    expect(sourceHashOf(columns, titledAt(0))).not.toBe(sourceHashOf(columns, titledAt(1)));
+    expect(lineageOf(state)).toEqual(Option.none());
   });
 });
 
@@ -274,8 +219,7 @@ layer(prefixing)("translation", (it) => {
             title: "fr:Hello",
             body: "fr:World",
             derivedFrom: "en",
-            derivedFromVersion: "0",
-            derivedFromHash: sourceHashOf(columns, { title: "Hello", body: "World" }),
+            derivedFromRevision: 0,
             derivation: "machine",
           });
           expect(Arr.map(port.rows(), (row) => row.actorId)).toEqual([Option.none(), BOT]);
@@ -307,7 +251,7 @@ layer(prefixing)("translation", (it) => {
           yield* translation.sweep(first);
           const after = yield* head("n-1");
           expect(after.locales?.["de"]?.["title"]).toBe("de:Hi");
-          expect(after.locales?.["de"]?.["derivedFromVersion"]).toBe("2");
+          expect(after.locales?.["de"]?.["derivedFromRevision"]).toBe(1);
           expect((yield* translation.pending(first)).pairs).toEqual([]);
         }),
     );
@@ -323,77 +267,33 @@ layer(prefixing)("translation", (it) => {
       }),
     );
 
-    it.effect("follows the hash where there is one, not the version recorded beside it", () =>
+    it.effect("lists only what is missing over a chain that counts no revisions", () =>
       Effect.gen(function* () {
-        const { create, direct } = fixture();
-        const derived = { derivedFrom: "en", derivedFromVersion: "99", derivation: "human" };
-        yield* create("n-1", {
-          en: { title: "Hello" },
-          fr: { title: "Bonjour", ...derived, derivedFromHash: helloHash },
-          de: { title: "Hallo", ...derived, derivedFromHash: "00000000" },
-        });
-        const pending = yield* direct().pending(first);
-        expect(Arr.map(pending.pairs, ({ locale }) => locale)).toEqual(["de"]);
-      }),
-    );
-
-    it.effect("is current again once the source text returns to what was translated", () =>
-      Effect.gen(function* () {
-        const { create, direct, ops } = fixture();
-        yield* create("n-1", { en: { title: "Hello" } });
-        const translation = direct();
-        yield* translation.sweep(first);
-        const retitle = (title: string) =>
-          ops.update({ id: "n-1", patch: {}, locales: { en: { title } }, actorId: Option.none() });
-        yield* retitle("Hi");
-        expect((yield* translation.pending(first)).pairs).toHaveLength(2);
-        yield* retitle("Hello");
-        expect((yield* translation.pending(first)).pairs).toEqual([]);
-      }),
-    );
-
-    it.effect("compares a row with no hash against its source version", () =>
-      Effect.gen(function* () {
-        const { create, direct, ops } = fixture();
-        yield* create("n-1", {
-          en: { title: "Hello" },
-          fr: {
-            title: "Bonjour",
-            derivedFrom: "en",
-            derivedFromVersion: "0",
-            derivation: "machine",
+        const port = makeInMemoryVersionChain("pages");
+        yield* port.create({
+          id: Option.some("n-1"),
+          state: {},
+          locales: {
+            en: { title: "Hello" },
+            fr: { title: "Bonjour", ...lineagePatch({ ...fromEnglish, method: "machine" }) },
           },
-          de: { title: "Hallo" },
+          actorId: Option.none(),
         });
-        const translation = direct();
-        expect((yield* translation.pending(first)).pairs).toEqual([]);
-        yield* ops.update({
+        yield* port.update({
           id: "n-1",
           patch: {},
           locales: { en: { title: "Hi" } },
           actorId: Option.none(),
         });
-        const pending = yield* translation.pending(first);
-        expect(Arr.map(pending.pairs, ({ locale }) => locale)).toEqual(["fr"]);
-      }),
-    );
-
-    it.effect("reads an unreadable source version as stale", () =>
-      Effect.gen(function* () {
-        const { create, direct } = fixture();
-        yield* create("n-1", {
-          en: { title: "Hello" },
-          fr: {
-            title: "Bonjour",
-            derivedFrom: "en",
-            derivedFromVersion: "99",
-            derivation: "machine",
-          },
-          de: { title: "Hallo" },
+        const translation = defineTranslation({
+          ...declaration,
+          chain: port,
+          candidates: candidatesOf(() => ["n-1"]),
+          landing: { kind: "direct", update: port.update, actorId: BOT },
         });
-        const pending = yield* direct().pending(first);
+        const pending = yield* translation.pending(first);
         expect(Arr.map(pending.pairs, ({ locale, reason }) => ({ locale, reason }))).toEqual([
-          { locale: "fr", reason: "stale" },
+          { locale: "de", reason: "missing" },
         ]);
       }),
     );
@@ -411,9 +311,7 @@ layer(prefixing)("translation", (it) => {
         yield* create("orphan", {
           fr: {
             title: "Bonjour",
-            derivedFrom: "en",
-            derivedFromVersion: "0",
-            derivation: "machine",
+            ...lineagePatch({ ...fromEnglish, method: "machine" }),
           },
         });
         expect((yield* direct().pending(first)).pairs).toEqual([]);
@@ -619,8 +517,7 @@ layer(prefixing)("translation", (it) => {
                 de: {
                   title: "de:Hello",
                   derivedFrom: "en",
-                  derivedFromVersion: "0",
-                  derivedFromHash: helloHash,
+                  derivedFromRevision: 0,
                   derivation: "machine",
                 },
               },
@@ -699,8 +596,7 @@ layer(prefixing)("translation", (it) => {
         expect(after.locales?.["fr"]).toEqual({
           title: "Salut",
           derivedFrom: "en",
-          derivedFromVersion: "0",
-          derivedFromHash: helloHash,
+          derivedFromRevision: 0,
           derivation: "human",
         });
         yield* ops.update({
@@ -722,7 +618,7 @@ layer(prefixing)("translation", (it) => {
       changeNote: Option.none(),
       minor: false,
       locales: {
-        fr: { title: "Bonjour", derivedFrom: "en", derivedFromVersion: "0", derivation: "machine" },
+        fr: { title: "Bonjour", ...lineagePatch({ ...fromEnglish, method: "machine" }) },
         en: { title: "Hello" },
       },
     });
@@ -731,6 +627,13 @@ layer(prefixing)("translation", (it) => {
       {
         label: "an edit setting lineage is left as given",
         patch: { fr: { title: "X", derivation: "machine" } },
+        same: true,
+      },
+      {
+        label: "an edit dropping lineage is left as given",
+        patch: {
+          fr: { title: "X", derivedFrom: null, derivedFromRevision: null, derivation: null },
+        },
         same: true,
       },
       {
