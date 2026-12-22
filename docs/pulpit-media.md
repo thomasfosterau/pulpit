@@ -39,7 +39,7 @@ const serve = renditions.serve({ contentHash, width: 500, accept }).pipe(
 `imageExtractor` reads the upload's own bytes and never fails.
 
 - **The kind comes from the bytes.** A file that only claims to be an image is `other`. Audio and video effect-media can't identify keep the kind the client claimed. The stored `mediaType` is still the client's, so don't serve an original inline on the strength of it.
-- **`width` and `height` are the displayed size**, turned by the EXIF orientation, as an `<img>`'s attributes need. BMP, JPEG XL, SVG and TIFF give none. AVIF and HEIF turn an image with a property of the container's, which effect-media applies when decoding but doesn't report, so a file that has one gives no size.
+- **`width` and `height` are the displayed size**, turned by the EXIF orientation, or by the rotation an AVIF or HEIF file carries, as an `<img>`'s attributes need. BMP, JPEG XL, SVG and TIFF give none.
 - **`exif`** is the capture time (with its offset when the camera wrote one), the camera, the lens, the orientation and the location. `defineMediaUploads` drops the location unless `keepLocation` is set.
 
 `withoutLocation(files)` removes the location from the bytes themselves, before they are hashed and stored: the EXIF GPS directory, and the XMP and IPTC location. It doesn't re-encode the image, and it keeps the rest of the metadata, since the orientation is needed to show the photo upright.

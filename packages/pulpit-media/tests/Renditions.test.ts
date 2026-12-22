@@ -11,7 +11,7 @@ import * as WasmNode from "@thomasfosterau/effect-media-wasm/WasmNode";
 import * as Encoded from "@thomasfosterau/effect-media/Encoded";
 import * as Exif from "@thomasfosterau/effect-media/Exif";
 import * as Limits from "@thomasfosterau/effect-media/Limits";
-import { sha256Hex } from "@thomasfosterau/pulpit/Blobs";
+import { blobKey, sha256Hex } from "@thomasfosterau/pulpit/Blobs";
 import { defineRenditions, type RenditionPolicy } from "@thomasfosterau/pulpit/Media";
 import type { LeafRow } from "@thomasfosterau/pulpit/Subtype";
 import { makeInMemoryMediaReferences } from "@thomasfosterau/pulpit/testing";
@@ -20,7 +20,7 @@ import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import { expect } from "vite-plus/test";
 import { imageRenditions } from "../src/Renditions.ts";
-import { imageLeaf, photo } from "./fixtures/images.ts";
+import { imageLeaf, photo, turnedAvif } from "./fixtures/images.ts";
 
 const fileOf = ({ contentHash, bytesPending }: LeafRow) =>
   P.isString(contentHash)
@@ -74,6 +74,24 @@ layer(WasmNode.layer)("imageRenditions", (it) => {
       const { renditions, contentHash } = yield* setup({ widths: [640], formats: ["image/jpeg"] });
       const { rendition } = yield* renditions.serve({ contentHash, width: 640 });
       expect(Encoded.dimensions(rendition)).toMatchObject(Option.some({ width: 30, height: 40 }));
+    }),
+  );
+
+  it.effect("turns an AVIF upright once, whatever its EXIF repeats", () =>
+    Effect.gen(function* () {
+      const bytes = yield* turnedAvif;
+      const { blobs } = imageLeaf();
+      const contentHash = yield* sha256Hex(bytes);
+      yield* blobs.put(blobKey(contentHash), bytes, {
+        byteSize: bytes.length,
+        mediaType: "image/avif",
+      });
+      const rendition = yield* imageRenditions({ blobs }).render({
+        contentHash,
+        width: 640,
+        format: "image/png",
+      });
+      expect(Encoded.dimensions(rendition)).toMatchObject(Option.some({ width: 64, height: 32 }));
     }),
   );
 
