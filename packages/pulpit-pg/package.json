@@ -43,6 +43,7 @@
     "./Erasure": "./src/Erasure.ts",
     "./ExternalIds": "./src/ExternalIds.ts",
     "./Filter": "./src/Filter.ts",
+    "./Leaf": "./src/Leaf.ts",
     "./LeafStore": "./src/LeafStore.ts",
     "./Proposals": "./src/Proposals.ts",
     "./Publication": "./src/Publication.ts",
@@ -91,6 +92,10 @@
       "./Filter": {
         "types": "./dist/Filter.d.ts",
         "default": "./dist/Filter.js"
+      },
+      "./Leaf": {
+        "types": "./dist/Leaf.d.ts",
+        "default": "./dist/Leaf.js"
       },
       "./LeafStore": {
         "types": "./dist/LeafStore.d.ts",

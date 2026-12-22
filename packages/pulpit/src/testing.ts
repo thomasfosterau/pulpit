@@ -332,8 +332,8 @@ const entryOf = (row: VersionRow): VersionChainEntry => ({
   minor: row.minor,
 });
 
-/** A raw change and the chain dates derived from its node's history. */
-const changeOf = (row: VersionRow, siblings: ReadonlyArray<VersionRow>): VersionChange => {
+/** A listed version and the chain dates derived from its node's history. */
+const logRowOf = (row: VersionRow, siblings: ReadonlyArray<VersionRow>): Leaf.LogRow => {
   const createdAt = Option.getOrElse(
     Option.map(
       Arr.findFirst(siblings, (candidate) => candidate.version === 0n),
@@ -344,20 +344,15 @@ const changeOf = (row: VersionRow, siblings: ReadonlyArray<VersionRow>): Version
   const substantive = Arr.last(
     Arr.filter(siblings, (candidate) => candidate.version <= row.version && !candidate.minor),
   );
-  const change = {
+  return {
     ...entryOf(row),
     id: row.id,
     type: row.type,
-    state: row.state,
     createdAt,
     modifiedAt: Option.getOrElse(
       Option.map(substantive, (candidate) => candidate.timestamp),
       () => row.timestamp,
     ),
-  };
-  return {
-    ...change,
-    ...(row.locales === undefined ? undefined : { locales: row.locales }),
   };
 };
 
@@ -546,7 +541,7 @@ export const makeInMemoryLeafChain = <
       );
       const page = matching.slice(0, limit + 1);
       return {
-        rows: page.slice(0, limit).map((row) => changeOf(row, rowsOf(row.id))),
+        rows: page.slice(0, limit).map((row) => logRowOf(row, rowsOf(row.id))),
         more: Arr.length(page) > limit,
       };
     });
@@ -590,7 +585,7 @@ export const makeInMemoryLeafChain = <
     getVersion: (id, version) => run(chain.getVersion(id, version)),
     history: (id, limit) => run(chain.history(id, limit)),
     head: (id) => run(chain.head(id)),
-    versions,
+    versions: (request) => run(chain.versions(request)),
     purge,
     rows: () => log,
     dropState: (id, version) => {
@@ -657,6 +652,8 @@ export interface ConformanceChain<E, R> {
 export interface ConformanceHarness<E, R> {
   /** The leaf's wire type: every error the chain raises must name it. */
   readonly type: string;
+  /** `false` for a leaf with no locale level, whose chain refuses `locales`. Default: `true`. */
+  readonly localised?: boolean;
   /** A fresh, empty chain for one case (a new in-memory chain; a truncated table). */
   readonly make: () => Promise<ConformanceChain<E, R>>;
   /** Run one of the chain's effects to its exit (providing its transaction, for a database). */
@@ -1206,7 +1203,7 @@ export const versionChainConformance = <E, R>(
       });
     });
 
-    describe("locales — the keyed level", () => {
+    const localeCases = () => {
       // A translated column is never a shared one (a tree rejects a key both
       // levels of one path declare), so the locale level writes `heading`.
       it("a version carries its locale level: set, drop (null) and carry forward, restored together", async () => {
@@ -1227,14 +1224,17 @@ export const versionChainConformance = <E, R>(
             actorId: ACTOR,
           }),
         );
-        expect(localesOf(await value(chain.getVersion(ID, 1n)))).toEqual({ en: { heading: "Hi" } });
+        expect(localesOf(await value(chain.getVersion(ID, 1n)))).toEqual({
+          en: { heading: "Hi" },
+        });
         await value(chain.restoreVersion(ID, 0n, ACTOR));
         expect(localesOf(await value(chain.getVersion(ID, 2n)))).toEqual({
           en: { heading: "Hello" },
           fr: { heading: "Salut" },
         });
       });
-    });
+    };
+    if (harness.localised ?? true) describe("locales — the keyed level", localeCases);
 
     describe("purge — the erasure's whole-chain delete", () => {
       it("deletes the node's whole chain and nothing else; an unknown id is a no-op", async () => {

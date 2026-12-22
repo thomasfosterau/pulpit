@@ -102,11 +102,14 @@ const versionOf = (leaf: string, row: MetadataRow): MetadataVersion => ({
  * @since 0.0.0
  */
 export const versionMetadataReader = <I>(config: {
+  /** The wire type its rows name. */
   readonly type: string;
+  /** The leaf's level in the tree. */
+  readonly level: string;
   readonly tables: AnyTables;
   readonly client: ClientKey<I>;
 }): ChainMetadataReader<I> => {
-  const { type, tables, client } = config;
+  const { type, level, tables, client } = config;
   const identity = tables.root.identity;
   const version = tables.root.version;
   const identityId = columnOf(identity, "id");
@@ -117,7 +120,8 @@ export const versionMetadataReader = <I>(config: {
   const timestamp = columnOf(version, "timestamp");
   const orderTimestamp = sql`date_trunc('milliseconds', ${timestamp})`.as(Schema.Date);
   const columns = Table.getColumns(version);
-  const changeNote = R.get(columns, "changeNote");
+  // An application's own column, or the one `OntologyTree` declares.
+  const changeNote = Option.orElse(R.get(columns, "changeNote"), () => R.get(columns, "note"));
   const minor = R.get(columns, "minor");
 
   const selection = (db: Parameters<typeof loose>[0]) => {
@@ -180,7 +184,7 @@ export const versionMetadataReader = <I>(config: {
       .select(selection(db))
       .from(version)
       .innerJoin(identity, eq(identityId, id))
-      .where(and(eq(identityType, type), ...predicates));
+      .where(and(eq(identityType, level), ...predicates));
     return ordered
       ? query.orderBy(desc(orderTimestamp), asc(id), desc(number)).limit(limit)
       : query.limit(limit);

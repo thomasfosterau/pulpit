@@ -27,6 +27,7 @@ import { makeReportTable } from "@thomasfosterau/pulpit-pg/Reports";
 import { makeRelationshipTable } from "@thomasfosterau/pulpit-pg/Social";
 import { tableRelation, type FilterRelations } from "@thomasfosterau/pulpit-pg/Filter";
 import * as Schema from "effect/Schema";
+import * as Typed from "./typed.ts";
 
 /** A `timestamp with time zone` decoded as a `Date`, as the kernel reads one. */
 const timestamptz = () => Column.custom("timestamp with time zone", Schema.Date);
@@ -216,8 +217,8 @@ const raceSwitch = schema.triggerFunction(
 END`,
   { dependsOn: [race] },
 );
-const raceOn = (table: Table.AnyTable) =>
-  Trigger.make(`${Table.getName(table)}_race`, {
+const raceOn = (table: Table.AnyTable, prefix = "") =>
+  Trigger.make(`${prefix}${Table.getName(table)}_race`, {
     table,
     timing: "BEFORE",
     events: ["INSERT"],
@@ -231,6 +232,7 @@ export const fixtureDatabase = Database.make(
   // `digest`, which the document tables' generated hash reads.
   Extensions.pgcrypto,
   VersionTree.group(tables, views),
+  Typed.group,
   VersionTree.group(plainTables, plainViews),
   plainOwnersFamily,
   pathsFamily,
@@ -254,6 +256,8 @@ export const fixtureDatabase = Database.make(
   raceSwitch,
   raceOn(tables.root.identity),
   raceOn(tables.root.version),
+  raceOn(Typed.stored.tables.root.identity, "typed_"),
+  raceOn(Typed.stored.tables.root.version, "typed_"),
 );
 
 /** The suites' database client. */

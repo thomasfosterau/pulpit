@@ -175,12 +175,13 @@ export default defineConfig({
       // harness") that `@effect/vitest`'s `it.effect` can't stand in for:
       // vitest's global setup, which runs before any test; the suites'
       // database fixture, which boots PGlite once per worker and hands
-      // vitest's Promise hooks their runners; and the database run of the
+      // vitest's Promise hooks their runners; and the database runs of the
       // kernel's `versionChainConformance`, whose harness takes Promises.
       {
         files: [
           "packages/pulpit-pg/tests/integration/global-setup.ts",
           "packages/pulpit-pg/tests/fixtures/database.ts",
+          "packages/pulpit-pg/tests/database/leaf.test.ts",
           "packages/pulpit-pg/tests/database/version-chain.test.ts",
         ],
         rules: {

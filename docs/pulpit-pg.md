@@ -7,6 +7,7 @@ The module guide for [`@thomasfosterau/pulpit-pg`](../packages/pulpit-pg/README.
 Each module's state, and what comes next:
 
 - **Landed:** the `VersionChain` port over effect-orm-domain's `VersionChain` ([`./VersionChain`](#versionchain)), passing the kernel's `versionChainConformance` against PostgreSQL; the `LeafStore` over the tree's leaf views and the owner table ([`./LeafStore`](#leafstore)), with the `ListFilter` → SQL renderer and the list order ([`./Filter`](#filter)), checked row by row against the kernel's in-memory store on PostgreSQL.
+- **Landed:** leaves declared as effect-domain types ([`./Leaf`](#leaf)), their chain passing the same `versionChainConformance` against PostgreSQL.
 - **Landed:** the live pointer, `PublicationStore` / `LiveView` and the gated store, over the tree's pointer level ([`./Publication`](#publication)), checked against the kernel's in-memory publication on PostgreSQL.
 - **Landed:** the content-addressed `DocumentStore` ([`./Documents`](#documents)), its hashes checked against the kernel's `canonicalText` on PostgreSQL.
 - **Landed:** the localised `LeafStore` over a tree's keyed views ([`./LeafStore`](#localised-leaves)), checked against the kernel's localised in-memory store on PostgreSQL.
@@ -144,6 +145,36 @@ What each port does, over the leaf's tables:
 No operation opens a transaction: each requires the application's client, the kernel's `R`, and runs on its open transaction, so the caller's `db.transaction` is the boundary (and rolls back a `VersionConflict`'s aborted transaction).
 
 **Entry points:** `makeVersionChains`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
+
+## `./Leaf`
+
+A leaf declared as an effect-domain type (the kernel's [`Leaf.make`](history-and-review.md)) is stored by effect-orm-domain: `OntologyTree.make` derives its tables from the type, and `InstanceRepository.layer` is its aggregate's `Repository` and `History`. This module adds what is Pulpit's own.
+
+```ts
+const stored = OntologyTree.make(Posts, { tables: { schema: content } });
+const views = VersionTree.views(stored.tree, stored.tables, { schema: content });
+
+const posts = Leaf.make(Posts, Post);
+const chain = Leaf.chain(posts, {
+  log: makeLeafLog({ type: posts.type, ...stored, client: Db }),
+});
+const leaves = makeLeafStore({ type: posts.type, ...stored, views, owners, client: Db });
+
+// What the chain requires, over the application's database layer.
+const ContentLive = Layer.mergeAll(
+  SqlTransaction.layer,
+  SqlOutbox.layer(),
+  InstanceRepository.layer(Posts, { ...stored, client: Db }),
+);
+```
+
+- **`makeLeafLog({ type, tables, leaves?, client })`** is the chain's `Log`. `versions` lists the root version rows of the leaf's nodes, newest first. `purge` is the one identity-row delete, scoped to the leaf, that cascades through its chain.
+- **`makeLeafStore({ type, ...stored, views, owners, relations?, client })`**, in [`./LeafStore`](#leafstore), is the leaf's `LeafStore`: `makeLeafStores` for the one type, found by name because an `OntologyTree`'s leaves are named at run time. A type with no view throws a `VersionTreeError` at module load.
+- **Leaves can share an aggregate.** `InstanceRepository.layer` takes the application's aggregate, once, however many leaves `Leaf.make` makes of its types. Each leaf's log and store see only its own nodes.
+- **Leave `Audit.createdAt` out of a leaf's type.** The version tables already date every version, and the views expose the first one as `createdAt`, so `VersionTree.views` refuses a type that declares its own.
+- **A field with a default needs its column named.** `Column.fromSchema` can't infer one through a decoding default, so pass it in `OntologyTree.make`'s `columns`.
+
+The database suite runs the kernel's `versionChainConformance` through `InstanceRepository`, and checks that leaves sharing an aggregate never read, list or purge each other's nodes.
 
 ## `./LeafStore`
 

@@ -33,6 +33,7 @@ import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import type { FilterRelations } from "./Filter.ts";
 import type * as Client from "./internal/client.ts";
+import { levelOf } from "./internal/level.ts";
 import * as Owners from "./internal/owners.ts";
 import { leafRows, localisedStoreOver, ownedKeys, relating, storeOver } from "./internal/rows.ts";
 
@@ -216,4 +217,45 @@ export const makeLeafStores = <S, Leaf extends string, I>(config: {
   };
 
   return R.map(config.views.leaves, (view, leaf) => storeOf(leaf, view));
+};
+
+/**
+ * The kernel's `LeafStore` over the current-version view of the leaf whose
+ * type is `type`: `makeLeafStores`' for that one leaf, by its type's name.
+ *
+ * `views` is `VersionTree.views` of `OntologyTree.make`'s tree and tables.
+ * Such a view has the chain's own `createdAt`, so the ontology leaves
+ * effect-domain's `Audit.createdAt` out: the views would take one key from
+ * two sources, which `VersionTree.views` refuses.
+ *
+ * Throws `VersionTreeError` at module load when the type has no view, or as
+ * `makeLeafStores` does.
+ *
+ * @since 0.5.0
+ */
+export const makeLeafStore = <S, I>(config: {
+  readonly type: string;
+  readonly tree: Tree<S>;
+  readonly tables: AnyTables;
+  /** Each type's level, by the type's name. */
+  readonly leaves?: Readonly<Record<string, string>>;
+  readonly views: {
+    readonly leaves: Readonly<Record<string, Table.AnyTable>>;
+    readonly keyed?: Readonly<Record<string, Table.AnyTable>>;
+  };
+  readonly owners: NodeOwnerTable;
+  readonly relations?: FilterRelations;
+  readonly client: ClientKey<I>;
+}): LeafStore<LeafRow, StoreError, I> => {
+  const { type, leaves, views, ...rest } = config;
+  const level = levelOf(type, leaves);
+  const stores = makeLeafStores({
+    ...rest,
+    views: { ...views, leaves: R.filter(views.leaves, (_, name) => name === level) },
+  });
+  return Option.getOrElse(R.get(stores, level), () => {
+    throw new VersionTreeError({
+      message: `makeLeafStore: type "${type}" has no view: its level would be "${level}"`,
+    });
+  });
 };
