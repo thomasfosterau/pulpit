@@ -42,7 +42,7 @@ Every module is a namespace on the root export (`import { Content, Registry } fr
 
 | Subpath | Contents |
 | --- | --- |
-| `.` | Every module below as a namespace (`Content`, `Editorial`, `Registry`, `VersionChain`, `Leaf`, `Traits`, `Filter`, `Subtype`, `Publication`, `Documents`, `Edges`, `Proposals`, `Blobs`, `Paths`, `Pages`, `Moderation`, `WorkingCopy`, `Comments`, `Purge`, `Search`, `Budgets`, `Reactions`, `Cache`, `Collections`, `Links`, `Social`, `Discovery`, `ReferenceImport`, `Notifications`). |
+| `.` | Every module below as a namespace (`Content`, `Editorial`, `Registry`, `VersionChain`, `Leaf`, `Traits`, `Filter`, `Subtype`, `Publication`, `Documents`, `Edges`, `Proposals`, `Blobs`, `BlobMaintenance`, `Paths`, `Pages`, `Moderation`, `WorkingCopy`, `Comments`, `Purge`, `Search`, `Budgets`, `Reactions`, `Cache`, `Collections`, `Links`, `Social`, `Discovery`, `ReferenceImport`, `Notifications`). |
 | **Content model** |  |
 | [`./Content`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/content-model.md#content) | The Content-axis field spreads (`visibility`, `draft`, timestamps, the tombstone), `ownerRef`, the base `content` resource. |
 | [`./Editorial`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/content-model.md#editorial) | Per-leaf status, confidence and importance vocabularies, their versioned resource fields and validation, and their Discovery metadata projection. |
@@ -62,6 +62,7 @@ Every module is a namespace on the root export (`import { Content, Registry } fr
 | [`./Cache`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/read-model.md#cache) | The reference resource cache (`makeResourceCache` over a `VersionedKv` seam): the kernel's compare-on-set `ResourceCacheSeam` with a read-through `get`, serveability checked on write and read, decode-or-evict and a TTL backstop. |
 | **Structure and routing** |  |
 | [`./Edges`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/structure.md#edges) | `defineEdgeOps`, the edge operations factory over an `EdgeStore` seam: relations between nodes, readable only when every end is, with declared cardinality limits. |
+| [`./BlobMaintenance`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/media.md#blobmaintenance) | Scheduled byte-store checks: finish or report pending uploads, find missing or altered bytes, find bytes nothing references. |
 | [`./Paths`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/structure.md#paths) | Routable content: `routable`, a leaf's path claims tied to its chain over a `PathStore` seam, the aliases a path change leaves behind, and the gated `resolve`. |
 | [`./Pages`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/structure.md#pages) | The page recipe: `resolveLocalised`, a routable, localised leaf's one resolution read (a path and a locale to the node in the best locale it carries, a redirect from an alias, or not-found), and its `localeFallbacks` order. |
 | [`./Collections`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/structure.md#collections) | Ordered collections (`defineCollection` over a `CollectionStore` seam): positioned members of a parent node, with the order kept beside the chain (the default) or versioned with the parent. |

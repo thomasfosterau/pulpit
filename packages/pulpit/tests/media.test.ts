@@ -25,12 +25,14 @@ import { describe, expect } from "vite-plus/test";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
-import { defineFileWrites, sha256Hex, type Upload } from "../src/Blobs.ts";
+import { blobKey, defineFileWrites, eraseBytes, sha256Hex, type Upload } from "../src/Blobs.ts";
 import {
+  cachedRenditions,
   defineAlbum,
   defineMediaUploads,
   defineRenditions,
@@ -378,7 +380,7 @@ const renditions = () => {
         Effect.sync(() => {
           const key = `${contentHash.slice(0, 8)}@${width}.${format}`;
           rendered.push(key);
-          return key;
+          return { rendition: key, size: Option.none() };
         }),
     },
   });
@@ -414,7 +416,7 @@ describe("defineRenditions", () => {
         const { image, serve, rendered } = renditions();
         const { contentHash } = yield* image("public", "public");
         expect(yield* serve(anonymous, contentHash)).toEqual({
-          width: 640,
+          size: Option.none(),
           format: "image/webp",
           rendition: `${contentHash.slice(0, 8)}@640.image/webp`,
         });
@@ -583,10 +585,120 @@ describe("defineRenditions", () => {
         policy,
         references: makeInMemoryMediaReferences(),
         leaves: [],
-        transform: { render: () => Effect.void },
+        transform: { render: () => Effect.succeed({ rendition: "", size: Option.none() }) },
       }),
     ).toThrow(MediaDeclarationError);
   });
+});
+
+const sizeOf = () => Option.some({ width: 300, height: 200 });
+
+/** A cache over a transform that counts its renders, for one stored original. */
+const cache = () =>
+  Effect.gen(function* () {
+    const blobs = makeInMemoryBlobStore();
+    const original = bytesOf("original");
+    const contentHash = yield* sha256Hex(original);
+    const head = { byteSize: original.length, mediaType: "image/jpeg" };
+    yield* blobs.put(blobKey(contentHash), original, head);
+    const rendered: Array<string> = [];
+    const cached = (options: {
+      readonly version?: string;
+      readonly during?: Effect.Effect<void>;
+    }) =>
+      cachedRenditions({
+        blobs,
+        version: options.version ?? "v1",
+        sizeOf,
+        transform: {
+          render: ({ width, format }) =>
+            Effect.gen(function* () {
+              yield* options.during ?? Effect.void;
+              rendered.push(`${width} ${format}`);
+              const rendition = { bytes: bytesOf(`${width} ${format}`), mediaType: format };
+              return { rendition, size: sizeOf() };
+            }),
+        },
+      });
+    return { blobs, contentHash, rendered, cached };
+  });
+
+describe("cachedRenditions", () => {
+  it.effect("renders each width, format and version once, answering the same from the cache", () =>
+    Effect.gen(function* () {
+      const { contentHash, rendered, cached } = yield* cache();
+      const request = { contentHash, width: 640, format: "image/webp" };
+      const first = yield* cached({}).render(request);
+      expect(yield* cached({}).render(request)).toEqual(first);
+      expect(rendered).toEqual(["640 image/webp"]);
+      yield* cached({}).render({ ...request, width: 320 });
+      yield* cached({}).render({ ...request, format: "image/jpeg" });
+      yield* cached({ version: "v2" }).render(request);
+      expect(rendered).toHaveLength(4);
+    }),
+  );
+
+  it.effect("a rendition finished after its original was erased is not kept", () =>
+    Effect.gen(function* () {
+      const { blobs, contentHash, cached } = yield* cache();
+      const during = Effect.orDie(eraseBytes(blobs, contentHash));
+      yield* cached({ during }).render({ contentHash, width: 640, format: "image/webp" });
+      expect(HashMap.size(blobs.objects())).toBe(0);
+    }),
+  );
+
+  it.effect("a store that can't keep a rendition still serves it", () =>
+    Effect.gen(function* () {
+      const { blobs, contentHash, rendered, cached } = yield* cache();
+      const request = { contentHash, width: 640, format: "image/webp" };
+      blobs.failNextPut();
+      expect((yield* cached({}).render(request)).rendition.mediaType).toBe("image/webp");
+      yield* cached({}).render(request);
+      expect(rendered).toHaveLength(2);
+    }),
+  );
+
+  it.effect("throws for a version that would change the key's shape", () =>
+    Effect.gen(function* () {
+      const { cached } = yield* cache();
+      expect(() => cached({ version: "../v1" })).toThrow(MediaDeclarationError);
+    }),
+  );
+});
+
+describe("the bucket of a small original", () => {
+  it.effect.each([
+    { original: 300, requested: 1280, bucket: 320 },
+    { original: 320, requested: 1280, bucket: 320 },
+    { original: 321, requested: 1280, bucket: 640 },
+    { original: 4000, requested: 1280, bucket: 1280 },
+    { original: 4000, requested: 100, bucket: 320 },
+    { original: null, requested: 1280, bucket: 1280 },
+  ])("$original wide, asked for $requested → $bucket", ({ original, requested, bucket }) =>
+    Effect.gen(function* () {
+      const contentHash = "a".repeat(64);
+      const node = { type: "images", id: "i-1" };
+      const ops = defineRenditions({
+        policy: { widths: [320, 640, 1280], formats: ["image/jpeg"] },
+        references: makeInMemoryMediaReferences(),
+        leaves: [
+          {
+            ops: {
+              type: "images",
+              getMany: () => Effect.succeed(HashMap.make([node.id, contentHash])),
+            },
+            fileOf: (hash) =>
+              Option.some({ contentHash: hash, bytesPending: false, width: original }),
+          },
+        ],
+        transform: {
+          render: ({ width }) => Effect.succeed({ rendition: width, size: Option.none() }),
+        },
+      });
+      const served = yield* ops.serve({ contentHash, width: requested, node });
+      expect(served.rendition).toBe(bucket);
+    }),
+  );
 });
 
 // ── Albums ────────────────────────────────────────────────────────────

@@ -49,6 +49,7 @@
     "./Edges": "./src/Edges.ts",
     "./Proposals": "./src/Proposals.ts",
     "./Blobs": "./src/Blobs.ts",
+    "./BlobMaintenance": "./src/BlobMaintenance.ts",
     "./Paths": "./src/Paths.ts",
     "./Pages": "./src/Pages.ts",
     "./Media": "./src/Media.ts",
@@ -133,6 +134,10 @@
       "./Blobs": {
         "types": "./dist/Blobs.d.ts",
         "default": "./dist/Blobs.js"
+      },
+      "./BlobMaintenance": {
+        "types": "./dist/BlobMaintenance.d.ts",
+        "default": "./dist/BlobMaintenance.js"
       },
       "./Paths": {
         "types": "./dist/Paths.d.ts",

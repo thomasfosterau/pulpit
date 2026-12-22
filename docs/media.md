@@ -1,6 +1,6 @@
 # Media
 
-File and media leaves over a content-addressed byte store (`./Blobs`), and the media library over it (`./Media`).
+File and media leaves over a content-addressed byte store (`./Blobs`), its upkeep (`./BlobMaintenance`), and the media library over it (`./Media`).
 
 ## `./Blobs`
 
@@ -48,12 +48,32 @@ fileUrl(row, r2); // none while the row's bytesPending is anything but false, an
   - `begin` runs no gate: decide who may upload, and how much, before calling it.
   - A media pipeline needs the bytes to read their metadata or strip a location. Give it `read(staged)` as its `upload`.
   - To skip an upload of bytes already stored, ask `./Media`'s `renditions.readable(hash)`, which answers only for bytes the viewer can already read.
-- **Nothing garbage-collects bytes.** They stay for as long as any version references them; purge is the one removal path, and `BlobStore.delete` is there for it.
+- **Nothing garbage-collects bytes.** They stay for as long as any version references them; purge is the one removal path. `eraseBytes(blobs, hash)` is what it deletes a hash with, cached renditions included, and how to retry what a purge left in `bytesLeft`.
 - **Usage is an edge family.** "Where is this file used" is answered by `./Edges`, using `fileUsageEnds({ user, file })` as a family's ends, so `EDGE-001` hides every use whose content the viewer can't read. Maintaining the edges is the referencing leaf's job, or an after hook's. Key the edge table uniquely on `(user_id, file_id)` and declare `onConflict: "ignore"`.
 - **The writes bypass `subtypeHandlers`.** They go through the leaf's operations, so its gates, preconditions and before hooks apply, but not the handlers' cache write-through and after hooks.
 - **Stays in the app:** the adapters, image transforms, EXIF extraction and video streaming.
 
 **Entry points:** `defineFileWrites` for the commit-ordered writes, `fileUrl` for a version's URL, `fileResourceFields` for the attribute spread, `defineDirectUploads` for uploads sent straight to storage, and the `BlobStore` and `BlobStaging` seams ([Seams](seams.md#seams)). Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
+
+## `./BlobMaintenance`
+
+Scheduled checks over the byte store. Each does one page and returns `next`, the `after` of the next one, so a host can run it from a cron job or a workflow and resume it. They report; none deletes bytes.
+
+```ts
+import * as Option from "effect/Option";
+import { checkBytes, findUnreferenced, sweepPending } from "@thomasfosterau/pulpit/BlobMaintenance";
+
+const page = { after: Option.none(), limit: 100 };
+sweepPending({ files, pending }, { ...page, before: anHourAgo }); // { confirmed, missing, skipped, next }
+checkBytes({ references, blobs: r2 }, { ...page, read: true }); // { checked, missing, altered, next }
+findUnreferenced({ blobs: r2, store: purgeStore }, page); // { unreferenced, next }
+```
+
+- **`sweepPending`** finds versions left `bytesPending` by a failed byte write. It confirms those whose bytes have arrived and reports the rest as `missing`, for the file to be uploaded again. Set `before` well past the longest upload. Bind `files` with a service account that may update every node: a sweep that isn't allowed to write fails rather than skipping everything.
+- **`checkBytes`** reports referenced bytes that are missing from the store or no longer match their hash. By default it relies on the store's own checksum, which costs one lookup each. `read: true` downloads and hashes every object, one at a time.
+- **`findUnreferenced`** lists the store and reports the hashes that no version references, an original's or a rendition's. Pass each to `eraseBytes` once you have decided it should go.
+
+**Entry points:** the three functions, over the `PendingFiles` and `ReferencedHashes` seams ([Seams](seams.md#seams)), `BlobStore.list` and `PurgeStore`.
 
 ## `./Media`
 
@@ -63,7 +83,12 @@ The media library, after gardeneria's media and album operations and website's i
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { defineFileWrites } from "@thomasfosterau/pulpit/Blobs";
-import { defineAlbum, defineMediaUploads, defineRenditions } from "@thomasfosterau/pulpit/Media";
+import {
+  cachedRenditions,
+  defineAlbum,
+  defineMediaUploads,
+  defineRenditions,
+} from "@thomasfosterau/pulpit/Media";
 
 const media = defineMediaUploads({
   files: defineFileWrites({ leaf: imageOps, blobs: r2, transact, identify: identifyMediaType }),
@@ -74,7 +99,12 @@ const renditions = defineRenditions({
   policy: { widths: [320, 640, 1280, 2560], formats: ["image/avif", "image/webp", "image/jpeg"] },
   references: imageReferences, // which nodes reference a content hash
   leaves: [{ ops: imageOps, fileOf: (image) => Option.some(image.attributes) }],
-  transform: cloudflareImages, // the app's RenditionTransform
+  transform: cachedRenditions({
+    transform: imageRenditions({ blobs: r2 }), // from @thomasfosterau/pulpit-media, or the app's own
+    blobs: r2, // the store the originals are in, which purge is given too
+    version: "v1",
+    sizeOf: imageSize, // from @thomasfosterau/pulpit-media
+  }),
 });
 const album = defineAlbum({
   type: "album-items",
@@ -90,12 +120,12 @@ const program = Effect.gen(function* () {
     upload: { bytes, mediaType: "image/jpeg", filename: "fern.jpg" },
   });
   // GET /images/:id/:hash?w=500 with Accept: image/avif,image/webp,*/*
-  const { width, format, rendition } = yield* renditions.serve({
+  const { size, format, rendition } = yield* renditions.serve({
     contentHash: written.contentHash,
     node: { type: "images", id: written.id }, // where the reader found it
     width: 500,
     accept: request.headers.accept,
-  }); // width 640, format image/avif; RenditionNotFound (404) for bytes the viewer can't reach
+  }); // at most 640 wide, format image/avif; RenditionNotFound (404) for bytes the viewer can't reach
   yield* album.append(albumId, written.id);
   return rendition;
 });
@@ -112,12 +142,13 @@ const program = Effect.gen(function* () {
 
      Put the node in the image's URL and pass it as `node`. It is checked first, through the same gate, which is one read in the common case. Without it the index is read a page at a time, up to 10,000 nodes, so a reader could be refused a public image whose bytes many private nodes also hold.
 
-  2. **The width** is `renditionWidth(widths, requested)`: the smallest declared width at or above the request, capped at the largest, and the smallest for a non-positive or missing width. Only declared widths are ever rendered, so a client can't fill a cache with arbitrary sizes.
+  2. **The width** is `renditionWidth(widths, requested)`: the smallest declared width at or above the request, capped at the largest, and the smallest for a non-positive or missing width. Only declared widths are ever rendered, so a client can't fill a cache with arbitrary sizes. When `fileOf` gives the original's `width`, buckets wider than the original are served as the first that already fits it.
   3. **The format** is `renditionFormat(formats, accept)`: the family's format the `Accept` header weights highest (each by its most specific matching range; ties go to the family's order), the first format with no header, and the last (the baseline, such as `image/jpeg`) when the header accepts none, rather than a 406 an `<img>` can't act on. Vary the response on `Accept`.
-  4. **The transform** (`RenditionTransform.render({ contentHash, width, format })`) is called only once the gate has passed.
+  4. **The transform** (`RenditionTransform.render({ contentHash, width, format })`) is called only once the gate has passed. It returns `{ rendition, size }`, and `serve` passes on that `size`: the rendition's real width and height, or none when the transform can't tell.
+  5. **The cache** (`cachedRenditions`) wraps a transform and keeps what it renders in the byte store, under `renditions/<hash>/<version>/`. The gate still runs on every request. A purge given the same store deletes a hash's renditions with the original, and a rendition still being made when its original is erased is not kept. Change `version` whenever the transform would produce something different; renditions under the old one stay until their original is purged. It needs a store with `list`.
 
   A policy with no widths or formats, widths that aren't strictly ascending positive integers, or a repeated or empty format throws `MediaDeclarationError` when declared. A rendition served to a signed-in viewer may be one an anonymous reader can't have: let a shared cache hold it only when the anonymous gate passes too (`CACHE-AUTH-005`).
 
 - **Albums.** `defineAlbum({ type, parent, media, store, mode? })` is `./Collections`' `defineCollection` with its members drawn from the declared media leaves: each id is looked up through every media leaf's own `getMany`, and a member reads as `{ type, resource }`. A node of any other leaf is one the album can't find (`append` fails `NodeNotFound`, confirming nothing), and a member the viewer can't read is omitted from `list` and its total. Declaring a leaf twice throws `MediaDeclarationError`.
 
-**Entry points:** `mediaResourceFields`, `defineMediaUploads`, `defineRenditions` and `defineAlbum`, with the `MetadataExtractor`, `RenditionTransform` and `MediaReferences` seams ([Seams](seams.md#seams)). Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
+**Entry points:** `mediaResourceFields`, `defineMediaUploads`, `defineRenditions`, `cachedRenditions` and `defineAlbum`, with the `MetadataExtractor`, `RenditionTransform` and `MediaReferences` seams ([Seams](seams.md#seams)). Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).

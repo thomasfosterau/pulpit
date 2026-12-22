@@ -18,8 +18,12 @@ The leaf, the byte store and the references index are the application's.
 
 ```ts
 import { defineFileWrites } from "@thomasfosterau/pulpit/Blobs";
-import { defineMediaUploads, defineRenditions } from "@thomasfosterau/pulpit/Media";
-import { imageRenditions } from "@thomasfosterau/pulpit-media/Renditions";
+import {
+  cachedRenditions,
+  defineMediaUploads,
+  defineRenditions,
+} from "@thomasfosterau/pulpit/Media";
+import { imageRenditions, imageSize } from "@thomasfosterau/pulpit-media/Renditions";
 import {
   identifyMediaType,
   imageExtractor,
@@ -37,7 +41,12 @@ const renditions = defineRenditions({
   policy: { widths: [320, 640, 1280], formats: ["image/webp", "image/jpeg"] },
   references,
   leaves: [{ ops: imageOps, fileOf }],
-  transform: imageRenditions({ blobs }), // serve() then needs an ImageBackend
+  transform: cachedRenditions({
+    transform: imageRenditions({ blobs }), // serve() then needs an ImageBackend
+    blobs,
+    version: "v1",
+    sizeOf: imageSize,
+  }),
 });
 ```
 
@@ -49,7 +58,7 @@ Every module is a namespace on the root export (`import { Uploads } from "@thoma
 | --- | --- |
 | `.` | Every module below as a namespace (`Uploads`, `Renditions`). |
 | [`./Uploads`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-media.md#uploads) | `imageExtractor`, the `MetadataExtractor` over an upload's bytes, `identifyMediaType` for the type a file is stored under, and `withoutLocation`, file writes that remove the location from them. |
-| [`./Renditions`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-media.md#renditions) | `imageRenditions`, the `RenditionTransform` over an effect-media backend. |
+| [`./Renditions`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-media.md#renditions) | `imageRenditions`, the `RenditionTransform` over an effect-media backend, and `imageSize`, which reads a rendition's size for the kernel's cache. |
 
 ## License
 

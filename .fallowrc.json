@@ -15,6 +15,7 @@
     "packages/pulpit/src/WorkingCopy.ts",
     "packages/pulpit/src/Comments.ts",
     "packages/pulpit/src/Purge.ts",
+    "packages/pulpit/src/BlobMaintenance.ts",
     "packages/pulpit/src/Erasure.ts",
     "packages/pulpit/src/Search.ts",
     "packages/pulpit/src/Budgets.ts",

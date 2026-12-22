@@ -9,14 +9,19 @@
  * @since 0.1.0
  */
 
-import type { EncodedImage } from "@thomasfosterau/effect-media/Encoded";
+import * as Encoded from "@thomasfosterau/effect-media/Encoded";
 import * as Image from "@thomasfosterau/effect-media/Image";
 import type { ImageBackend } from "@thomasfosterau/effect-media/ImageBackend";
 import { UnsupportedFormat } from "@thomasfosterau/effect-media/MediaError";
 import * as MediaType from "@thomasfosterau/effect-media/MediaType";
 import * as Transform from "@thomasfosterau/effect-media/Transform";
 import { blobKey, type BlobStore } from "@thomasfosterau/pulpit/Blobs";
-import { RenditionNotFound, type RenditionTransform } from "@thomasfosterau/pulpit/Media";
+import {
+  RenditionNotFound,
+  type RenditionImage,
+  type RenditionSize,
+  type RenditionTransform,
+} from "@thomasfosterau/pulpit/Media";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -33,6 +38,21 @@ export interface ImageRenditionOptions<E, R> {
 }
 
 /**
+ * A rendition's size, read from its own header without decoding it: the
+ * `sizeOf` of the kernel's `cachedRenditions`. None for a format effect-media
+ * reads no size from (BMP, JPEG XL, TIFF).
+ *
+ * @since 0.5.0
+ */
+export const imageSize = ({ bytes, mediaType }: RenditionImage): Option.Option<RenditionSize> =>
+  Option.flatMap(MediaType.parse(mediaType), (parsed) =>
+    Option.map(
+      Encoded.dimensions(new Encoded.EncodedImage({ bytes, mediaType: parsed })),
+      ({ width, height }) => ({ width, height }),
+    ),
+  );
+
+/**
  * The kernel's `RenditionTransform` over effect-media: reads the original
  * from the blob store, turns it upright, scales it down to the width (an
  * image already narrower keeps its size) and encodes it. The result holds
@@ -44,8 +64,8 @@ export interface ImageRenditionOptions<E, R> {
  * image format, and with effect-media's own errors otherwise:
  * `ResourceLimitExceeded` for an original over its `Limits`.
  *
- * Each call decodes the whole original, so cache what it returns under the
- * hash, width and format, which never change meaning.
+ * Each call decodes the whole original, so wrap it in the kernel's
+ * `cachedRenditions`, with {@link imageSize} as its `sizeOf`.
  *
  * @example
  * ```ts
@@ -69,14 +89,18 @@ export interface ImageRenditionOptions<E, R> {
  */
 export const imageRenditions = <E, R>(
   options: ImageRenditionOptions<E, R>,
-): RenditionTransform<EncodedImage, E | RenditionNotFound | Image.ImageError, R | ImageBackend> => {
+): RenditionTransform<
+  Encoded.EncodedImage,
+  E | RenditionNotFound | Image.ImageError,
+  R | ImageBackend
+> => {
   const encoding = options.quality === undefined ? {} : { quality: options.quality };
 
   const render = Effect.fn("renditions.render")(function* ({
     contentHash,
     width,
     format,
-  }: Parameters<RenditionTransform<EncodedImage, E, R>["render"]>[0]) {
+  }: Parameters<RenditionTransform<Encoded.EncodedImage, E, R>["render"]>[0]) {
     const target = Option.flatMap(MediaType.parse(format), MediaType.toImageFormat);
     if (Option.isNone(target)) {
       return yield* new UnsupportedFormat({
@@ -87,11 +111,12 @@ export const imageRenditions = <E, R>(
     }
     const original = yield* options.blobs.get(blobKey(contentHash));
     if (Option.isNone(original)) return yield* new RenditionNotFound({ contentHash });
-    return yield* Image.process(
+    const rendition = yield* Image.process(
       original.value,
       [Transform.autoOrient(), Transform.resize({ width, withoutEnlargement: true })],
       { ...encoding, format: target.value },
     );
+    return { rendition, size: imageSize(rendition) };
   });
 
   return { render };

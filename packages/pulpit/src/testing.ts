@@ -79,6 +79,7 @@ import {
   type BlobHead,
   type BlobStaging,
   type BlobStore,
+  type ListableBlobStore,
   type ContentHash,
 } from "./Blobs.ts";
 import type { Contribution, ContributionReview, ContributionStore } from "./Contributions.ts";
@@ -133,6 +134,7 @@ import type {
   PreferenceStore,
 } from "./Notifications.ts";
 
+import type { PendingFiles, ReferencedHashes } from "./BlobMaintenance.ts";
 import type { MediaReferences, NodeRef } from "./Media.ts";
 import type { ExternalIdLink, ExternalIdStore } from "./ReferenceImport.ts";
 import type { Relationship, RelationshipKey, SocialStore } from "./Social.ts";
@@ -2171,7 +2173,7 @@ export interface InMemoryBlob {
  *
  * @since 0.1.0
  */
-export interface InMemoryBlobStore extends BlobStore<InMemoryBlobFailure, never> {
+export interface InMemoryBlobStore extends ListableBlobStore<InMemoryBlobFailure, never> {
   /** Every stored object by key. */
   readonly objects: () => HashMap.HashMap<string, InMemoryBlob>;
   /** Simulate an outage: the next `put` fails with {@link InMemoryBlobFailure}. */
@@ -2213,6 +2215,14 @@ export const makeInMemoryBlobStore = (): InMemoryBlobStore => {
         objects = HashMap.remove(objects, key);
       }),
     publicUrl: (key) => Option.some(`memory://${key}`),
+    list: (prefix, { after, limit }) =>
+      Effect.sync(() => {
+        const keys = Arr.filter(
+          Arr.sort(HashMap.keys(objects), Order.String),
+          (key) => key.startsWith(prefix) && Option.getOrElse(after, () => "") < key,
+        );
+        return Arr.take(keys, Math.max(0, limit));
+      }),
     objects: () => objects,
     failNextPut: () => {
       failing = true;
@@ -2282,6 +2292,66 @@ export const makeInMemoryBlobStaging = (
         revision: `r${received}`,
       });
     },
+  };
+};
+
+/** A chain's file columns, for a row that has them. */
+const fileOfRow = (row: VersionRow) =>
+  Option.map(Option.filter(Option.some(row.state["contentHash"]), P.isString), (contentHash) => ({
+    id: row.id,
+    version: row.version,
+    contentHash,
+    bytesPending: row.state["bytesPending"] !== false,
+  }));
+
+/**
+ * In-memory `PendingFiles` and `ReferencedHashes` (docs/seams.md) over file
+ * leaves' chains. In memory only; not for production.
+ *
+ * @since 0.5.0
+ */
+export const makeInMemoryFileIndex = (
+  chains: ReadonlyArray<InMemoryVersionChain>,
+): PendingFiles<never, never> & ReferencedHashes<never, never> => {
+  const rows = () => Arr.flatMap(chains, (chain) => chain.rows());
+  return {
+    pending: ({ before, after, limit }) =>
+      Effect.sync(() => {
+        const all = rows();
+        const heads = Arr.filter(
+          all,
+          (row) =>
+            row.action !== "delete" &&
+            row.timestamp < before &&
+            !Arr.some(all, (other) => other.id === row.id && other.version > row.version),
+        );
+        const pending = Arr.filter(
+          Arr.getSomes(Arr.map(heads, fileOfRow)),
+          (file) => file.bytesPending && Option.getOrElse(after, () => "") < file.id,
+        );
+        return Arr.map(
+          Arr.take(
+            Arr.sortWith(pending, ({ id }) => id, Order.String),
+            limit,
+          ),
+          ({ id, version, contentHash }) => ({ id, version, contentHash }),
+        );
+      }),
+    referenced: ({ after, limit }) =>
+      Effect.sync(() => {
+        const confirmed = Arr.filter(
+          Arr.getSomes(Arr.map(rows(), fileOfRow)),
+          (file) => !file.bytesPending,
+        );
+        const hashes = Arr.sort(
+          Arr.dedupe(Arr.map(confirmed, ({ contentHash }) => contentHash)),
+          Order.String,
+        );
+        return Arr.take(
+          Arr.filter(hashes, (hash) => Option.getOrElse(after, () => "") < hash),
+          limit,
+        );
+      }),
   };
 };
 

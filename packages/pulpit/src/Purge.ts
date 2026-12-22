@@ -29,7 +29,8 @@
  *   `transact`, the caller's write boundary, and the blob store is told only
  *   once it has returned. A failed byte delete never fails the purge, which
  *   has committed: the report lists the bytes left behind
- *   ({@link PurgeReport.bytesLeft}) for a retry through `BlobStore.delete`.
+ *   ({@link PurgeReport.bytesLeft}) for a retry through `eraseBytes`. The
+ *   renditions cached beside an original (`./Media`) go with it.
  * - **A dedicated rung.** `purge` runs at the rung the definition's
  *   `canPurge` names, checked before anything is read, so a caller below it
  *   learns nothing about any id (`Unauthorized` / `Forbidden` for every id
@@ -139,7 +140,7 @@ export interface PurgeReport {
   /**
    * Unreferenced bytes still in the blob store: their delete failed after
    * the commit, or the definition has no blob store. Delete each with
-   * `BlobStore.delete(blobKey(hash))`; nothing references them any more.
+   * `./Blobs`' `eraseBytes`; nothing references them any more.
    */
   readonly bytesLeft: ReadonlyArray<ContentHash>;
 }

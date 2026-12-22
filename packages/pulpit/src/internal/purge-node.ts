@@ -12,7 +12,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
-import { blobKey, type ContentHash } from "../Blobs.ts";
+import { eraseBytes, type ContentHash } from "../Blobs.ts";
 import type { CacheEvictionFailed } from "../Cache.ts";
 import type { PurgeDefinition, PurgeReport } from "../Purge.ts";
 import { NodeNotFound } from "../VersionChain.ts";
@@ -48,11 +48,11 @@ export const purgeNode =
       return { head: head.value.version, documents, freed };
     });
 
-    /** Delete one blob's bytes after the commit: whether they are gone. */
+    /** Delete one blob's bytes, and their renditions, after the commit: whether they are gone. */
     const deleteBytes = (hash: ContentHash) =>
       definition.blobs === undefined
         ? Effect.succeed(false)
-        : Effect.exit(definition.blobs.delete(blobKey(hash))).pipe(
+        : Effect.exit(eraseBytes(definition.blobs, hash)).pipe(
             Effect.tap((exit) =>
               Exit.isFailure(exit)
                 ? Effect.logWarning(`${type}: bytes ${hash} left after purge`, exit.cause)

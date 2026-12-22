@@ -51,14 +51,16 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import {
+  blobKey,
   ContentHash,
+  renditionPrefix,
   type FileWrite,
   type FileWriteOps,
+  type ListableBlobStore,
   type ReplaceInput,
   type Upload,
 } from "./Blobs.ts";
@@ -518,6 +520,13 @@ export interface MediaReferences<E, R> {
 export interface MediaFile {
   readonly contentHash: string;
   readonly bytesPending: boolean;
+  /**
+   * The original's displayed width, as {@link mediaResourceFields} carries
+   * it. Given, every wider bucket is served as the first that already fits
+   * the whole original, so a small image is rendered once and not once per
+   * bucket.
+   */
+  readonly width?: (typeof mediaResourceFields)["width"]["Type"];
 }
 
 /**
@@ -532,9 +541,30 @@ export interface MediaLeaf<Resource, E, R> {
 }
 
 /**
- * The transform seam the application fills: render `key`'s bytes at
- * `width` in `format`, returning whatever its transport serves (a URL, a
- * response, bytes). It applies no policy; it is called only once the gate
+ * An image's width and height, in pixels.
+ *
+ * @since 0.5.0
+ */
+export interface RenditionSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * What a transform rendered, and its real size: none when the transform
+ * can't tell (it answers with a URL).
+ *
+ * @since 0.5.0
+ */
+export interface Rendered<A> {
+  readonly rendition: A;
+  readonly size: Option.Option<RenditionSize>;
+}
+
+/**
+ * The transform seam the application fills: render the original's bytes no
+ * wider than `width` in `format`, returning whatever its transport serves (a
+ * URL, a response, bytes) and its size. It applies no policy; it is called only once the gate
  * has passed.
  *
  * @since 0.2.0
@@ -544,7 +574,7 @@ export interface RenditionTransform<A, E, R> {
     readonly contentHash: ContentHash;
     readonly width: number;
     readonly format: string;
-  }) => Effect.Effect<A, E, R>;
+  }) => Effect.Effect<Rendered<A>, E, R>;
 }
 
 /**
@@ -592,15 +622,12 @@ export interface RenditionOps<A, E, R, TE = E, TR = R> {
   /**
    * The rendition at the request's width bucket and negotiated format,
    * through the transform, once the gate has passed; {@link RenditionNotFound}
-   * otherwise (`SEC-AUTH-ENUM-001`).
+   * otherwise (`SEC-AUTH-ENUM-001`). `size` is the rendition's own, which is
+   * smaller than the bucket for an original narrower than it.
    */
   readonly serve: (
     request: RenditionRequest,
-  ) => Effect.Effect<
-    { readonly width: number; readonly format: string; readonly rendition: A },
-    RenditionNotFound | E | TE,
-    R | TR
-  >;
+  ) => Effect.Effect<Rendered<A> & { readonly format: string }, RenditionNotFound | E | TE, R | TR>;
 }
 
 const isContentHash = Schema.is(ContentHash);
@@ -629,7 +656,7 @@ export const defineRenditions = <Resource, A, E, R, TE = E, TR = R>(definition: 
   const policy = checkPolicy(definition.policy);
   const { references, leaves, transform } = definition;
 
-  /** Whether the viewer can read one of `refs`, and it points at these bytes, confirmed. */
+  /** The file a node of `refs` the viewer can read points these bytes at, confirmed. */
   const opens = Effect.fnUntraced(function* (
     contentHash: ContentHash,
     refs: ReadonlyArray<NodeRef>,
@@ -643,51 +670,153 @@ export const defineRenditions = <Resource, A, E, R, TE = E, TR = R>(definition: 
       );
       return Arr.isReadonlyArrayNonEmpty(ids)
         ? Effect.map(leaf.ops.getMany(ids), (found) =>
-            Arr.some(Arr.fromIterable(HashMap.values(found)), (resource) =>
-              Option.exists(
-                leaf.fileOf(resource),
-                (file) => file.contentHash === contentHash && !file.bytesPending,
-              ),
+            Arr.findFirst(
+              Arr.getSomes(Arr.map(Arr.fromIterable(HashMap.values(found)), leaf.fileOf)),
+              (file) => file.contentHash === contentHash && !file.bytesPending,
             ),
           )
-        : Effect.succeed(false);
+        : Effect.succeedNone;
     });
-    return Arr.some(yield* Effect.all(checks, { concurrency: "unbounded" }), P.isTruthy);
+    return Option.firstSomeOf(yield* Effect.all(checks, { concurrency: "unbounded" }));
   });
 
-  /** Whether a node in the index's next `pages` pages after `after` opens these bytes. */
+  /** {@link opens} over the index's next `pages` pages after `after`. */
   const anyOpens = (
     contentHash: ContentHash,
     after: Option.Option<NodeRef>,
     pages: number,
-  ): Effect.Effect<boolean, E, R> =>
+  ): Effect.Effect<Option.Option<MediaFile>, E, R> =>
     Effect.gen(function* () {
       const refs = yield* references.referencing(contentHash, { after, limit: MAX_PAGE_LIMIT });
-      if (yield* opens(contentHash, refs)) return true;
-      if (pages === 1 || refs.length < MAX_PAGE_LIMIT) return false;
+      const file = yield* opens(contentHash, refs);
+      if (Option.isSome(file) || pages === 1 || refs.length < MAX_PAGE_LIMIT) return file;
       return yield* anyOpens(contentHash, Arr.last(refs), pages - 1);
     });
+
+  /** The gate: the readable file with these bytes, or none. */
+  const gate = Effect.fnUntraced(function* (contentHash: ContentHash, found: FoundOn) {
+    const named = found.node === undefined ? [] : [found.node];
+    const file = yield* opens(contentHash, named);
+    return Option.isSome(file)
+      ? file
+      : yield* anyOpens(contentHash, Option.none(), MAX_REFERENCE_PAGES);
+  });
 
   const readable = Effect.fn("renditions.readable")(function* (
     contentHash: string,
     found?: FoundOn,
   ) {
-    if (!isContentHash(contentHash)) return false;
-    if (found?.node !== undefined && (yield* opens(contentHash, [found.node]))) return true;
-    return yield* anyOpens(contentHash, Option.none(), MAX_REFERENCE_PAGES);
+    return isContentHash(contentHash) && Option.isSome(yield* gate(contentHash, found ?? {}));
   });
 
   const serve = Effect.fn("renditions.serve")(function* (request: RenditionRequest) {
-    if (!isContentHash(request.contentHash) || !(yield* readable(request.contentHash, request))) {
-      return yield* new RenditionNotFound({ contentHash: request.contentHash });
-    }
-    const width = renditionWidth(policy.widths, request.width);
+    const { contentHash } = request;
+    if (!isContentHash(contentHash)) return yield* new RenditionNotFound({ contentHash });
+    const file = yield* gate(contentHash, request);
+    if (Option.isNone(file)) return yield* new RenditionNotFound({ contentHash });
+    const original = Option.filter(Option.fromNullishOr(file.value.width), (width) => width > 0);
+    const width = Math.min(
+      renditionWidth(policy.widths, request.width),
+      Option.match(original, {
+        onNone: () => Infinity,
+        onSome: (value) => renditionWidth(policy.widths, value),
+      }),
+    );
     const format = renditionFormat(policy.formats, request.accept);
-    const rendition = yield* transform.render({ contentHash: request.contentHash, width, format });
-    return { width, format, rendition };
+    const rendered = yield* transform.render({ contentHash, width, format });
+    return { ...rendered, format };
   });
 
   return { readable, serve };
+};
+
+// ── The rendition cache ───────────────────────────────────────────────
+
+/**
+ * A rendition as bytes and their media type, which is what can be cached.
+ *
+ * @since 0.5.0
+ */
+export interface RenditionImage {
+  readonly bytes: Uint8Array;
+  readonly mediaType: string;
+}
+
+/**
+ * What {@link cachedRenditions} wraps, and where it keeps the results.
+ *
+ * @since 0.5.0
+ */
+export interface RenditionCacheDefinition<A extends RenditionImage, E, R, EB, RB> {
+  /** The transform to run on a miss. Its bytes must be in the format asked for. */
+  readonly transform: RenditionTransform<A, E, R>;
+  /** The store the originals are in, and the one purge is given: purge deletes both together. */
+  readonly blobs: ListableBlobStore<EB, RB>;
+  /**
+   * Names what the transform does, such as `"q80"`. Change it with the
+   * quality, the backend or the steps, and every rendition is made anew. It
+   * is part of a key: letters, digits, `.`, `_` and `-` only.
+   */
+  readonly version: string;
+  /** The size of a cached image, read from its bytes. */
+  readonly sizeOf: (image: RenditionImage) => Option.Option<RenditionSize>;
+}
+
+/**
+ * A `RenditionTransform` that keeps what it renders in the byte store, so
+ * the original is decoded once per width and format. It sits behind
+ * {@link defineRenditions}' gate, which still runs on every request.
+ *
+ * A purge given the same store deletes a hash's renditions with it. A store
+ * failure never fails the request: the rendition is made again. Throws
+ * {@link MediaDeclarationError} for a `version` that can't be part of a key.
+ *
+ * @since 0.5.0
+ */
+export const cachedRenditions = <A extends RenditionImage, E, R, EB, RB>(
+  definition: RenditionCacheDefinition<A, E, R, EB, RB>,
+): RenditionTransform<RenditionImage, E, R | RB> => {
+  const { transform, blobs, version, sizeOf } = definition;
+  if (!/^[\w.-]+$/.test(version)) {
+    throw new MediaDeclarationError({ message: `rendition cache version "${version}"` });
+  }
+
+  /** Run a step against the store, answering `otherwise` when the store fails. */
+  const orElse = <B>(step: Effect.Effect<B, EB, RB>, otherwise: B) =>
+    step.pipe(
+      Effect.catch((error) =>
+        Effect.as(Effect.logWarning("rendition cache: the byte store failed", error), otherwise),
+      ),
+    );
+
+  /** Keep a rendition, unless its original was erased while it was being made. */
+  const keep = Effect.fnUntraced(function* (
+    contentHash: ContentHash,
+    key: string,
+    { bytes, mediaType }: RenditionImage,
+  ) {
+    yield* orElse(blobs.put(key, bytes, { byteSize: bytes.byteLength, mediaType }), undefined);
+    const original = yield* orElse(blobs.head(blobKey(contentHash)), Option.none());
+    if (Option.isNone(original)) yield* orElse(blobs.delete(key), undefined);
+  });
+
+  const render = Effect.fn("renditions.cached")(function* (
+    request: Parameters<RenditionTransform<A, E, R>["render"]>[0],
+  ) {
+    const { contentHash, width, format } = request;
+    const name = `${version}/${width}.${format.replaceAll(/[^\w.-]/g, "-")}`;
+    const key = `${renditionPrefix(contentHash)}${name}`;
+    const cached = yield* orElse(blobs.get(key), Option.none());
+    if (Option.isSome(cached)) {
+      const rendition: RenditionImage = { bytes: cached.value, mediaType: format };
+      return { rendition, size: sizeOf(rendition) };
+    }
+    const rendered: Rendered<RenditionImage> = yield* transform.render(request);
+    yield* keep(contentHash, key, rendered.rendition);
+    return rendered;
+  });
+
+  return { render };
 };
 
 // ── Albums ────────────────────────────────────────────────────────────
