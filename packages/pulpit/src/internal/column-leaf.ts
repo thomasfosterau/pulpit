@@ -53,5 +53,6 @@ export const columnLeaf = (type: string) =>
     contentOf: Option.some<ColumnState>,
     isArchived: ({ isArchived }: ColumnState) => isArchived,
     archived: (state: ColumnState) => ({ ...state, isArchived: true }),
-    build: (content) => Effect.succeed({ ...content, isArchived: false }),
+    build: ({ state, locales, stable }) =>
+      Effect.succeed({ state, locales, stable, isArchived: false }),
   });

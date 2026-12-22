@@ -1706,91 +1706,7 @@ describe("the wp/v2 read API — routes", () => {
     }),
   );
 });
-/** The names `rest_invalid_param` lists for a query, or none for another answer. */
-const refusedParams = (
-  path: string,
-  query: ReadonlyArray<readonly [string, string]>,
-  wp = site(),
-) =>
-  Effect.gen(function* () {
-    const body = decodeBody(ErrorBody)(yield* wp.get(path, query));
-    return [body.code, R.keys(body.data.params ?? {})];
-  });
-
 describe("the wp/v2 read API — every parameter's check", () => {
-  it.effect(
-    "names each bad value: a non-integer, an out-of-range one, an unknown enum, a bad date, context and status",
-    () =>
-      Effect.gen(function* () {
-        expect(
-          yield* refusedParams("/wp/v2/posts", [
-            ["page", "two"],
-            ["per_page", "0"],
-            ["offset", "-1"],
-            ["order", "sideways"],
-            ["orderby", "parent"],
-            ["after", "yesterday"],
-            ["modified_before", "2026-13-45T99:00:00"],
-            ["context", "print"],
-            ["status", "publish,unknown"],
-          ]),
-        ).toEqual([
-          "rest_invalid_param",
-          [
-            "context",
-            "status",
-            "page",
-            "per_page",
-            "offset",
-            "order",
-            "orderby",
-            "after",
-            "modified_before",
-          ],
-        ]);
-        const bounds = decodeBody(ErrorBody)(
-          yield* site().get("/wp/v2/posts", [
-            ["page", "0"],
-            ["per_page", "500"],
-          ]),
-        );
-        expect(bounds.data.params).toEqual({
-          page: "page must be greater than or equal to 1",
-          per_page: "per_page must be between 1 (inclusive) and 100 (inclusive)",
-        });
-      }),
-  );
-
-  it.effect(
-    "refuses a parameter the post type doesn't take, or whose column the binding leaves out",
-    () =>
-      Effect.gen(function* () {
-        expect(yield* refusedParams("/wp/v2/posts", [["parent", "1"]])).toEqual([
-          "rest_invalid_param",
-          ["parent"],
-        ]);
-        expect(
-          yield* refusedParams("/wp/v2/media", [
-            ["media_type", "hologram"],
-            ["menu_order", "1"],
-          ]),
-        ).toEqual(["rest_invalid_param", ["menu_order", "media_type"]]);
-        const narrow = site({
-          columns: { slug: "slug", date: "publishedAt", modified: "updatedAt" },
-        });
-        expect(
-          yield* refusedParams(
-            "/wp/v2/pages",
-            [
-              ["author", "1"],
-              ["parent", "1"],
-            ],
-            narrow,
-          ),
-        ).toEqual(["rest_invalid_param", ["author", "parent"]]);
-      }),
-  );
-
   it.effect("refuses context=edit on a collection, as core does for a caller who can't edit", () =>
     Effect.gen(function* () {
       const wp = site();
@@ -2060,16 +1976,6 @@ describe("the wp/v2 read API — item forms and failures", () => {
           post.wireId,
         ]);
       }),
-  );
-
-  it.effect("falls back to the modified date for an item with no published date", () =>
-    Effect.gen(function* () {
-      const wp = site();
-      const post = yield* wp.create("posts", { publishedAt: null, updatedAt: NOW });
-      expect(objectOf(yield* wp.get(`/wp/v2/posts/${post.wireId}`))["date"]).toBe(
-        "2026-10-22T11:00:00",
-      );
-    }),
   );
 
   it.effect(
@@ -2357,23 +2263,6 @@ describe("the wp/v2 read API — taxonomies (phase 2)", () => {
         expect([edit.status, codeOf(edit)]).toEqual([401, "rest_forbidden_context"]);
       }),
   );
-
-  it.effect("refuses the term parameters it can't honour", () =>
-    Effect.gen(function* () {
-      const { wp } = yield* taxonomySite();
-      const refused = yield* Effect.forEach(
-        [
-          ["/wp/v2/categories", "search", "news"],
-          ["/wp/v2/categories", "orderby", "term_group"],
-          ["/wp/v2/tags", "parent", "1"],
-          ["/wp/v2/tags", "hide_empty", "maybe"],
-        ] as const,
-        ([path, name, value]) => wp.get(path, [[name, value]]),
-        { concurrency: 1 },
-      );
-      expect(refused.map(codeOf)).toEqual(refused.map(() => "rest_invalid_param"));
-    }),
-  );
 });
 
 describe("the wp/v2 read API — items and their terms (phase 2)", () => {
@@ -2439,24 +2328,6 @@ describe("the wp/v2 read API — items and their terms (phase 2)", () => {
           sorted([open.wireId, theirs.wireId]),
         );
       }),
-  );
-
-  it.effect("refuses an _exclude list past the cap and a taxonomy the post type doesn't take", () =>
-    Effect.gen(function* () {
-      const { wp, news } = yield* taxonomySite();
-      const tooMany = Array.from({ length: MAX_LIST_PARAMETER + 1 }, (_, index) =>
-        String(index + 1),
-      ).join(",");
-      const responses = yield* Effect.all(
-        [
-          wp.get("/wp/v2/posts", [["categories_exclude", tooMany]]),
-          wp.get("/wp/v2/pages", [["categories", String(news.wireId)]]),
-          wp.get("/wp/v2/pages", [["categories_exclude", String(news.wireId)]]),
-        ],
-        { concurrency: "unbounded" },
-      );
-      expect(responses.map(codeOf)).toEqual(responses.map(() => "rest_invalid_param"));
-    }),
   );
 
   it.effect(

@@ -57,7 +57,7 @@ const migratedTemplate = () => {
 const pglite: Layer.Layer<SqlClient.SqlClient, SqlError.SqlError> = PgliteClient.layerFrom(
   Effect.acquireRelease(
     Effect.tryPromise({
-      try: async () => (await migratedTemplate()).clone(),
+      try: () => migratedTemplate().then((instance) => instance.clone()),
       catch: driverFault,
     }),
     (instance) =>
@@ -80,6 +80,7 @@ const sqlLayer = (maxConnections: number) =>
  * Whether the suite runs against a real PostgreSQL server, where a case may
  * hold two connections at once (PGlite has one).
  */
+// @effect-diagnostics-next-line processEnv:off -- read when the file is collected, before any Effect runs
 export const isServer = process.env["DATABASE_URL_TEST"] !== undefined;
 
 /**
@@ -137,7 +138,5 @@ export const testDatabase = (options: { readonly connections?: number } = {}) =>
     /** `transact`'s exit, as a promise, for the kernel's conformance suites. */
     runPromise: <A, E>(effect: Effect.Effect<A, E, Db | SqlClient.SqlClient>) =>
       Effect.runPromiseExit(transact(effect)),
-    /** Empty every fixture table, as a promise. */
-    reset: () => Effect.runPromise(exec(truncate)),
   };
 };

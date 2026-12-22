@@ -1,6 +1,7 @@
 /**
  * The typed fixture: an ontology of one root and two leaves (`articles`, the
- * columns `versionChainConformance` writes and a write-once `author`, and
+ * columns `versionChainConformance` writes, a translatable `heading` among
+ * them, and a write-once `author`, and
  * `replies`, a sibling its port must never touch), its tables derived by
  * `OntologyTree` in the `pulpit_typed` schema, and one owner table.
  */
@@ -28,6 +29,7 @@ const Article = Type.make("Article", {
     body: clearable,
     summary: clearable,
     postedAt: Schema.optionalKey(Schema.DateTimeUtcFromDate),
+    heading: FieldRole.translatable(Schema.optionalKey(Schema.String)),
     author: Schema.optionalKey(FieldRole.writeOnce(Schema.String)),
   },
 });

@@ -48,12 +48,14 @@ import {
 } from "../src/testing.ts";
 import { gardeneriaPolicy, member, moderator, NOW, otherMember } from "./fixtures.ts";
 
+const isWriteRejected = Schema.is(WriteRejected);
+
 /** The failure's tag and, for a refusal, its reason. */
 const failureOf = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
   Effect.map(Effect.exit(effect), (exit) =>
     Exit.isFailure(exit)
       ? Option.map(Exit.findErrorOption(exit), (error) =>
-          error instanceof WriteRejected ? `WriteRejected:${error.reason}` : error._tag,
+          isWriteRejected(error) ? `WriteRejected:${error.reason}` : error._tag,
         )
       : Option.none(),
   );

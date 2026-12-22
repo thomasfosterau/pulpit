@@ -195,8 +195,22 @@ const localeRows = (row: LeafRow, locales: LocaleStates): ReadonlyArray<LeafRow>
         [LOCALE_COLUMN]: tag,
       }));
 
+/**
+ * The columns a version's shared row holds: its state and, on a leaf that
+ * counts revisions, its base locale's text, which the other locales fall back
+ * to. That locale is its first.
+ */
+const sharedColumns = ({ state, locales = {}, revisions }: VersionRow): ChainState => ({
+  ...state,
+  ...(revisions !== undefined && Option.getOrElse(Arr.head(R.values(locales)), () => ({}))),
+});
+
 /** The locale level of `id` at `version` in an in-memory chain, `{}` for none. */
-const localesAt = (chain: InMemoryVersionChain, id: string, version: bigint): LocaleStates =>
+const localesAt = (
+  chain: Pick<InMemoryVersionChain, "rows">,
+  id: string,
+  version: bigint,
+): LocaleStates =>
   Option.match(
     Arr.findFirst(chain.rows(), (row) => row.id === id && row.version === version),
     { onNone: () => ({}), onSome: localesOf },
@@ -462,7 +476,7 @@ export const makeInMemoryLeafChain = <
 
   const rowOf = (
     { id, change }: Repository.Save<string, State>,
-    { state, locales, stable }: Leaf.Content,
+    { state, locales, stable, revisions }: Leaf.Content,
     version: bigint,
   ): VersionRow => ({
     id,
@@ -471,6 +485,7 @@ export const makeInMemoryLeafChain = <
     ...Leaf.changeOf(change),
     state,
     ...(!R.isEmptyRecord(locales) && { locales }),
+    ...(revisions !== undefined && { revisions }),
     ...(version === 0n && !R.isEmptyRecord(stable) && { stable }),
     actorId: change.actor,
     proposedBy: change.details.proposedBy,
@@ -713,6 +728,7 @@ export const versionChainConformance = <E, R>(
 
   // The suite's helpers live at the test runner's Promise boundary: a thrown
   // `ConformanceFailure` is how a case fails.
+  // @effect-diagnostics asyncFunction:off
   /** Run to the value, or throw the failure (so a case fails on it). */
   const value = async <A, E2>(effect: Effect.Effect<A, E2, R>): Promise<A> => {
     const exit = await harness.run(effect);
@@ -1367,7 +1383,7 @@ export interface InMemoryLeafStoreOptions {
  * @since 0.1.0
  */
 export const makeInMemoryLeafStore = (
-  chain: InMemoryVersionChain,
+  chain: Pick<InMemoryVersionChain, "rows">,
   options: InMemoryLeafStoreOptions,
 ): InMemoryLeafStore => {
   const fixedNow = Option.fromNullishOr(options.now);
@@ -1385,7 +1401,7 @@ export const makeInMemoryLeafStore = (
   const headOf = (row: VersionRow): LeafRow => {
     const base: LeafRow = {
       ...stableOf(row.id),
-      ...row.state,
+      ...sharedColumns(row),
       id: row.id,
       version: row.version,
       action: row.action,
@@ -2353,7 +2369,7 @@ export interface InMemoryPublication {
  * @since 0.1.0
  */
 export const makeInMemoryPublication = (options: {
-  readonly chain: InMemoryVersionChain;
+  readonly chain: Pick<InMemoryVersionChain, "rows">;
   readonly leaves: InMemoryLeafStore;
   readonly now?: Date;
 }): InMemoryPublication => {
@@ -2376,7 +2392,7 @@ export const makeInMemoryPublication = (options: {
         Arr.findFirst(options.chain.rows(), (row) => row.id === head.id && row.version === version),
         (row): LeafRow => {
           const base: LeafRow = {
-            ...row.state,
+            ...sharedColumns(row),
             id: head.id,
             version,
             action: head.action,
@@ -2669,7 +2685,7 @@ export const makeInMemoryPurgeStore = (
  */
 export interface InMemoryErasureLeaf {
   readonly type: string;
-  readonly chain: InMemoryVersionChain;
+  readonly chain: Pick<InMemoryVersionChain, "rows">;
   readonly leaves: InMemoryLeafStore;
 }
 

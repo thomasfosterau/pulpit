@@ -55,34 +55,6 @@ const exifOf = (exif: Exif.Exif): Option.Option<MediaExif> => {
     : Option.none();
 };
 
-/** Whether `bytes` hold an `irot` property. A chance match in the pixel data only costs the size. */
-const hasRotationProperty = (bytes: Uint8Array): boolean =>
-  new TextDecoder("latin1").decode(bytes).includes("irot");
-
-/**
- * The size an image is displayed at: its stored size, turned as a reader
- * sees it. AVIF and HEIF turn an image with a property of their own, which
- * effect-media does not report, so one that has it gives no size rather than
- * one that may have its sides swapped.
- */
-const displaySize = (
-  image: Encoded.EncodedImage,
-  exif: Option.Option<Exif.Exif>,
-): Option.Option<{ readonly width: number; readonly height: number }> => {
-  const isoMedia = Option.exists(
-    Encoded.format(image),
-    (format) => format === "avif" || format === "heif",
-  );
-  if (isoMedia) {
-    return hasRotationProperty(image.bytes) ? Option.none() : Encoded.dimensions(image);
-  }
-  // Orientations 5 to 8 are the quarter turns.
-  const turned = Option.exists(Option.flatMap(exif, Exif.orientation), (value) => value >= 5);
-  return Option.map(Encoded.dimensions(image), ({ width, height }) =>
-    turned ? { width: height, height: width } : { width, height },
-  );
-};
-
 const kindOf = (mediaType: Option.Option<MediaType.MediaType>): MediaKind =>
   Option.match(mediaType, { onNone: () => "other", onSome: MediaType.kind });
 
@@ -98,10 +70,10 @@ const claimedKind = (upload: Upload): MediaKind => {
  * - `kind` comes from the bytes, so a file that only claims to be an image is
  *   not recorded as one. Audio and video that effect-media can't identify
  *   keep the kind the client claimed.
- * - `width` and `height` are the size the image is displayed at, after its
- *   EXIF orientation, for an `<img>`'s own attributes. They are none for
- *   BMP, JPEG XL, SVG and TIFF, and for an AVIF or HEIF file that carries a
- *   rotation of its own.
+ * - `width` and `height` are the size the image is displayed at, for an
+ *   `<img>`'s own attributes: turned by its EXIF orientation, or by the
+ *   rotation an AVIF or HEIF file carries. They are none for BMP, JPEG XL,
+ *   SVG and TIFF.
  * - `exif` is the file's EXIF, location included: `defineMediaUploads` drops
  *   the location unless its `keepLocation` is set.
  *
@@ -113,8 +85,6 @@ const claimedKind = (upload: Upload): MediaKind => {
  * import { deepStrictEqual } from "node:assert";
  * import * as Effect from "effect/Effect";
  * import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
  * import { imageExtractor } from "@thomasfosterau/pulpit-media/Uploads";
  *
  * // A GIF's header: its signature, then a width of 3 and a height of 2.
@@ -140,7 +110,7 @@ export const imageExtractor: MetadataExtractor<never, never> = {
         (sniffed) => new Encoded.EncodedImage({ bytes: upload.bytes, mediaType: sniffed }),
       );
       const exif = Option.flatMap(image, ({ bytes }) => Exif.read(bytes));
-      const size = Option.flatMap(image, (encoded) => displaySize(encoded, exif));
+      const size = Option.flatMap(image, Encoded.displayedSize);
       return {
         kind: Option.isSome(mediaType) ? kindOf(mediaType) : claimedKind(upload),
         width: Option.map(size, ({ width }) => width),

@@ -34,33 +34,35 @@
     "plugins": [
       {
         "name": "@effect/language-service",
-        // The severities below keep every Effect rule visible in the editor,
-        // but a "warning" still fails the patched tsc by default — this flag
-        // is what actually makes warnings non-blocking in the check tasks.
-        "ignoreEffectWarningsInTscExitCode": true,
+        // Errors and warnings both fail the patched tsc. A known exception
+        // takes an `@effect-diagnostics` directive with its reason.
         "diagnosticSeverity": {
-          "abortControllerInEffect": "warning",
-          "asyncFunction": "warning",
-          "cryptoRandomUUID": "warning",
-          "cryptoRandomUUIDInEffect": "warning",
-          "extendsNativeError": "warning",
-          "globalConsole": "warning",
-          "globalConsoleInEffect": "warning",
-          "globalDate": "warning",
-          "globalDateInEffect": "warning",
-          "globalFetch": "warning",
-          "globalFetchInEffect": "warning",
-          "globalJsonInEffect": "warning",
-          "globalRandom": "warning",
-          "globalRandomInEffect": "warning",
-          "globalTimers": "warning",
-          "globalTimersInEffect": "warning",
-          "instanceOfSchema": "warning",
-          "newPromise": "warning",
-          "nodeBuiltinImport": "warning",
-          "processEnv": "warning",
-          "processEnvInEffect": "warning",
-          "unsafeEffectTypeAssertion": "warning"
+          "abortControllerInEffect": "error",
+          "asyncFunction": "error",
+          "cryptoRandomUUID": "error",
+          "cryptoRandomUUIDInEffect": "error",
+          "extendsNativeError": "error",
+          "globalConsole": "error",
+          "globalConsoleInEffect": "error",
+          "globalDate": "error",
+          "globalDateInEffect": "error",
+          "globalFetch": "error",
+          "globalFetchInEffect": "error",
+          "globalJsonInEffect": "error",
+          "globalRandom": "error",
+          "globalRandomInEffect": "error",
+          "globalTimers": "error",
+          "globalTimersInEffect": "error",
+          "instanceOfSchema": "error",
+          "newPromise": "error",
+          "nodeBuiltinImport": "error",
+          "processEnv": "error",
+          "processEnvInEffect": "error",
+          "unsafeEffectTypeAssertion": "error",
+          // oxlint enforces these two (`effecttsgo/*`), with the scoped
+          // exemptions in vite.config.ts that tsc can't read.
+          "schemaNumber": "off",
+          "unstableApiUsage": "off"
         }
       }
     ]

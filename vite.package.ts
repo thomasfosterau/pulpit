@@ -51,6 +51,8 @@ interface WorkerCap {
   maxWorkers?: number;
 }
 const maxWorkers: WorkerCap = {};
+// Vite evaluates this file in bare Node, with no Effect runtime to read `Config` from.
+// @effect-diagnostics processEnv:off
 if (process.env.VITEST_MAX_WORKERS !== undefined) {
   maxWorkers.maxWorkers = Number(process.env.VITEST_MAX_WORKERS);
 }

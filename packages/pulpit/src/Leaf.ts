@@ -24,6 +24,7 @@ import {
   Errors,
   FieldRole,
   History,
+  type Locale,
   OpenStatement,
   type Outbox,
   type Repository,
@@ -40,6 +41,7 @@ import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
+import { localesOfType } from "./internal/leaf-locales.ts";
 import { changesAny } from "./internal/moderation-rules.ts";
 import { mintNodeId } from "./internal/node-id.ts";
 import { moderationOf } from "./Traits.ts";
@@ -84,6 +86,8 @@ const editFields = {
   locales: Schema.Record(Schema.String, Schema.NullOr(Columns)),
   /** Whether the patch is the whole content, rather than laid over the current one. */
   replace: Schema.Boolean,
+  /** On a restored version, the revisions its locales had ({@link Content.revisions}). */
+  revisions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Int)),
 };
 
 /**
@@ -161,6 +165,12 @@ export interface Content {
   readonly locales: LocaleStates;
   /** The permanent columns. */
   readonly stable: ChainState;
+  /**
+   * How often each locale's text has changed, on a leaf that counts it. A
+   * write counts for itself, and reads this only as the revisions a restored
+   * version's lineage was recorded in.
+   */
+  readonly revisions?: Readonly<Record<string, number>>;
 }
 
 /**
@@ -213,13 +223,22 @@ const forLeaf = <C extends Aggregate.Tagged & { readonly leaf: string }>(
     ),
   );
 
-/** The state a write stores, given the one it replaces (none for a create) and the one it asks for. */
+type Written = Pick<Content, "state" | "locales">;
+
+/** The state a write stores, given the content it replaces (none for a create) and the one it asks for. */
 type Settle = (
-  before: Option.Option<ChainState>,
-  after: ChainState,
+  before: Option.Option<Written>,
+  after: Written,
 ) => Effect.Effect<ChainState, InvalidContent>;
 
-const asAsked: Settle = (_, after) => Effect.succeed(after);
+const asAsked: Settle = (_, after) => Effect.succeed(after.state);
+
+/** Whether `columns` differ between two contents, in the shared state or in a locale the second has. */
+const changesContent = (columns: ReadonlyArray<string>, before: Written, after: Written): boolean =>
+  changesAny(columns, before.state, after.state) ||
+  Arr.some(R.toEntries(after.locales), ([locale, state]) =>
+    changesAny(columns, before.locales[locale] ?? {}, state),
+  );
 
 /**
  * A moderated type's review rule, whichever way a write arrives: content is
@@ -232,20 +251,20 @@ const reviewing = (type: Type.Any): Settle =>
     onSome:
       ({ column, reReviewOn }): Settle =>
       (before, after) => {
-        const asked = after[column] ?? "pending";
+        const asked = after.state[column] ?? "pending";
         if (Option.isNone(before)) {
           return asked === "pending"
-            ? Effect.succeed(after)
+            ? Effect.succeed(after.state)
             : Effect.fail(
                 new InvalidContent({ type: type.name, message: `${type.name} is created pending` }),
               );
         }
         return Effect.succeed(
-          before.value[column] === "approved" &&
+          before.value.state[column] === "approved" &&
             asked === "approved" &&
-            changesAny(reReviewOn, before.value, after)
-            ? { ...after, [column]: "pending" }
-            : after,
+            changesContent(reReviewOn, before.value, after)
+            ? { ...after.state, [column]: "pending" }
+            : after.state,
         );
       },
   });
@@ -271,14 +290,13 @@ const handlersOf = <State>(model: Model<State>, settle: Settle) => {
       return yield* new Errors.InstanceArchived({ aggregate, id, command: command._tag });
     }
     const base = command.replace ? { state: {}, locales: {} } : content.value;
+    const locales = applyLocalePatch(base.locales, command.locales);
     const next = yield* model.build(
       {
-        state: yield* settle(
-          Option.some(content.value.state),
-          applyPatch(base.state, command.patch),
-        ),
-        locales: applyLocalePatch(base.locales, command.locales),
+        state: yield* settle(content, { state: applyPatch(base.state, command.patch), locales }),
+        locales,
         stable: content.value.stable,
+        ...(command.revisions !== undefined && { revisions: command.revisions }),
       },
       Option.some(state),
     );
@@ -286,7 +304,7 @@ const handlersOf = <State>(model: Model<State>, settle: Settle) => {
   });
   return {
     create: ({ state, locales, stable }: Create) =>
-      settle(Option.none(), state).pipe(
+      settle(Option.none(), { state, locales }).pipe(
         Effect.flatMap((settled) =>
           model.build({ state: settled, locales, stable }, Option.none()),
         ),
@@ -330,20 +348,30 @@ export const makePlain = <
   };
 };
 
-/** The instance of `type` holding `fields`, keeping what `current` holds beside its declared fields. */
+const localisationOf = (instance: Type.Instance<Type.Any>) =>
+  Option.fromNullishOr(instance.localisation);
+
+/** The instance of `type` holding `fields` and its locales, keeping what else `current` holds. */
 function instanceOf<Members extends Type.Any>(
   type: Members,
   fields: FieldRole.Values,
+  localisation: Option.Option<Locale.Localisation>,
   current: Option.Option<Type.Instance<Members>>,
 ): Type.Instance<Members>;
 function instanceOf(
   type: Type.Any,
   fields: FieldRole.Values,
+  localisation: Option.Option<Locale.Localisation>,
   current: Option.Option<Type.Instance<Type.Any>>,
 ): Type.Instance<Type.Any> {
-  return Option.match(current, {
-    onNone: () => ({ type: type.name, fields, statements: OpenStatement.empty }),
-    onSome: (instance) => ({ ...instance, fields }),
+  const { localisation: _, ...held } = Option.getOrElse(current, (): Type.Instance<Type.Any> => ({
+    type: type.name,
+    fields,
+    statements: OpenStatement.empty,
+  }));
+  return Option.match(localisation, {
+    onNone: () => ({ ...held, fields }),
+    onSome: (carried) => ({ ...held, fields, localisation: carried }),
   });
 }
 
@@ -354,7 +382,11 @@ function declaredFields(type: Type.Any): Schema.Top {
   return Schema.Struct(R.filter(type.fields, (_, field) => !Arr.contains(managed, field)));
 }
 
-/** The content model of a typed leaf: the type's declared fields, encoded. */
+/**
+ * The content model of a typed leaf: the type's declared fields, encoded. Its
+ * translatable fields are part of the state until the node has a locale, and
+ * of that locale's from then on.
+ */
 const typedModel = <Members extends Type.Any>(type: Members): Model<Type.Instance<Members>> => {
   const managed = FieldRole.fieldsWith(type, "managed");
   const permanent = FieldRole.fieldsWith(type, "writeOnce");
@@ -363,37 +395,72 @@ const typedModel = <Members extends Type.Any>(type: Members): Model<Type.Instanc
   const decode = Schema.decodeUnknownEffect(declared, { onExcessProperty: "error" });
   const isColumns = Schema.is(Columns);
   const invalid = (message: string) => new InvalidContent({ type: type.name, message });
+  const translations = localesOfType(type, { isColumns, invalid });
+
+  /** Every declared field of `instance`, encoded; none for a value no column holds. */
+  const columnsOf = (instance: Type.Instance<Type.Any>) =>
+    Option.liftPredicate(
+      encode(R.filter(instance.fields, (_, field) => !Arr.contains(managed, field))),
+      isColumns,
+    );
+
+  /** A write's columns and localisation, whichever of them hold the translatable fields. */
+  const placed = Effect.fnUntraced(function* (
+    { state, locales, revisions }: Content,
+    current: Option.Option<Type.Instance<Members>>,
+  ) {
+    if (R.isEmptyRecord(locales)) {
+      return { columns: state, localisation: Option.none<Locale.Localisation>() };
+    }
+    if (!translations.isLocalised) return yield* invalid(`${type.name} has no translatable field`);
+    const written = yield* translations.write({
+      locales,
+      adopted: R.filter(state, (_, field) => translations.isTranslatable(field)),
+      restored: Option.fromUndefinedOr(revisions),
+      current: Option.flatMap(current, (instance) =>
+        Option.all({ localisation: localisationOf(instance), columns: columnsOf(instance) }),
+      ),
+    });
+    return {
+      columns: { ...state, ...written.columns },
+      localisation: Option.some(written.localisation),
+    };
+  });
+
   return {
     type: type.name,
     contentOf: (instance) => {
       const held: Type.Instance<Type.Any> = instance;
       if (held.type !== type.name) return Option.none();
-      const columns = encode(R.filter(held.fields, (_, field) => !Arr.contains(managed, field)));
-      return Option.map(Option.liftPredicate(columns, isColumns), (all) => ({
-        state: R.filter(all, (_, field) => !Arr.contains(permanent, field)),
-        locales: {},
-        stable: R.filter(all, (_, field) => Arr.contains(permanent, field)),
-      }));
+      return Option.map(columnsOf(held), (all): Content => {
+        const stable = R.filter(all, (_, field) => Arr.contains(permanent, field));
+        const state = R.filter(all, (_, field) => !Arr.contains(permanent, field));
+        return Option.match(localisationOf(held), {
+          onNone: () => ({ state, locales: {}, stable }),
+          onSome: (localisation) => ({
+            state: R.filter(state, (_, field) => !translations.isTranslatable(field)),
+            stable,
+            ...translations.read(localisation, all),
+          }),
+        });
+      });
     },
     isArchived: (instance) => Stamp.isArchived(type, instance.fields),
     build: Effect.fnUntraced(function* (content, current) {
-      if (!R.isEmptyRecord(content.locales)) {
-        return yield* invalid(`${type.name} has no locale level`);
-      }
-      const misplaced = Arr.findFirst(permanent, (field) => R.has(content.state, field));
+      const { columns, localisation } = yield* placed(content, current);
+      const misplaced = Arr.findFirst(permanent, (field) => R.has(columns, field));
       if (Option.isSome(misplaced)) {
         return yield* invalid(`${type.name}.${misplaced.value} is permanent`);
       }
-      const fields = yield* Effect.mapError(
-        decode({ ...content.state, ...content.stable }),
-        (error) => invalid(error.message),
+      const fields = yield* Effect.mapError(decode({ ...columns, ...content.stable }), (error) =>
+        invalid(error.message),
       );
       const kept = Option.match(current, {
         onNone: (): FieldRole.Values => ({}),
         onSome: (instance): FieldRole.Values =>
           R.filter(instance.fields, (_, field) => Arr.contains(managed, field)),
       });
-      return instanceOf(type, { ...fields, ...kept }, current);
+      return instanceOf(type, { ...fields, ...kept }, localisation, current);
     }),
   };
 };
@@ -403,6 +470,12 @@ const typedModel = <Members extends Type.Any>(type: Members): Model<Type.Instanc
  * declared on `type`. Several leaves may share one aggregate, each made from
  * the same `base`. A chain's state is the type's fields as they encode, less
  * the kernel-managed ones; its permanent columns are the write-once fields.
+ *
+ * Its locales are effect-domain's: a field marked `FieldRole.translatable`
+ * belongs to each locale of a node that has one, and the first original
+ * locale is the base, whose text the instance's own fields hold. The other
+ * locales are facets, which may lack a field, and a derived one keeps its
+ * lineage (`./Translation`'s `lineageColumns`).
  *
  * `type` needs `Archive.fields`, since a chain's tombstone is an archived
  * instance. Leave `Archive.Restore` to the leaf: a handler `base` declares for
@@ -619,10 +692,11 @@ export const chain = <
     Effect.map(entries(id, { limit: 1 }), (found) => Option.map(Arr.head(found), entryOf));
 
   const snapshotOf = (past: History.Entry & { readonly state: State }) =>
-    Option.map(leaf.contentOf(past.state), ({ state, locales }): VersionSnapshot => ({
+    Option.map(leaf.contentOf(past.state), ({ state, locales, revisions }): VersionSnapshot => ({
       ...entryOf(past),
       state,
       ...(!R.isEmptyRecord(locales) && { locales }),
+      ...(revisions !== undefined && { revisions }),
     }));
 
   /** The head's state, whether or not this leaf's; `none` for an id no node has. */
@@ -828,6 +902,7 @@ export const chain = <
           patch: restored.state,
           locales: localesOf(restored),
           replace: true,
+          ...(restored.revisions !== undefined && { revisions: restored.revisions }),
         };
         return yield* append(
           id,

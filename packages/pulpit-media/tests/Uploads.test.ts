@@ -2,7 +2,7 @@
  * Uploads over the kernel's in-memory seams and the WebAssembly backend.
  *
  * - What the extractor reads from the bytes, whatever the client claims.
- * - The display size: turned by EXIF, and withheld when an AVIF carries its own rotation.
+ * - The display size: turned by EXIF, or by an AVIF's own rotation, never by both.
  * - Location: gone from the stored bytes, recorded only under `keepLocation`,
  *   and a file it can't be removed from never written.
  *
@@ -19,7 +19,7 @@ import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import { expect } from "vite-plus/test";
 import { identifyMediaType, imageExtractor, withoutLocation } from "../src/Uploads.ts";
-import { blank, cameraExif, imageLeaf, photo } from "./fixtures/images.ts";
+import { blank, cameraExif, imageLeaf, photo, turnedAvif } from "./fixtures/images.ts";
 
 const upload = (bytes: Uint8Array, mediaType = "image/jpeg"): Upload => ({
   bytes,
@@ -57,16 +57,14 @@ layer(WasmNode.layer)("imageExtractor", (it) => {
     }),
   );
 
-  it.effect("gives an AVIF's size, but none when the file carries a rotation of its own", () =>
+  it.effect("gives an AVIF's displayed size, turned once by the rotation it carries", () =>
     Effect.gen(function* () {
       const bytes = yield* blank(40, 30, "avif");
       const plain = yield* imageExtractor.extract(upload(bytes));
       expect([plain.width, plain.height]).toEqual([Option.some(40), Option.some(30)]);
 
-      const turned = Uint8Array.from([...bytes, 0, 0, 0, 9, ...ascii("irot"), 1]);
-      const metadata = yield* imageExtractor.extract(upload(turned));
-      expect([metadata.width, metadata.height]).toEqual([Option.none(), Option.none()]);
-      expect(metadata.kind).toBe("image");
+      const turned = yield* imageExtractor.extract(upload(yield* turnedAvif));
+      expect([turned.width, turned.height]).toEqual([Option.some(64), Option.some(32)]);
     }),
   );
 

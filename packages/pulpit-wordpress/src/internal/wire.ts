@@ -3,8 +3,8 @@
  * `WordPress/wordpress-develop` trunk at `9063498`
  * (`rest-api/endpoints/class-wp-rest-{posts,controller}.php`,
  * `class-wp-rest-server.php`): the error envelope, the date format, the
- * query string's list parameters, the `Link` header and `_fields`. Internal:
- * the `./Api` module is its only reader.
+ * query string's list parameters, the `Link` header and `_fields`. It also
+ * holds the routes' and the errors' names. Internal.
  *
  * @internal
  */
@@ -15,6 +15,8 @@ import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
+import type { Viewer } from "@thomasfosterau/pulpit/Subtype";
+import type { PostType, Taxonomy } from "../Api.ts";
 
 // ── Errors ────────────────────────────────────────────────────────────
 
@@ -52,6 +54,29 @@ export const invalidParams = (params: Readonly<Record<string, string>>): WpRestE
 /** The 401 an anonymous caller gets, the 403 a signed-in one does (`rest_authorization_required_code`). */
 export const authorizationStatus = (signedIn: boolean): number => (signedIn ? 403 : 401);
 
+export const invalidId = () =>
+  new WpRestError({ code: "rest_post_invalid_id", message: "Invalid post ID.", status: 404 });
+
+export const invalidUser = () =>
+  new WpRestError({ code: "rest_user_invalid_id", message: "Invalid user ID.", status: 404 });
+
+export const invalidTerm = () =>
+  new WpRestError({ code: "rest_term_invalid", message: "Term does not exist.", status: 404 });
+
+export const internalError = () =>
+  new WpRestError({
+    code: "internal_server_error",
+    message: "There has been a critical error on this website.",
+    status: 500,
+  });
+
+export const editRefused = (viewer: Viewer, message: string) =>
+  new WpRestError({
+    code: "rest_forbidden_context",
+    message,
+    status: authorizationStatus(Option.isSome(viewer)),
+  });
+
 /** The error's response body. */
 export const errorBody = (error: WpRestError): Schema.JsonObject => ({
   code: error.code,
@@ -61,6 +86,42 @@ export const errorBody = (error: WpRestError): Schema.JsonObject => ({
       ? { status: error.status }
       : { status: error.status, params: error.params, details: {} },
 });
+
+// ── Routes ────────────────────────────────────────────────────────────
+
+export const ROUTES: ReadonlyArray<readonly [base: string, type: PostType]> = [
+  ["posts", "post"],
+  ["pages", "page"],
+  ["media", "attachment"],
+];
+
+export const baseOf = (type: PostType): string =>
+  Option.getOrElse(
+    Option.map(
+      Arr.findFirst(ROUTES, ([, routed]) => routed === type),
+      ([base]) => base,
+    ),
+    () => "posts",
+  );
+
+export const typeOf = (base: string): Option.Option<PostType> =>
+  Option.map(
+    Arr.findFirst(ROUTES, ([routed]) => routed === base),
+    ([, type]) => type,
+  );
+
+/** The type a page's or an attachment's `parent` names: a page's parent page, an attachment's post. */
+export const parentTypeOf = (type: PostType): PostType => (type === "page" ? "page" : "post");
+
+/** Each taxonomy's route base, which is also its item filter parameter. */
+export const TAXONOMIES: ReadonlyArray<readonly [base: string, taxonomy: Taxonomy]> = [
+  ["categories", "category"],
+  ["tags", "post_tag"],
+];
+
+/** A taxonomy's route base: `categories` or `tags`. */
+export const taxonomyBase = (taxonomy: Taxonomy): string =>
+  taxonomy === "category" ? "categories" : "tags";
 
 // ── Entity tags ───────────────────────────────────────────────────────
 

@@ -20,9 +20,9 @@ catalog:
   "@effect/tsgo": 0.73.4
   # The tests' runner bridge (`it.effect`, `layer`); moves with `effect`.
   "@effect/vitest": 4.2.1
-  "@thomasfosterau/effect-media": ^0.1.0
+  "@thomasfosterau/effect-media": ^0.2.0
   # Dev-only: the backend pulpit-media's suite runs on.
-  "@thomasfosterau/effect-media-wasm": ^0.1.0
+  "@thomasfosterau/effect-media-wasm": ^0.2.0
   "@thomasfosterau/effect-orm": ^0.7.0
   "@thomasfosterau/effect-orm-pg": ^0.7.0
   "@thomasfosterau/effect-orm-domain": ^0.7.0
@@ -52,8 +52,8 @@ catalogs:
     "@thomasfosterau/effect-auth": ">=0.3.0"
     # The first release the kernel was built against.
     "@thomasfosterau/effect-l10n": ">=0.1.1"
-    # The first release.
-    "@thomasfosterau/effect-media": ">=0.1.0"
+    # 0.2.0 reads the displayed size of a turned AVIF or HEIF image.
+    "@thomasfosterau/effect-media": ^0.2.0
     # 0.5.0 reads SQL NULL as `Option` and moves `VersionTree` / `VersionChain` to effect-orm-domain.
     "@thomasfosterau/effect-orm": ^0.7.0
     "@thomasfosterau/effect-orm-pg": ^0.7.0

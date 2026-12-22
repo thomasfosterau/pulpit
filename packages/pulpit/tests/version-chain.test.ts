@@ -753,9 +753,13 @@ describe("the version-chain laws, by property", () => {
 versionChainConformance(
   {
     type: "posts",
-    make: async () => {
+    make: () => {
       const chain = makeInMemoryVersionChain("posts");
-      return { chain, dropState: chain.dropState, raceNextAppend: chain.raceNextAppend };
+      return Promise.resolve({
+        chain,
+        dropState: chain.dropState,
+        raceNextAppend: chain.raceNextAppend,
+      });
     },
     run: (effect) => Effect.runPromiseExit(effect),
   },

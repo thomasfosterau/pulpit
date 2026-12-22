@@ -14,6 +14,8 @@ import * as Redacted from "effect/Redacted";
 import * as SqlClient from "effect/sql/SqlClient";
 import { migrate } from "../fixtures/database.ts";
 
+// Vitest calls this before any Effect runs, and offers no way but `process.env` to hand the suites a value.
+// @effect-diagnostics processEnv:off
 const env = (name: string) => Option.fromNullishOr(process.env[name]);
 
 /** The `PG*` server's URL, naming `database`. */
@@ -36,26 +38,28 @@ const on = <A, E>(url: string, effect: Effect.Effect<A, E, SqlClient.SqlClient>)
     ),
   );
 
-export default async function setup() {
+export default function setup() {
   const given = env("DATABASE_URL_TEST");
   if (Option.isSome(given)) {
-    await on(given.value, migrate);
-    return () => Promise.resolve();
+    return on(given.value, migrate).then(() => () => Promise.resolve());
   }
   const name = `pulpit_pg_${process.pid}`;
   const admin = serverUrl(Option.getOrElse(env("PGDATABASE"), () => "postgres"));
   const url = serverUrl(name);
-  await on(
-    admin,
-    Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe(`CREATE DATABASE ${name}`)),
-  );
-  await on(url, migrate);
-  process.env["DATABASE_URL_TEST"] = url;
-  return () =>
+  const drop = () =>
     on(
       admin,
       Effect.flatMap(SqlClient.SqlClient, (sql) =>
-        sql.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`),
+        Effect.asVoid(sql.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`)),
       ),
     );
+  return on(
+    admin,
+    Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe(`CREATE DATABASE ${name}`)),
+  )
+    .then(() => on(url, migrate))
+    .then(() => {
+      process.env["DATABASE_URL_TEST"] = url;
+      return drop;
+    });
 }

@@ -235,7 +235,10 @@ export default defineConfig({
       // failure into a 500 `WpRestError` before it leaves the adapter, so
       // the `unknown` never reaches a caller.
       {
-        files: ["packages/pulpit-wordpress/src/Api.ts"],
+        files: [
+          "packages/pulpit-wordpress/src/Api.ts",
+          "packages/pulpit-wordpress/src/internal/*.ts",
+        ],
         rules: {
           "effecttsgo/any-unknown-in-error-context": "off",
         },
@@ -255,11 +258,9 @@ export default defineConfig({
     ],
     // Type-aware linting through tsrs (bundled with Vite+, patched by
     // `effect-tsgo patch --tsrs`): `typeAware` turns on the rules that need
-    // type information. `typeCheck` stays off: tsrs reports the Effect
-    // plugin's warnings (`unstableApiUsage`, `asyncFunction`, ...) as errors,
-    // bypassing the per-file `effecttsgo/*` overrides above. The `check` tasks
-    // (native, Effect-patched tsc) are the type gate and report those
-    // diagnostics at their configured severity. tsrs types a file with its
+    // type information. `typeCheck` stays off: the `check` tasks (native,
+    // Effect-patched tsc) are the type gate, and fail on the Effect
+    // diagnostics tsconfig.base.json sets to `error`. tsrs types a file with its
     // nearest `tsconfig.json`; each package's covers `src/` and `tests/`, and
     // the package names resolve through `exports` to `src/`, so no build is
     // needed first.

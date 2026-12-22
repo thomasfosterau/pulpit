@@ -11,9 +11,15 @@ import { SqlOutbox, SqlTransaction } from "@thomasfosterau/effect-domain";
 import { Expr } from "@thomasfosterau/effect-orm";
 import { InstanceRepository } from "@thomasfosterau/effect-orm-domain";
 import { columnOf } from "@thomasfosterau/effect-orm-domain/VersionTree";
-import { and, eq, ne } from "@thomasfosterau/pulpit/Filter";
+import { always, and, eq, ne } from "@thomasfosterau/pulpit/Filter";
 import * as PulpitLeaf from "@thomasfosterau/pulpit/Leaf";
-import { versionChainConformance } from "@thomasfosterau/pulpit/testing";
+import {
+  makeInMemoryLeafChain,
+  makeInMemoryLeafStore,
+  versionChainConformance,
+} from "@thomasfosterau/pulpit/testing";
+import type { LeafRow } from "@thomasfosterau/pulpit/Subtype";
+import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -34,7 +40,7 @@ import {
   views,
 } from "../fixtures/typed.ts";
 
-const { exec, direct, reset } = testDatabase();
+const { exec, direct } = testDatabase();
 
 const ports = Layer.mergeAll(
   SqlTransaction.layer,
@@ -69,16 +75,15 @@ const deleteLevelRow = (id: string, version: bigint) =>
 versionChainConformance(
   {
     type: articles.type,
-    localised: false,
-    make: async () => {
-      await reset();
-      return {
-        chain: articleChain,
-        dropState: (id, version) => Effect.runPromise(exec(deleteLevelRow(id, version))),
-        raceNextAppend: (id) =>
-          Effect.runPromise(exec(withDb((db) => db.insert(race).values({ id })))),
-      };
-    },
+    make: () =>
+      Effect.runPromise(
+        Effect.as(exec(truncate), {
+          chain: articleChain,
+          dropState: (id, version) => Effect.runPromise(exec(deleteLevelRow(id, version))),
+          raceNextAppend: (id) =>
+            Effect.runPromise(exec(withDb((db) => db.insert(race).values({ id })))),
+        }),
+      ),
     run: (effect) => Effect.runPromiseExit(run(effect)),
   },
   { describe, it, expect },
@@ -122,6 +127,61 @@ describe("a typed leaf over the database — beyond the conformance suite", () =
       yield* run(articleChain.restore({ id: ID, patch: {}, actorId }));
       expect((yield* listed()).rows).toMatchObject([{ version: 3n, title: "B", author: "ada" }]);
     }),
+  );
+
+  it.live(
+    "its locale rows read as the in-memory store's: own text, else the base's, and lineage",
+    () =>
+      Effect.gen(function* () {
+        yield* exec(truncate);
+        const memoryChain = makeInMemoryLeafChain(articles);
+        const columns = ["title", "heading", "derivedFrom", "derivedFromRevision", "derivation"];
+        const memory = makeInMemoryLeafStore(memoryChain, { columns, localised: true });
+        const lineage = { derivedFrom: "en", derivedFromRevision: 0, derivation: "machine" };
+        const creates = [
+          {
+            id: Option.some(ID),
+            state: { title: "A" },
+            locales: { en: { heading: "Tea" }, fr: { heading: "Thé", ...lineage }, de: lineage },
+            actorId,
+          },
+          { id: Option.some(OTHER), state: { title: "B", heading: "Plain" }, actorId },
+        ];
+        yield* Effect.forEach(
+          creates,
+          (input) => Effect.andThen(run(articleChain.create(input)), memoryChain.create(input)),
+          { concurrency: 1 },
+        );
+        const agreed = (rows: ReadonlyArray<LeafRow>) =>
+          Arr.map(rows, (row) => [
+            row.id,
+            ...Arr.map(["locale", ...columns], (column) => row[column] ?? null),
+          ]);
+        const query = {
+          where: always,
+          orderBy: [{ column: "locale", direction: "asc" }] as const,
+          limit: 10,
+          offset: 0,
+        };
+        const all = yield* exec(store.list(query));
+        expect(agreed(all.rows)).toEqual([
+          [ID, "de", "A", "Tea", "en", 0, "machine"],
+          [ID, "en", "A", "Tea", null, null, null],
+          [ID, "fr", "A", "Thé", "en", 0, "machine"],
+          [OTHER, null, "B", "Plain", null, null, null],
+        ]);
+        expect(agreed(all.rows)).toEqual(agreed((yield* memory.list(query)).rows));
+        const french = { ...query, where: eq("heading", "Thé"), locales: ["fr"] };
+        const chosen = agreed((yield* exec(store.listLocalised(french))).rows);
+        expect(chosen).toHaveLength(1);
+        expect(chosen).toEqual(agreed((yield* memory.listLocalised(french)).rows));
+        const shared = Option.map(yield* exec(store.get(ID)), (row) => row["heading"]);
+        expect(shared).toEqual(Option.some("Tea"));
+        expect(Option.map(yield* memory.get(ID), (row) => row["heading"])).toEqual(shared);
+        expect(
+          Arr.filter(Arr.fromIterable(store.columns), (key) => /InLocale$|^locale./.test(key)),
+        ).toEqual([]);
+      }),
   );
 
   it("a type with no view is refused at module load", () => {

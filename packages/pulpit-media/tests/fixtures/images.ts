@@ -1,4 +1,4 @@
-/** Images built in code, so no binary is committed, and an image leaf over the kernel's fakes. */
+/** Images built in code, except one no backend here can write, and an image leaf over the kernel's fakes. */
 
 import * as Color from "@thomasfosterau/effect-media/Color";
 import * as Exif from "@thomasfosterau/effect-media/Exif";
@@ -21,6 +21,7 @@ import {
 } from "@thomasfosterau/pulpit/testing";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Base64 from "effect/encoding/Base64";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 
@@ -65,6 +66,35 @@ export const photo = (width: number, height: number, format: ImageFormat) =>
   Effect.flatMap(blank(width, height, format), (bytes) =>
     Effect.fromResult(Exif.write(bytes, cameraExif)),
   );
+
+/**
+ * An AVIF as libheif writes a photo held on its side: 32 by 64 stored pixels
+ * that the container's `irot` turns to 64 by 32. Its EXIF repeats the turn
+ * (orientation 6), which must not be applied twice.
+ */
+export const turnedAvif = Effect.fromResult(
+  Base64.decode(
+    [
+      "AAAAHGZ0eXBhdmlmAAAAAG1pZjFhdmlmbWlhZgAAAw5tZXRhAAAAAAAAACFoZGxyAAAAAAAAAABwaWN0AAAAAAAA",
+      "AAAAAAAAAAAAADRpbG9jAAAAAERAAAIAAQAAAAADMgABAAAAAAAAADwAAgAAAAADbgABAAAAAAAAAL4AAAA4aWlu",
+      "ZgAAAAAAAgAAABVpbmZlAgAAAAABAABhdjAxAAAAABVpbmZlAgAAAQACAABFeGlmAAAAAA5waXRtAAAAAAABAAAC",
+      "TWlwcnAAAAItaXBjbwAAAAxhdjFDgSACAAAAAexjb2xycklDQwAAAeBsY21zBCAAAG1udHJSR0IgWFlaIAfiAAMA",
+      "FAAJAA4AHWFjc3BNU0ZUAAAAAHNhd3NjdHJsAAAAAAAAAAAAAAAAAAD21gABAAAAANMtaGFuZHnpv1ZaPgG2gyOF",
+      "VUb3T6oAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACmRlc2MAAAD8AAAAJGNwcnQAAAEgAAAAInd0cHQA",
+      "AAFEAAAAFGNoYWQAAAFYAAAALHJYWVoAAAGEAAAAFGdYWVoAAAGYAAAAFGJYWVoAAAGsAAAAFHJUUkMAAAHAAAAA",
+      "IGdUUkMAAAHAAAAAIGJUUkMAAAHAAAAAIG1sdWMAAAAAAAAAAQAAAAxlblVTAAAACAAAABwAcwBSAEcAQm1sdWMA",
+      "AAAAAAAAAQAAAAxlblVTAAAABgAAABwAQwBDADAAAFhZWiAAAAAAAAD21gABAAAAANMtc2YzMgAAAAAAAQw/AAAF",
+      "3f//8yYAAAeQAAD9kv//+6H///2iAAAD3AAAwHFYWVogAAAAAAAAb6AAADjyAAADj1hZWiAAAAAAAABilgAAt4kA",
+      "ABjaWFlaIAAAAAAAACSgAAAPhQAAtsRwYXJhAAAAAAADAAAAAmZpAADypwAADVkAABPQAAAKWwAAABRpc3BlAAAA",
+      "AAAAACAAAABAAAAAEHBpeGkAAAAAAwgICAAAAAlpcm90AwAAABhpcG1hAAAAAAAAAAEAAQWBAgMEhQAAABppcmVm",
+      "AAAAAAAAAA5jZHNjAAIAAQABAAABAm1kYXQSAAoIOBF/+wgIaAEyLhAAAKio7mSGOSrLBpyKe5LdPN3qFgQogxt3",
+      "/tMR54lbzoIgFLlKpIpMjTwLykQAAAAGRXhpZgAASUkqAAgAAAAGABIBAwABAAAABgAAABoBBQABAAAAVgAAABsB",
+      "BQABAAAAXgAAACgBAwABAAAAAgAAABMCAwABAAAAAQAAAGmHBAABAAAAZgAAAAAAAAA4YwAA6AMAADhjAADoAwAA",
+      "BgAAkAcABAAAADAyMTABkQcABAAAAAECAwAAoAcABAAAADAxMDABoAMAAQAAAP//AAACoAQAAQAAACAAAAADoAQA",
+      "AQAAAEAAAAAAAAAA",
+    ].join(""),
+  ),
+);
 
 const owner: ViewerAccount = { id: "u-owner", role: "user" };
 

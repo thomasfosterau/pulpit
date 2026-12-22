@@ -26,7 +26,7 @@ import { makeVersionChains } from "../../src/VersionChain.ts";
 import { testDatabase, truncate, withDb } from "../fixtures/database.ts";
 import { Db, owners, race, tables, tree, views } from "../fixtures/tree.ts";
 
-const { transact, exec, runPromise, reset } = testDatabase();
+const { transact, exec, runPromise } = testDatabase();
 const chains = makeVersionChains({ tree, tables, client: Db });
 const stores = makeLeafStores({ tree, tables, views, owners, client: Db });
 const notesVersion = tables.levels.notes.version;
@@ -34,26 +34,29 @@ const notesVersion = tables.levels.notes.version;
 versionChainConformance(
   {
     type: "notes",
-    make: async () => {
-      await reset();
-      return {
-        chain: chains.notes,
-        dropState: (id, version) =>
-          Effect.runPromise(
-            exec(
-              withDb((db) =>
-                db
-                  .deleteFrom(notesVersion)
-                  .where(
-                    Expr.and(Expr.eq(notesVersion.id, id), Expr.eq(notesVersion.version, version)),
-                  ),
+    make: () =>
+      Effect.runPromise(
+        Effect.as(exec(truncate), {
+          chain: chains.notes,
+          dropState: (id, version) =>
+            Effect.runPromise(
+              exec(
+                withDb((db) =>
+                  db
+                    .deleteFrom(notesVersion)
+                    .where(
+                      Expr.and(
+                        Expr.eq(notesVersion.id, id),
+                        Expr.eq(notesVersion.version, version),
+                      ),
+                    ),
+                ),
               ),
             ),
-          ),
-        raceNextAppend: (id) =>
-          Effect.runPromise(exec(withDb((db) => db.insert(race).values({ id })))),
-      };
-    },
+          raceNextAppend: (id) =>
+            Effect.runPromise(exec(withDb((db) => db.insert(race).values({ id })))),
+        }),
+      ),
     run: runPromise,
   },
   { describe, it, expect },

@@ -5,38 +5,28 @@
  * (`packages/jobs/src/translation/`, the `derivedFromId` lineage of
  * `pages.localized_document` and the daily `translation-sweep`).
  *
- * ## Lineage lives in the locale level
+ * ## Lineage lives in the locale's own state
  *
- * A locale's lineage is four columns of that locale's own row in the
- * leaf's locale level (`./Subtype`'s `LocaleLevel`), named by the family's
- * {@link LineageColumns}: the **source locale** it was derived from, the
- * **source version** (the node version whose source text it translates), the
- * **source hash** ({@link sourceHashOf} of that text) and the **method**
- * (`human` or `machine`). Because they are ordinary
- * locale columns they travel through every write path unchanged: the
- * `VersionChain` port's `locales` inputs and `getVersion` (so a SQL
- * adapter keeps them on the keyed level's rows, docs/seams.md), a
- * `./Proposals` locale patch, `SubtypeOps.update`, `restoreVersion`. No
- * version is ever rewritten (`VERSION-CHAIN-001/002`): new lineage is a new
- * version. The source version is a decimal **string**, not a `bigint`, so
- * it is valid JSON inside a proposal's locale patch. A locale with no
- * lineage (an absent or malformed column) is an original: never stale.
- *
- * Declare the four columns in the leaf's `LocaleLevel` (they are locale
- * columns) and list only the translatable ones in
- * {@link TranslationDeclaration.columns}.
+ * A locale's lineage is three columns of its state, {@link lineageColumns}:
+ * the **source locale** it was derived from, the **source revision** it was
+ * made from and the **method** (`human` or `machine`). A typed leaf
+ * (`./Leaf`) keeps them as the locale's effect-domain `Lineage`; the leaf's
+ * `LocaleLevel` lists them beside the translatable columns. They travel
+ * through every write path with the text: the `VersionChain` port's `locales`
+ * inputs and `getVersion`, a `./Proposals` locale patch, `SubtypeOps.update`,
+ * `restoreVersion`. No version is ever rewritten (`VERSION-CHAIN-001/002`):
+ * new lineage is a new version. A locale with no lineage is an original:
+ * never stale.
  *
  * ## Staleness
  *
- * A derived locale is **stale** when its source locale's translatable
- * columns at the node's head no longer hash to the source hash it records.
- * A row with no source hash (written before the column existed) is compared
- * with the source version it records instead, and is stale when that
- * version can no longer be read. A target locale the
+ * A typed leaf counts each locale's **revision**, which moves on only when
+ * that locale's text changes (`VersionSnapshot.revisions`). A derived locale
+ * is **stale** when its source's revision has moved past the one it records.
+ * A chain that counts no revisions has no stale locales. A target locale the
  * node lacks while the family's source locale is present is **missing**.
  * {@link TranslationOps.pending} lists both, one keyset page of candidate
- * nodes at a time (`PERF-DB-001`): at most two chain reads per node, plus
- * one per distinct source version among the locales with no source hash.
+ * nodes at a time (`PERF-DB-001`), with at most two chain reads per node.
  *
  * ## A privileged sweep read
  *
@@ -60,8 +50,8 @@
  * ## Human edits
  *
  * {@link humanLineageHook} is the before hook that marks a person's edit of
- * a derived locale `human` (keeping its source, version and hash, so it
- * still goes stale when the source moves on).
+ * a derived locale `human` (keeping its source and revision, so it still
+ * goes stale when the source moves on).
  *
  * ## Documents
  *
@@ -76,7 +66,8 @@
  * @since 0.2.0
  */
 
-import * as SourceText from "@thomasfosterau/effect-l10n/Translation";
+import { Locale } from "@thomasfosterau/effect-domain";
+import type * as SourceText from "@thomasfosterau/effect-l10n/Translation";
 import * as Translator from "@thomasfosterau/effect-l10n/Translator";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -89,7 +80,8 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import type { AgentRef, ContributionInput, ContributionOps } from "./Contributions.ts";
-import { canonicalText, DocumentHash } from "./Documents.ts";
+import { DocumentHash } from "./Documents.ts";
+import { LINEAGE_COLUMNS, lineageIn, lineageState } from "./internal/lineage.ts";
 import { tagViolation } from "./internal/locale-tags.ts";
 import type { AcceptedProposal } from "./Proposals.ts";
 import {
@@ -100,7 +92,6 @@ import {
   type LocaleLevel,
 } from "./Subtype.ts";
 import {
-  diffStates,
   localesOf,
   type ChainPatch,
   type ChainState,
@@ -119,164 +110,63 @@ import {
  *
  * @since 0.2.0
  */
-export const TranslationMethod = Schema.Literals(["human", "machine"]);
+export const TranslationMethod = Locale.Method;
 /**
  * The {@link TranslationMethod} literal union.
  *
  * @since 0.2.0
  */
-export type TranslationMethod = typeof TranslationMethod.Type;
+export type TranslationMethod = Locale.Method;
 
 /**
- * The four locale-level columns a family keeps a locale's lineage in.
- *
- * @since 0.2.0
- */
-export interface LineageColumns {
-  /** The source locale's tag. */
-  readonly source: string;
-  /** The node version whose source text was translated, as a decimal string. */
-  readonly sourceVersion: string;
-  /** {@link sourceHashOf} of the source text that was translated. */
-  readonly sourceHash: string;
-  /** The {@link TranslationMethod}. */
-  readonly method: string;
-}
-
-/**
- * The conventional {@link LineageColumns}: `derivedFrom`,
- * `derivedFromVersion`, `derivedFromHash`, `derivation`.
- *
- * @since 0.2.0
- */
-export const defaultLineageColumns: LineageColumns = {
-  source: "derivedFrom",
-  sourceVersion: "derivedFromVersion",
-  sourceHash: "derivedFromHash",
-  method: "derivation",
-};
-
-/**
- * One locale's lineage: the locale, node version and text it was derived from, and how.
- *
- * @since 0.2.0
- */
-export interface LocaleLineage {
-  readonly source: string;
-  readonly sourceVersion: bigint;
-  /** None on a row written before source hashes were recorded. */
-  readonly sourceHash: Option.Option<string>;
-  readonly method: TranslationMethod;
-}
-
-const isMethod = Schema.is(TranslationMethod);
-const DECIMAL = /^(0|[1-9]\d*)$/;
-const SOURCE_HASH = /^[0-9a-f]{8}$/;
-
-/** A column value as JSON: a `bigint` as its decimal digits, a `Date` as its ISO instant. */
-const jsonOf = (value: ColumnValue): Schema.Json => {
-  if (P.isBigInt(value)) return value.toString();
-  return P.isDate(value) ? value.toISOString() : value;
-};
-
-/**
- * The hash of the text a translation is made from: effect-l10n's
- * `hashSource` over the canonical JSON of the `columns` a locale's `state`
- * holds, a `null` column counting as absent. It depends on nothing but the
- * text, so it survives a change to how versions are numbered. An application
- * that adds the source hash column to existing rows backfills it with this,
- * from the source locale's state at each row's source version.
- *
- * @example
- * ```ts
- * import { notStrictEqual, strictEqual } from "node:assert";
- * import { sourceHashOf } from "@thomasfosterau/pulpit/Translation";
- *
- * const hash = sourceHashOf(["title", "body"], { title: "Hello" });
- * strictEqual(sourceHashOf(["title", "body"], { title: "Hello", body: null, note: "x" }), hash);
- * notStrictEqual(sourceHashOf(["title", "body"], { title: "Hi" }), hash);
- * ```
+ * The columns of a locale's state that hold its lineage: the source locale's
+ * tag, the revision of the source it was made from, and the
+ * {@link TranslationMethod}. List them in the leaf's `LocaleLevel` with the
+ * translatable columns. No translatable field may take one of these names.
  *
  * @since 0.5.0
  */
-export const sourceHashOf = (columns: LocaleLevel["columns"], state: ChainState): string =>
-  SourceText.hashSource(
-    canonicalText(
-      R.fromEntries(
-        Arr.flatMap(Arr.dedupe(columns), (column) => {
-          const value = state[column];
-          return value === undefined || value === null ? [] : [[column, jsonOf(value)] as const];
-        }),
-      ),
-    ),
-  );
+export const lineageColumns = LINEAGE_COLUMNS;
 
 /**
  * Read a locale's lineage off its state. Fails closed to none: a lineage is
- * read only when the source (a string), the version (a decimal string or a
- * `bigint`) and the method (a known one) are present and well-formed, so a
- * malformed row reads as an original locale, which is never stale. A missing
- * or malformed source hash reads as none.
+ * read only when the source (a language tag), the revision (a whole number)
+ * and the method (a known one) are all present and well-formed, so anything
+ * else reads as an original locale, which is never stale.
  *
  * @example
  * ```ts
  * import { deepStrictEqual } from "node:assert";
  * import * as Option from "effect/Option";
- * import { defaultLineageColumns, lineageOf } from "@thomasfosterau/pulpit/Translation";
+ * import { lineageOf } from "@thomasfosterau/pulpit/Translation";
  *
  * const fr = {
  *   title: "Bonjour",
  *   derivedFrom: "en",
- *   derivedFromVersion: "3",
- *   derivedFromHash: "0a1b2c3d",
+ *   derivedFromRevision: 3,
  *   derivation: "machine",
  * };
  * deepStrictEqual(
- *   lineageOf(defaultLineageColumns, fr),
- *   Option.some({
- *     source: "en",
- *     sourceVersion: 3n,
- *     sourceHash: Option.some("0a1b2c3d"),
- *     method: "machine",
- *   }),
+ *   lineageOf(fr),
+ *   Option.some({ source: "en", sourceRevision: 3, method: "machine" }),
  * );
- * deepStrictEqual(lineageOf(defaultLineageColumns, { title: "Hello" }), Option.none());
+ * deepStrictEqual(lineageOf({ title: "Hello" }), Option.none());
  * ```
  *
  * @since 0.2.0
  */
-export const lineageOf = (
-  columns: LineageColumns,
-  state: ChainState,
-): Option.Option<LocaleLineage> => {
-  const source = state[columns.source];
-  const version = state[columns.sourceVersion];
-  const method = state[columns.method];
-  if (!P.isString(source) || !isMethod(method)) return Option.none();
-  const hash = state[columns.sourceHash];
-  const sourceHash =
-    P.isString(hash) && SOURCE_HASH.test(hash) ? Option.some(hash) : Option.none<string>();
-  if (P.isBigInt(version)) {
-    return Option.some({ source, sourceVersion: version, sourceHash, method });
-  }
-  if (P.isString(version) && DECIMAL.test(version)) {
-    return Option.some({ source, sourceVersion: BigInt(version), sourceHash, method });
-  }
-  return Option.none();
-};
+export const lineageOf = (state: ChainState): Option.Option<Locale.Lineage> => lineageIn(state);
 
 /**
- * The locale patch columns that record `lineage` (the version as a decimal
- * string, and no hash as `null`, so an older one is never carried forward).
+ * The locale patch columns that record a lineage.
  *
  * @since 0.2.0
  */
-export const lineagePatch = (columns: LineageColumns, lineage: LocaleLineage): ChainPatch => ({
-  [columns.source]: lineage.source,
-  [columns.sourceVersion]: lineage.sourceVersion.toString(),
-  [columns.sourceHash]: Option.getOrNull(lineage.sourceHash),
-  [columns.method]: lineage.method,
-});
+export const lineagePatch = (lineage: {
+  readonly source: string;
+  readonly sourceRevision: number;
+  readonly method: TranslationMethod;
+}): ChainPatch => lineageState(lineage);
 
 // ── The seams ─────────────────────────────────────────────────────────
 
@@ -420,7 +310,7 @@ const decodeLocaleStates = Schema.decodeUnknownOption(
  *       authorId: "bot",
  *       patch: {},
  *       locales: Option.some({
- *         fr: { title: "Bonjour", derivedFrom: "en", derivedFromVersion: "0", derivation: "machine" },
+ *         fr: { title: "Bonjour", derivedFrom: "en", derivedFromRevision: 0, derivation: "machine" },
  *       }),
  *       rationale: Option.some("machine translation"),
  *       baseVersion: 0n,
@@ -450,11 +340,8 @@ export const recordAcceptedTranslation =
     readonly agentOf: (
       proposal: AcceptedProposal["proposal"],
     ) => Effect.Effect<Option.Option<AgentRef>, E, R>;
-    /** The lineage columns; omitted, {@link defaultLineageColumns}. */
-    readonly lineage?: LineageColumns;
   }) =>
   (accepted: AcceptedProposal): Effect.Effect<void, E, R> => {
-    const columns = options.lineage ?? defaultLineageColumns;
     const { proposal, version, reviewerId } = accepted;
     const machine = Arr.filterMap(
       R.toEntries(
@@ -464,7 +351,7 @@ export const recordAcceptedTranslation =
         ),
       ),
       ([locale, state]) =>
-        Option.exists(lineageOf(columns, state), (found) => found.method === "machine")
+        Option.exists(lineageOf(state), (found) => found.method === "machine")
           ? Result.succeed(locale)
           : Result.failVoid,
     );
@@ -509,10 +396,8 @@ export const recordAcceptedTranslation =
 export interface TranslationDeclaration {
   /** The leaf's wire type, for the conflict entries. */
   readonly type: string;
-  /** The translatable columns: the leaf's locale-level columns minus the lineage ones. */
+  /** The translatable columns: the leaf's locale-level columns minus {@link lineageColumns}. */
   readonly columns: LocaleLevel["columns"];
-  /** The lineage columns; omitted, {@link defaultLineageColumns}. */
-  readonly lineage?: LineageColumns;
   /** The locale missing targets are translated from (the family's default), a canonical BCP 47 tag. */
   readonly sourceLocale: string;
   /** The locales the family keeps a translation in, canonical BCP 47 tags; a node lacking one has a `missing` pair. */
@@ -531,8 +416,10 @@ export interface TranslationPair {
   readonly source: string;
   /** `stale`: its source moved on since it was derived; `missing`: a target the node lacks. */
   readonly reason: "stale" | "missing";
-  /** The head the pair was read at, which a translation records as its source version. */
+  /** The head the pair was read at, which a direct landing expects to find. */
   readonly headVersion: bigint;
+  /** The source locale's revision there, which a translation records in its lineage. */
+  readonly sourceRevision: number;
 }
 
 /**
@@ -653,19 +540,9 @@ export const defineTranslation = <E, R, LE>(
   checkLocales(definition);
   const { type, chain, candidates, landing, sourceLocale, targets } = definition;
   const documents = definition.documents ?? {};
-  const lineage = definition.lineage ?? defaultLineageColumns;
   const translatable = HashSet.fromIterable(definition.columns);
-  /** The snapshot at `(id, version)`, none when it can't be reconstructed; the chain's own `E` propagates. */
-  const readVersion = (id: string, version: bigint) =>
-    Effect.catchTag(
-      Effect.asSome(chain.getVersion(id, version)),
-      "VersionNotFound",
-      () => Effect.succeedNone,
-    );
   const pick = (state: ChainState): ChainState =>
     R.filter(state, (_, column) => HashSet.has(translatable, column));
-
-  const hashOf = (state: ChainState): string => sourceHashOf(definition.columns, state);
 
   /** The node's head snapshot, or none for an unknown or tombstoned node. */
   const headOf = (id: string): Effect.Effect<Option.Option<VersionSnapshot>, E, R> =>
@@ -674,98 +551,57 @@ export const defineTranslation = <E, R, LE>(
         Option.filter(head, (entry) => entry.action !== "delete"),
         {
           onNone: () => Effect.succeedNone,
-          onSome: (entry) => readVersion(id, entry.version),
+          onSome: (entry) =>
+            Effect.catchTag(
+              Effect.asSome(chain.getVersion(id, entry.version)),
+              "VersionNotFound",
+              () => Effect.succeedNone,
+            ),
         },
       ),
     );
 
   /** A node's pending pairs, from its head snapshot. */
-  const pairsOf = Effect.fnUntraced(function* (id: string, head: VersionSnapshot) {
+  const pairsOf = (id: string, head: VersionSnapshot): ReadonlyArray<TranslationPair> => {
     const locales = localesOf(head);
-    const derived = Arr.getSomes(
+    const pairFrom = (source: string) => ({
+      id,
+      source,
+      headVersion: head.version,
+      sourceRevision: Option.getOrElse(R.get(head.revisions ?? {}, source), () => 0),
+    });
+    const stale = Arr.getSomes(
       Arr.map(R.toEntries(locales), ([locale, state]) =>
-        Option.match(lineageOf(lineage, state), {
-          onNone: () => Option.none(),
-          onSome: (found) =>
-            found.source === locale || !R.has(locales, found.source)
-              ? Option.none()
-              : Option.some({ locale, lineage: found }),
+        Option.flatMap(lineageOf(state), (lineage): Option.Option<TranslationPair> => {
+          const pair = pairFrom(lineage.source);
+          return R.has(locales, lineage.source) && pair.sourceRevision > lineage.sourceRevision
+            ? Option.some({ ...pair, locale, reason: "stale" })
+            : Option.none();
         }),
       ),
     );
-    const versions = Arr.dedupe(
-      Arr.map(
-        Arr.filter(derived, ({ lineage: found }) => Option.isNone(found.sourceHash)),
-        ({ lineage: found }) => found.sourceVersion,
-      ),
+    if (!R.has(locales, sourceLocale)) return stale;
+    const missing = Arr.map(
+      Arr.filter(targets, (locale) => locale !== sourceLocale && !R.has(locales, locale)),
+      (locale): TranslationPair => ({ ...pairFrom(sourceLocale), locale, reason: "missing" }),
     );
-    const then = yield* Effect.forEach(
-      versions,
-      (version) => Effect.map(readVersion(id, version), (snapshot) => [version, snapshot] as const),
-      { concurrency: 1 },
-    );
-    const at = (version: bigint) =>
-      Option.flatten(
-        Option.map(
-          Arr.findFirst(then, ([v]) => v === version),
-          ([, snapshot]) => snapshot,
-        ),
-      );
-    const stale = Arr.getSomes(
-      Arr.map(derived, ({ locale, lineage: found }) => {
-        const now = pick(locales[found.source] ?? {});
-        const isStale = Option.match(found.sourceHash, {
-          onSome: (hash) => hash !== hashOf(now),
-          onNone: () =>
-            Option.match(at(found.sourceVersion), {
-              onNone: () => true,
-              onSome: (snapshot) =>
-                !R.isEmptyRecord(diffStates(pick(localesOf(snapshot)[found.source] ?? {}), now)),
-            }),
-        });
-        return isStale
-          ? Option.some<TranslationPair>({
-              id,
-              locale,
-              source: found.source,
-              reason: "stale",
-              headVersion: head.version,
-            })
-          : Option.none();
-      }),
-    );
-    const missing = R.has(locales, sourceLocale)
-      ? Arr.getSomes(
-          Arr.map(targets, (locale) =>
-            locale === sourceLocale || R.has(locales, locale)
-              ? Option.none()
-              : Option.some<TranslationPair>({
-                  id,
-                  locale,
-                  source: sourceLocale,
-                  reason: "missing",
-                  headVersion: head.version,
-                }),
-          ),
-        )
-      : [];
     return [...stale, ...missing];
-  });
+  };
 
   const page = Effect.fnUntraced(function* (request: TranslationPageRequest) {
     const limit = Math.min(Math.max(Math.trunc(request.limit) || 1, 1), MAX_PAGE_LIMIT);
     const ids = yield* candidates.nodes({ after: request.after, limit });
-    const empty: ReadonlyArray<TranslationPair> = [];
     const nodes = yield* Effect.forEach(
       ids,
       (id) =>
-        Effect.flatMap(headOf(id), (head) =>
-          Option.match(head, {
-            onNone: () => Effect.succeed({ id, head, pairs: empty }),
-            onSome: (snapshot) =>
-              Effect.map(pairsOf(id, snapshot), (pairs) => ({ id, head, pairs })),
+        Effect.map(headOf(id), (head) => ({
+          id,
+          head,
+          pairs: Option.match(head, {
+            onNone: (): ReadonlyArray<TranslationPair> => [],
+            onSome: (snapshot) => pairsOf(id, snapshot),
           }),
-        ),
+        })),
       { concurrency: 1 },
     );
     const next = ids.length < limit ? Option.none() : Arr.last(ids);
@@ -835,10 +671,9 @@ export const defineTranslation = <E, R, LE>(
           pair.locale,
           {
             ...values,
-            ...lineagePatch(lineage, {
+            ...lineagePatch({
               source: pair.source,
-              sourceVersion: pair.headVersion,
-              sourceHash: Option.some(hashOf(locales[pair.source] ?? {})),
+              sourceRevision: pair.sourceRevision,
               method: "machine",
             }),
           },
@@ -890,10 +725,9 @@ export const defineTranslation = <E, R, LE>(
             }),
             recordLanded(id, head.version + 1n, agents),
           )
-        : // A proposal carries its locale patch as JSON: the translated values
-          // and the string lineage columns decode as such, and anything else
-          // (a bigint, a `Date`) is refused here, as the proposal's own decode
-          // would refuse it.
+        : // A proposal carries its locale patch as JSON: a value that
+          // isn't JSON (a bigint, a `Date`) is refused here, as the proposal's
+          // own decode would refuse it.
           Effect.flatMap(Schema.decodeUnknownEffect(Schema.Json)(patch), (locales) =>
             landing.submit({
               targetId: id,
@@ -996,45 +830,35 @@ export const defineTranslation = <E, R, LE>(
 
 // ── Human edits ───────────────────────────────────────────────────────
 
-/** Whether a locale patch sets any lineage column. */
-const setsLineage = (columns: LineageColumns, patch: ChainPatch): boolean =>
-  Arr.some(
-    [columns.source, columns.sourceVersion, columns.sourceHash, columns.method],
-    (column) => patch[column] !== undefined,
-  );
-
 /**
  * A write's locale patch with every person's edit of a derived locale
  * marked `human`: a locale whose patch sets a translatable column but no
- * lineage column, and whose prior state carries a lineage, gets `method:
- * human` (its source, version and hash kept, so it still goes stale when
- * the source moves on). A patch that sets lineage itself (the sweep's own
+ * lineage column, and whose prior state carries a lineage, gets `derivation:
+ * human` (its source and revision kept, so it still goes stale when the
+ * source moves on). A patch that sets lineage itself (the sweep's own
  * `machine` writes) is left as given. Pure.
  *
  * @since 0.2.0
  */
 export const stampHumanLineage = (
-  declaration: Pick<TranslationDeclaration, "columns" | "lineage">,
+  declaration: Pick<TranslationDeclaration, "columns">,
   event: Pick<BeforeWriteEvent, "prior" | "locales">,
 ): LocalePatch => {
-  const columns = declaration.lineage ?? defaultLineageColumns;
   const translatable = HashSet.fromIterable(declaration.columns);
   const prior = Option.match(event.prior, { onNone: (): LocaleStates => ({}), onSome: localesOf });
   // oxlint-disable-next-line effect/prefer-option-over-null -- a LocalePatch entry is tri-state (`null` drops the locale, `undefined` carries it), and this passes each through unchanged
   return R.map(event.locales ?? {}, (change, locale): ChainPatch | null | undefined => {
     if (change === null || change === undefined) return change;
-    if (setsLineage(columns, change)) return change;
+    if (Arr.some(lineageColumns, (column) => change[column] !== undefined)) return change;
     const edits = Arr.some(
       R.keys(change),
       (column) => HashSet.has(translatable, column) && change[column] !== undefined,
     );
     if (!edits) return change;
-    return Option.match(lineageOf(columns, prior[locale] ?? {}), {
+    return Option.match(lineageOf(prior[locale] ?? {}), {
       onNone: () => change,
       onSome: (found): ChainPatch =>
-        found.method === "human"
-          ? change
-          : { ...change, [columns.method]: "human" satisfies ColumnValue },
+        found.method === "human" ? change : { ...change, derivation: "human" },
     });
   });
 };
@@ -1048,7 +872,7 @@ export const stampHumanLineage = (
  * @since 0.2.0
  */
 export const humanLineageHook = (
-  declaration: Pick<TranslationDeclaration, "columns" | "lineage">,
+  declaration: Pick<TranslationDeclaration, "columns">,
 ): BeforeWriteHook<never, never> => ({
   name: "translation-lineage",
   run: (event) => Effect.succeed(event.patch),
