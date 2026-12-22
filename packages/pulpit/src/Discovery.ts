@@ -460,7 +460,7 @@ export const defineDiscovery = <Row extends LeafRow, Resource, E, R>(
   const anonymous = defineSubtype<Row, Read<Row, Resource>, E, R>({
     ...unhooked,
     viewer: Effect.succeedNone,
-    toResource: (row) => ({ row, resource: leaf.toResource(row) }),
+    toResource: (row, viewer) => ({ row, resource: leaf.toResource(row, viewer) }),
   });
 
   /** The canonical paths of one page's nodes, in one batch when the store provides it. */

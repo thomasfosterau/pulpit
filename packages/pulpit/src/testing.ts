@@ -1309,6 +1309,13 @@ export interface InMemoryLeafStore extends LeafStore<LeafRow, never, never> {
   readonly owners: () => HashMap.HashMap<string, string>;
   /** Simulate an ownerless owned node: drop `id`'s owner stamp (the apps' `core.node_owner` row). */
   readonly dropOwner: (id: string) => void;
+  /**
+   * The relations its filters read, as {@link InMemoryLeafStoreOptions.relations}
+   * gave them; {@link makeInMemoryPublication}'s live view reads the same.
+   *
+   * @since 0.5.0
+   */
+  readonly relations: NonNullable<EvaluationContext["relations"]>;
 }
 
 /**
@@ -1426,6 +1433,7 @@ export const makeInMemoryLeafStore = (
         owners = HashMap.set(owners, id, ownerId);
       }),
     owners: () => owners,
+    relations,
     dropOwner: (id) => {
       owners = HashMap.remove(owners, id);
     },
@@ -2272,6 +2280,7 @@ export const makeInMemoryPublication = (options: {
   /** A row as a localised view lists it: one per locale its version carries. */
   const listed = (row: LeafRow): ReadonlyArray<LeafRow> =>
     localised ? localeRows(row, localesAt(options.chain, row.id, row.version)) : [row];
+  const { relations } = options.leaves;
   let log: ReadonlyArray<PublicationFact> = [];
   const effectiveAt = (id: string, now: Date) =>
     Arr.findLast(log, (fact) => fact.id === id && fact.at.getTime() <= now.getTime());
@@ -2313,7 +2322,9 @@ export const makeInMemoryPublication = (options: {
       Arr.flatMap(
         Arr.getSomes(
           Arr.map(rows, (head) =>
-            evaluate(headFor, head, { now }) ? Option.some(headOf(head, now)) : liveOf(head, now),
+            evaluate(headFor, head, { now, relations })
+              ? Option.some(headOf(head, now))
+              : liveOf(head, now),
           ),
         ),
         listed,
@@ -2362,19 +2373,19 @@ export const makeInMemoryPublication = (options: {
     list: (query) =>
       atNow((now) =>
         Effect.map(chosen(query.headFor, now), (rows) =>
-          viewPage(options.leaves.columns, rows, query, { now }),
+          viewPage(options.leaves.columns, rows, query, { now, relations }),
         ),
       ),
     listLocalised: (query) =>
       atNow((now) =>
         Effect.map(chosen(query.headFor, now), (rows) =>
-          fallbackPage(options.leaves.columns, rows, query, { now }),
+          fallbackPage(options.leaves.columns, rows, query, { now, relations }),
         ),
       ),
     distinct: (query) =>
       atNow((now) =>
         Effect.map(chosen(query.headFor, now), (rows) =>
-          distinctPage(options.leaves.columns, rows, query, { now }),
+          distinctPage(options.leaves.columns, rows, query, { now, relations }),
         ),
       ),
   };
@@ -2395,7 +2406,7 @@ export const makeInMemoryPublication = (options: {
             options.leaves.columns,
             Arr.flatMap(rows, (row) => listed(headOf(row, now))),
             query,
-            { now },
+            { now, relations },
           ),
         ),
       ),
@@ -2406,7 +2417,7 @@ export const makeInMemoryPublication = (options: {
             options.leaves.columns,
             Arr.flatMap(rows, (row) => listed(headOf(row, now))),
             query,
-            { now },
+            { now, relations },
           ),
         ),
       ),
@@ -2417,7 +2428,7 @@ export const makeInMemoryPublication = (options: {
             options.leaves.columns,
             Arr.flatMap(rows, (row) => listed(headOf(row, now))),
             query,
-            { now },
+            { now, relations },
           ),
         ),
       ),
