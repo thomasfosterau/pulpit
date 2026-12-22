@@ -19,15 +19,11 @@ import { describe, expect } from "vite-plus/test";
 import { defineDiscovery, type DiscoveryMetadataProjection } from "../src/Discovery.ts";
 import { editorialResourceFields, type EditorialFacet } from "../src/Editorial.ts";
 import { and, eq, LOCALE_COLUMN } from "../src/Filter.ts";
-import {
-  defineLocaleLevel,
-  defineSubtype,
-  ownedAccess,
-  type BeforeWriteHook,
-  type LeafRow,
-  type SubtypeDefinition,
-  type Viewer,
-} from "../src/Subtype.ts";
+import { ownedAccess } from "../src/Access.ts";
+import type { BeforeWriteHook } from "../src/Hooks.ts";
+import { defineLocaleLevel } from "../src/Localisation.ts";
+import { defineSubtype, type LeafRow, type SubtypeDefinition } from "../src/Subtype.ts";
+import type { Viewer } from "../src/Viewer.ts";
 import {
   makeInMemoryFollowers,
   makeInMemoryLeafStore,

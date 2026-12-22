@@ -11,14 +11,10 @@ import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import { routable, type Resolution } from "../src/Paths.ts";
-import {
-  defineSubtype,
-  nobodyFollows,
-  ownedAccess,
-  subtypeHandlers,
-  type LeafRow,
-  type Viewer,
-} from "../src/Subtype.ts";
+import { ownedAccess } from "../src/Access.ts";
+import { defineSubtype, type LeafRow } from "../src/Subtype.ts";
+import { subtypeHandlers } from "../src/SubtypeHandlers.ts";
+import { nobodyFollows, type Viewer } from "../src/Viewer.ts";
 import {
   makeInMemoryVersionChain,
   makeInMemoryLeafStore,

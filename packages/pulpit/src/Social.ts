@@ -43,16 +43,16 @@ import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { always, isNotIn, type ListFilter, type MemberSet } from "./Filter.ts";
-import { nowDate, signedIn as signedInAs } from "./internal/plain-rows.ts";
 import {
+  always,
+  isNotIn,
   pageWindow,
-  type FollowerSeam,
+  type ListFilter,
+  type MemberSet,
   type Page,
-  type Unauthorized,
-  type Viewer,
-  type ViewerAccount,
-} from "./Subtype.ts";
+} from "./Filter.ts";
+import { nowDate, signedIn as signedInAs } from "./internal/plain-rows.ts";
+import type { FollowerSeam, Unauthorized, Viewer, ViewerAccount } from "./Viewer.ts";
 import { knownViewerOf } from "./internal/delegated-access.ts";
 
 // ── Vocabulary ────────────────────────────────────────────────────────
@@ -275,7 +275,7 @@ export interface AccountVisibility<R> {
 }
 
 /**
- * The follower seam a social store fills (`./Subtype`'s
+ * The follower seam a social store fills (`./Viewer`'s
  * {@link FollowerSeam}), so a `followers` row is readable by the accounts
  * with an approved follow of its owner. A pending request grants no access.
  *

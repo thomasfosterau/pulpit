@@ -18,7 +18,7 @@
  *   {@link RerankerSeam} may reorder the fused candidates, never add one.
  * - **Scope on every branch.** A {@link SearchBranch} is a store seam (the
  *   ranked query is the application's SQL) handed the leaf's
- *   `searchScopeFilter` (`./Subtype`), which its SQL must apply, the
+ *   {@link searchScopeFilter}, which its SQL must apply, the
  *   live-row rule included, so no branch can rank a row `list` hides
  *   (`SEC-AUTH-ENUM-001`). {@link hybridSearch} hands every branch the same
  *   scope. `./testing`'s `scopeCheckedBranch` wraps a branch and fails
@@ -41,6 +41,12 @@
  * @since 0.1.0
  */
 
+import type { LeafAccess, ReadableRule } from "./Access.ts";
+import { always, MAX_PAGE_LIMIT, pageWindow, type ListFilter } from "./Filter.ts";
+import type { SubtypeOps } from "./Subtype.ts";
+import type { AccessPolicy, FollowerSeam, Viewer } from "./Viewer.ts";
+import { SubtypeDeclarationError } from "./internal/declaration-error.ts";
+import { listScope, ownHeadsOf, readsEveryHead } from "./internal/read-scope.ts";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
@@ -50,9 +56,7 @@ import * as Order from "effect/Order";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import { DocumentHash, onDocumentInsert, type DocumentStore } from "./Documents.ts";
-import type { ListFilter } from "./Filter.ts";
 import { byCodePoint } from "./internal/list-order.ts";
-import { MAX_PAGE_LIMIT, pageWindow } from "./Subtype.ts";
 
 // ── Fusion ────────────────────────────────────────────────────────────
 
@@ -255,7 +259,7 @@ export const applyReranking = (
 export interface BranchRequest {
   readonly query: string;
   /**
-   * The leaf's `searchScopeFilter` for the viewer (`./Subtype`). The branch
+   * The leaf's `searchScopeFilter` for the viewer. The branch
    * must apply it in the same query that ranks (rendered as the leaf's
    * `list` renders its filter), so a row outside it is never ranked and its
    * rank never shifts another hit's (`SEC-AUTH-ENUM-001`).
@@ -263,7 +267,7 @@ export interface BranchRequest {
   readonly scope: ListFilter;
   /**
    * On a publish-gated leaf, the heads the viewer reads: the leaf's
-   * `searchHeadFor` for the viewer (`./Subtype`), exactly the `headFor` its
+   * `searchHeadFor` for the viewer, exactly the `headFor` its
    * `list` hands `LiveView.list`. A branch over a gated leaf
    * ranks, per node, its head when it matches this and its live row
    * otherwise, so a reader's search never scores a head's unpublished text
@@ -656,3 +660,189 @@ export const sweepEmbeddings = <Document, E, R>(
     );
     return yield* Ref.get(total);
   }).pipe(Effect.withSpan("search.sweepEmbeddings"));
+
+// ── The search projection and read scope ──────────────────────────────
+
+/**
+ * A searchable field's rank weight, PostgreSQL's `setweight` labels from the
+ * strongest (`A`) to the weakest (`D`).
+ *
+ * @since 0.1.0
+ */
+export type SearchWeight = "A" | "B" | "C" | "D";
+
+/**
+ * One indexed column of a {@link SearchProjection} and its weight.
+ *
+ * @since 0.1.0
+ */
+export interface SearchField {
+  readonly column: string;
+  readonly weight: SearchWeight;
+}
+
+/**
+ * A leaf's searchable projection: which view columns its search
+ * view indexes, at what weight, and the column naming each row's text
+ * search configuration (its language), if any. Declared once, beside the
+ * leaf's registry entry, so the application's search-view generator and
+ * `defineSubtype` (`search`) read the same value. The ranking itself
+ * (full text, trigram, vectors, their fusion) is the application's SQL.
+ *
+ * @since 0.1.0
+ */
+export interface SearchProjection {
+  /** The indexed columns, each once, strongest first by convention. */
+  readonly fields: ReadonlyArray<SearchField>;
+  /** The view column holding each row's text search configuration, or none for one fixed configuration. */
+  readonly languageColumn: Option.Option<string>;
+}
+
+/**
+ * Declare a {@link SearchProjection}. Throws {@link SubtypeDeclarationError}
+ * at import, as a registry violation is, for no field, a column named twice
+ * or a weight outside `A`–`D`; `defineSubtype` checks the columns
+ * against the view.
+ *
+ * @example
+ * ```ts
+ * import { strictEqual } from "node:assert";
+ * import { defineSearchProjection } from "@thomasfosterau/pulpit/Search";
+ *
+ * const posts = defineSearchProjection({
+ *   fields: [
+ *     { column: "title", weight: "A" },
+ *     { column: "excerpt", weight: "B" },
+ *   ],
+ *   languageColumn: "language",
+ * });
+ * strictEqual(posts.fields.length, 2);
+ * ```
+ *
+ * @since 0.1.0
+ */
+export const defineSearchProjection = (declaration: {
+  readonly fields: ReadonlyArray<SearchField>;
+  readonly languageColumn?: string;
+}): SearchProjection => {
+  if (!Arr.isReadonlyArrayNonEmpty(declaration.fields)) {
+    throw new SubtypeDeclarationError({ message: "search declares no field" });
+  }
+  const repeated = Arr.findFirst(declaration.fields, (field, index) =>
+    declaration.fields.slice(0, index).some((earlier) => earlier.column === field.column),
+  );
+  if (Option.isSome(repeated)) {
+    throw new SubtypeDeclarationError({
+      message: `search names '${repeated.value.column}' twice`,
+    });
+  }
+  const unweighted = Arr.findFirst(
+    declaration.fields,
+    (field) => !Arr.contains(["A", "B", "C", "D"], field.weight),
+  );
+  if (Option.isSome(unweighted)) {
+    throw new SubtypeDeclarationError({
+      message: `search weighs '${unweighted.value.column}' outside A–D`,
+    });
+  }
+  return {
+    fields: declaration.fields,
+    languageColumn: Option.fromNullishOr(declaration.languageColumn),
+  };
+};
+
+/**
+ * The read scope a search over one leaf must apply to its hits: exactly the
+ * filter `defineSubtype`'s `list` reads under (`list` calls this), the
+ * soft-delete arm, the access kind's privacy arm (owned visibility and draft
+ * through `ownedListFilter`; the reference privacy arm with its
+ * followers, `PUB-009`), the leaf's own `readable` rule when it declares one
+ * (pass it, or the search shows rows `list` hides) and the family's own
+ * `where`, so a search can never
+ * surface a row `list` hides (`SEC-AUTH-ENUM-001`). The application renders
+ * it into its search query as the list store renders it into the list's. On
+ * a leaf with the live pointer (`SubtypeDefinition.publication`) the
+ * search matches over the rows `LiveView`'s `list` reads (the viewer's
+ * own at the head, every other node's live row), never every head, so a
+ * match never scores text a reader cannot see.
+ *
+ * @since 0.1.0
+ */
+export const searchScopeFilter = (
+  leaf: {
+    readonly access: LeafAccess;
+    readonly columns: HashSet.HashSet<string>;
+    readonly policy: AccessPolicy;
+    readonly followers: FollowerSeam<unknown, unknown>;
+    /** The leaf's `SubtypeDefinition.readable`, when it declares one. */
+    readonly readable?: ReadableRule;
+  },
+  viewer: Viewer,
+  request: { readonly includeDeleted: boolean; readonly where: ListFilter },
+): ListFilter => listScope(leaf, viewer, request);
+
+/**
+ * The heads a search over one publish-gated leaf ranks for the viewer
+ *: the `headFor` `defineSubtype`'s `list` hands
+ * `LiveView`'s `list`, for a search's `BranchRequest.headFor`
+ * . Every head (`always`) for a viewer on a head-reading rung
+ * (the view-private rung, or a reference leaf's corpus writers), the
+ * viewer's own (`eq(ownerColumn, id)`) on an owned leaf, and none
+ * (`never`) otherwise, the anonymous reader included. A branch then ranks,
+ * per node, the head when it matches and the live row otherwise, so it
+ * scores exactly the rows `list` would show. Meaningless on an ungated
+ * leaf, whose branches ignore it.
+ *
+ * @example
+ * ```ts
+ * import { deepStrictEqual } from "node:assert";
+ * import * as Option from "effect/Option";
+ * import { eq, never } from "@thomasfosterau/pulpit/Filter";
+ * import { ownedAccess } from "@thomasfosterau/pulpit/Access";
+ * import { searchHeadFor } from "@thomasfosterau/pulpit/Search";
+ * import type { AccessPolicy } from "@thomasfosterau/pulpit/Viewer";
+ *
+ * const policy: AccessPolicy = {
+ *   canViewPrivate: (account) => account.role === "admin",
+ *   canViewDeleted: () => false,
+ *   canModerate: () => false,
+ *   canWriteCorpus: () => false,
+ * };
+ * const leaf = { access: ownedAccess({ draft: true }), policy };
+ * deepStrictEqual(searchHeadFor(leaf, Option.none()), never);
+ * deepStrictEqual(
+ *   searchHeadFor(leaf, Option.some({ id: "u-1", role: "member" })),
+ *   eq("ownerId", "u-1"),
+ * );
+ * ```
+ *
+ * @since 0.2.0
+ */
+export const searchHeadFor = (
+  leaf: { readonly access: LeafAccess; readonly policy: AccessPolicy },
+  viewer: Viewer,
+): ListFilter =>
+  readsEveryHead(leaf.access, leaf.policy, viewer) ? always : ownHeadsOf(leaf.access, viewer);
+
+/**
+ * Hydrate ranked search hits through the leaf's gated `getMany`: one read
+ * for every hit, each re-checked against the viewer by the same predicate
+ * `get` applies, so a stale or poisoned index (a hit the search scope should
+ * have excluded, or one hidden since it was indexed) never leaks a row
+ * (`SEC-AUTH-ENUM-001`). The hits keep their rank order, a hidden or
+ * missing one is dropped, and a repeated id keeps its first, best rank.
+ * Fails with the store's `E`.
+ *
+ * @since 0.1.0
+ */
+export const hydrateSearchHits = <Hit extends { readonly id: string }, Resource, E, R>(
+  ops: Pick<SubtypeOps<Resource, E, R>, "getMany">,
+  hits: ReadonlyArray<Hit>,
+): Effect.Effect<ReadonlyArray<{ readonly hit: Hit; readonly resource: Resource }>, E, R> => {
+  const ranked = Arr.dedupeWith(hits, (a, b) => a.id === b.id);
+  return Effect.map(ops.getMany(Arr.map(ranked, (hit) => hit.id)), (shown) =>
+    Arr.flatMap(ranked, (hit) =>
+      Option.toArray(Option.map(HashMap.get(shown, hit.id), (resource) => ({ hit, resource }))),
+    ),
+  );
+};

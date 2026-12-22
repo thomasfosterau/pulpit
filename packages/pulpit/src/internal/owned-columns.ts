@@ -1,5 +1,5 @@
 /**
- * **The owned leaf's row reading**, shared by `./Subtype` and `./Edges` so
+ * **The owned leaf's row reading**, shared by `./Access`, `./Subtype` and `./Edges` so
  * the two cannot read the same view or row differently: the declared-column
  * check, the facts read off a row, and the predicate
  * over those facts, which `canViewOwned` delegates to and which
@@ -26,7 +26,7 @@ import {
   type Seam,
 } from "./delegated-access.ts";
 
-/** The owned access declaration's column names, structurally (`./Subtype`'s owned `LeafAccess` fits). */
+/** The owned access declaration's column names, structurally (`./Access`' owned `LeafAccess` fits). */
 interface OwnedColumns {
   readonly ownerColumn: string;
   readonly visibilityColumn: string;
@@ -37,7 +37,7 @@ interface OwnedColumns {
 }
 
 /**
- * The facts {@link canViewOwnedRow} reads off an owned row: `./Subtype`'s
+ * The facts {@link canViewOwnedRow} reads off an owned row: `./Access`'
  * `OwnedFacts`, except that the owner may be absent. A row whose owner
  * column holds no string has no owner.
  */

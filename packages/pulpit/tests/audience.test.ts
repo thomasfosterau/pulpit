@@ -19,7 +19,7 @@ import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { audienceSeam, defineAudience, type MembershipRole } from "../src/Audience.ts";
 import { memberValues, noMembers } from "../src/Filter.ts";
-import type { Viewer, ViewerAccount } from "../src/Subtype.ts";
+import type { Viewer, ViewerAccount } from "../src/Viewer.ts";
 import { makeInMemoryMembershipStore } from "../src/testing.ts";
 import { member, NOW, otherMember } from "./fixtures.ts";
 

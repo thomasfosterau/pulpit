@@ -42,14 +42,19 @@ Every module is a namespace on the root export (`import { Content, Registry } fr
 
 | Subpath | Contents |
 | --- | --- |
-| `.` | Every module below as a namespace (`Content`, `Editorial`, `Registry`, `VersionChain`, `Leaf`, `Traits`, `Filter`, `Subtype`, `Publication`, `Documents`, `Edges`, `Proposals`, `Blobs`, `BlobMaintenance`, `Paths`, `Pages`, `Moderation`, `WorkingCopy`, `Comments`, `Purge`, `Search`, `Budgets`, `Reactions`, `Cache`, `Collections`, `Links`, `Social`, `Discovery`, `ReferenceImport`, `Notifications`). |
+| `.` | Every module below as a namespace (`Content`, `Editorial`, `Registry`, `VersionChain`, `Leaf`, `Traits`, `Filter`, `Viewer`, `Access`, `Subtype`, `Hooks`, `Localisation`, `SubtypeHandlers`, `Publication`, `Documents`, `Edges`, `Proposals`, `Blobs`, `BlobMaintenance`, `Paths`, `Pages`, `Moderation`, `WorkingCopy`, `Comments`, `Purge`, `Search`, `Budgets`, `Reactions`, `Cache`, `Collections`, `Links`, `Social`, `Discovery`, `ReferenceImport`, `Notifications`). |
 | **Content model** |  |
 | [`./Content`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/content-model.md#content) | The Content-axis field spreads (`visibility`, `draft`, timestamps, the tombstone), `ownerRef`, the base `content` resource. |
 | [`./Editorial`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/content-model.md#editorial) | Per-leaf status, confidence and importance vocabularies, their versioned resource fields and validation, and their Discovery metadata projection. |
 | [`./Registry`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/content-model.md#registry) | The registry flag vocabulary (`owned` ⊕ `referenceData`, `pageable`, `agent`, `searchable`, `routable`, `localised`) over effect-domain types, their ontology (`make`) and the families derived from it. |
 | [`./Documents`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/content-model.md#documents) | The content-addressed `DocumentStore` seam and its first-insert hook, the `DocumentHash` it is keyed by, the `documentRef` field spread, and the hash contract's `canonicalText`. |
-| [`./Filter`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/content-model.md#filter) | `ListFilter`, the read-predicate tree a store renders to SQL, and its in-memory `evaluate`. |
-| [`./Subtype`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/read-model.md#subtype) | `LeafAccess`, the read scope and viewer predicates, the write gates, `defineSubtype`, `subtypeHandlers`, and the lifecycle hook seam (before / after every write). |
+| [`./Filter`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/content-model.md#filter) | `ListFilter`, the read-predicate tree a store renders to SQL, and its in-memory `evaluate`; and the `Page` a list answers. |
+| [`./Viewer`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/read-model.md#viewer) | The viewer, the role axes (`AccessPolicy`), the `FollowerSeam`, and the `Unauthorized` and `Forbidden` errors. |
+| [`./Access`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/read-model.md#access) | `LeafAccess`, the read scope and viewer predicates, and the write gates. |
+| [`./Subtype`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/read-model.md#subtype) | `defineSubtype`, the operations it returns, and the `LeafStore` and live-pointer seams. |
+| [`./Hooks`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/read-model.md#hooks) | The lifecycle hooks before and after every write, and `WriteRejected`. |
+| [`./Localisation`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/read-model.md#localisation) | A leaf's translated columns (`defineLocaleLevel`), and the locales an `Accept-Language` header asks for. |
+| [`./SubtypeHandlers`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/read-model.md#subtypehandlers) | A leaf's operations as handlers: `subtypeHandlers`, and `subtypeResourceHandlers` for effect-jsonapi. |
 | **History and review** |  |
 | [`./VersionChain`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/history-and-review.md#version-chain) | The append-only node/version chain: the operation-level `VersionChain` port, the before-append hook layer over it (`defineVersionChain`), raw newest-first version enumeration with change notes and derived dates, and the field-level version compare (`diffStates`, `compare`). |
 | [`./Leaf`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/history-and-review.md#leaf) | A leaf as an effect-domain `Type`: the create, edit, archive and restore commands on the application's aggregate, and its `VersionChain` over any effect-domain backend. |
@@ -90,7 +95,7 @@ Every module is a namespace on the root export (`import { Content, Registry } fr
 | **Testing** |  |
 | [`./testing`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/seams.md#testing) | In-memory fakes of the seams (the chain, leaf, document, edge, proposal, blob, path, report, publication, working-copy, purge, account-erasure, embedding, reaction, collection, social, membership, outbox, inbox and preference stores, the budget counter and write counts, a versioned KV, an endpoint view, a follower seam, a search branch and its scope check), for tests only. Not on the root export. |
 
-**Discovery and search** is also `./Subtype`'s searchable projection, read scope and hit hydration (see [Read model → Search](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/read-model.md#subtype)), which `./Search` builds on. **Localisation** is the version chain's locale level (`./VersionChain`, `./Subtype`'s `getLocalised` and `./Filter`'s `locale` arm), not a module of its own.
+**Discovery and search**: `./Search`'s searchable projection, read scope and hit hydration are described in [Read model → Search](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/read-model.md#subtype).
 
 The operations are written against seams that the application fills; their expected shapes, with a SQL sketch of each, are in [docs/seams.md](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/seams.md).
 

@@ -11,7 +11,8 @@ import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as P from "effect/Predicate";
-import { MAX_PAGE_LIMIT, readableOwners } from "@thomasfosterau/pulpit/Subtype";
+import { MAX_PAGE_LIMIT } from "@thomasfosterau/pulpit/Filter";
+import { readableOwners } from "@thomasfosterau/pulpit/Subtype";
 import type { Author } from "../Api.ts";
 import {
   ROUTES,

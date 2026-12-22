@@ -30,13 +30,10 @@ import {
 } from "../src/Budgets.ts";
 import { defineReports } from "../src/Moderation.ts";
 import { defineProposals, InvalidProposalPatch } from "../src/Proposals.ts";
-import {
-  defineSubtype,
-  ownedAccess,
-  WriteRejected,
-  type LeafRow,
-  type Viewer,
-} from "../src/Subtype.ts";
+import { ownedAccess } from "../src/Access.ts";
+import { WriteRejected } from "../src/Hooks.ts";
+import { defineSubtype, type LeafRow } from "../src/Subtype.ts";
+import type { Viewer } from "../src/Viewer.ts";
 import {
   makeInMemoryBudgetCounter,
   makeInMemoryVersionChain,

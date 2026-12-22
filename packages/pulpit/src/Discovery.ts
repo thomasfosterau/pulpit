@@ -83,25 +83,21 @@ import {
   gt,
   gte,
   isNull,
-  LOCALE_COLUMN,
   locale as localeArm,
+  LOCALE_COLUMN,
   lt,
   lte,
+  MAX_PAGE_LIMIT,
   or,
+  pageWindow,
   type Comparable,
   type ListFilter,
 } from "./Filter.ts";
 import type { PathStore } from "./Paths.ts";
 import { byCodePoint } from "./internal/list-order.ts";
 import { serveablePolicy } from "./Publication.ts";
-import {
-  defineSubtype,
-  MAX_PAGE_LIMIT,
-  pageWindow,
-  type AfterWriteHook,
-  type LeafRow,
-  type SubtypeDefinition,
-} from "./Subtype.ts";
+import type { AfterWriteHook } from "./Hooks.ts";
+import { defineSubtype, type LeafRow, type SubtypeDefinition } from "./Subtype.ts";
 import type {
   ColumnValue,
   VersionAction,

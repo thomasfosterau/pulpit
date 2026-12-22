@@ -45,7 +45,7 @@ import type { ColumnValue } from "../VersionChain.ts";
 const isVisibility = Schema.is(Visibility);
 
 /**
- * The parts of `./Subtype`'s viewer, policy and follower seam the bridge
+ * The parts of `./Viewer`'s viewer, policy and follower seam the bridge
  * reads, structurally.
  *
  * @internal

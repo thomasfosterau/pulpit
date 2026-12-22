@@ -17,18 +17,18 @@
  *   bot, a group);
  * - `owned` — a multi-tenant leaf: `owner_id` on the stable row, a
  *   `visibility` on the version row, writes gated by owner-or-rung, reads by
- *   the viewer predicate (`./Subtype`);
+ *   the viewer predicate (`./Access`);
  * - `referenceData` — corpus material: written directly at the corpus-write
  *   rung, proposed by anyone signed in, publicly readable;
  * - `searchable` — a search plane emits it;
  * - `routable` — addressed by a path claim on its root node (`./Paths`);
  * - `localised` — carries a locale level in its chain: its
  *   translated columns per locale, declared beside the entry with
- *   `./Subtype`'s `defineLocaleLevel`.
+ *   `./Localisation`'s `defineLocaleLevel`.
  *
  * `owned` and `referenceData` are mutually exclusive: a leaf sits on one
  * side of the trust model or the other, and the subtype factory reads the
- * same fact from the leaf declaration's `access` (`./Subtype`). The flags
+ * same fact from the leaf declaration's `access` (`./Access`). The flags
  * cross-cut the tree, so none can be derived from tree position alone. What
  * IS derived from it is branch membership: every resource-bearing leaf among
  * the branch root's subtypes ({@link branchMembers}).

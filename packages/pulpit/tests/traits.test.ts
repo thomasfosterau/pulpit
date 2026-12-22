@@ -24,7 +24,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, test } from "vite-plus/test";
 import * as Leaf from "../src/Leaf.ts";
 import { moderatedColumns } from "../src/Moderation.ts";
-import { ownedAccess } from "../src/Subtype.ts";
+import { ownedAccess } from "../src/Access.ts";
 import * as Traits from "../src/Traits.ts";
 
 const ACTOR = Option.some("u-author");

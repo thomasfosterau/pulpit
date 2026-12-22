@@ -24,7 +24,9 @@ import {
   type RelationshipKey,
   type SocialStore,
 } from "../src/Social.ts";
-import { defineSubtype, ownedAccess, type LeafRow, type Viewer } from "../src/Subtype.ts";
+import { ownedAccess } from "../src/Access.ts";
+import { defineSubtype, type LeafRow } from "../src/Subtype.ts";
+import type { Viewer } from "../src/Viewer.ts";
 import {
   makeInMemoryVersionChain,
   makeInMemoryLeafStore,

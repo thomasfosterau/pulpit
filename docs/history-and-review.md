@@ -207,7 +207,7 @@ const moderation = defineModeration({ target: comments, declaration, viewer, pol
 // moderation.moderate(id, "approved")
 ```
 
-- **The rules** (`moderatePatch`, run as `moderationHook`, a before hook on [`./Subtype`'s lifecycle seam](read-model.md#subtype), so every write path honours them):
+- **The rules** (`moderatePatch`, run as `moderationHook`, a before hook on [the lifecycle hooks](read-model.md#hooks), so every write path honours them):
   - A create stores `pending`, and a create asking for another state fails `WriteRejected`.
   - Only the moderate rung changes the state, along `isModerationTransition`: `pending → approved | rejected`, re-moderation between `approved` and `rejected`, and re-review back to `pending`. Anyone else's change fails `WriteRejected`, appending nothing. A patch echoing the current state changes nothing.
   - A decision is stamped into the declared `moderatedAtColumn` and `moderatedByColumn`.

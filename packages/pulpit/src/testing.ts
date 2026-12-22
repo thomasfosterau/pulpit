@@ -100,6 +100,7 @@ import {
   type EvaluationContext,
   type FilterRow,
   type ListFilter,
+  type Page,
 } from "./Filter.ts";
 import { byCodePoint, rowOrder } from "./internal/list-order.ts";
 import { dateAt, nowDate } from "./internal/plain-rows.ts";
@@ -114,7 +115,7 @@ import {
   type SearchBranch,
 } from "./Search.ts";
 import type { ReactionRow, ReactionStore } from "./Reactions.ts";
-import type { KvEntry, VersionedKv } from "./Cache.ts";
+import type { KvEntry, ResourceCacheSeam, VersionedKv } from "./Cache.ts";
 import type { CollectionEntry, CollectionStore } from "./Collections.ts";
 import type {
   GroupOwnerStore,
@@ -142,19 +143,16 @@ import { PathTaken, type PathEntry, type PathStore } from "./Paths.ts";
 import type { ReportResolution, ReportRow, ReportStore } from "./Moderation.ts";
 import type { ProposalListing, ProposalRow, ProposalStore } from "./Proposals.ts";
 import type { WorkingCopy, WorkingCopyKey, WorkingCopyStore } from "./WorkingCopy.ts";
+import type { PublicationFact, PublicationStore } from "./Publication.ts";
 import type {
-  FollowerSeam,
+  DistinctQuery,
   LeafRow,
   LeafStore,
-  DistinctQuery,
   ListOrder,
-  LocalisedListQuery,
-  Page,
   LiveView,
-  PublicationFact,
-  PublicationStore,
-  ResourceCacheSeam,
+  LocalisedListQuery,
 } from "./Subtype.ts";
+import type { FollowerSeam } from "./Viewer.ts";
 import {
   localesOf,
   MAX_HISTORY_LIMIT,

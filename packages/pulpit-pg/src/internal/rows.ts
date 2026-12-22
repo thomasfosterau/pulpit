@@ -27,17 +27,17 @@ import {
   always,
   LOCALE_COLUMN,
   MAX_SET_VALUES,
+  pageWindow,
   type ListFilter,
+  type Page,
 } from "@thomasfosterau/pulpit/Filter";
 import type { BranchRequest, RankedHit, SearchBranch } from "@thomasfosterau/pulpit/Search";
-import {
-  pageWindow,
-  type DistinctQuery,
-  type LeafRow,
-  type LeafStore,
-  type ListOrder,
-  type LocalisedListQuery,
-  type Page,
+import type {
+  DistinctQuery,
+  LeafRow,
+  LeafStore,
+  ListOrder,
+  LocalisedListQuery,
 } from "@thomasfosterau/pulpit/Subtype";
 import { VersionAction } from "@thomasfosterau/pulpit/VersionChain";
 import * as Arr from "effect/Array";

@@ -503,8 +503,7 @@ The kernel's `SearchBranch` ([Seams → `SearchBranch`](seams.md#searchbranche-r
 ```ts
 import { Expr } from "@thomasfosterau/effect-orm";
 import { fullTextRank, makeSearchBranch } from "@thomasfosterau/pulpit-pg/Search";
-import { searchHeadFor, searchScopeFilter } from "@thomasfosterau/pulpit/Subtype";
-import { hybridSearch } from "@thomasfosterau/pulpit/Search";
+import { hybridSearch, searchHeadFor, searchScopeFilter } from "@thomasfosterau/pulpit/Search";
 import * as Schema from "effect/Schema";
 
 // VersionTree.views(tree, tables, { schema, branches: { work: { project: (leaf, c) => ({

@@ -171,7 +171,7 @@ export interface RoutableConfig<E, R> {
  * node's claim fails {@link PathTaken}), and a tombstone or a state with no
  * path frees it. A restore into a path another node took meanwhile therefore
  * fails `PathTaken`, and its append rolls back with it. Wrap the result with
- * `./Subtype`'s `subtypeHandlers` as the leaf's own operations, so its
+ * `./SubtypeHandlers`' `subtypeHandlers` as the leaf's own operations, so its
  * `transact` covers the claims.
  *
  * @example
@@ -180,7 +180,8 @@ export interface RoutableConfig<E, R> {
  * import * as Effect from "effect/Effect";
  * import * as Option from "effect/Option";
  * import { routable } from "@thomasfosterau/pulpit/Paths";
- * import { defineSubtype, nobodyFollows } from "@thomasfosterau/pulpit/Subtype";
+ * import { defineSubtype } from "@thomasfosterau/pulpit/Subtype";
+ * import { nobodyFollows } from "@thomasfosterau/pulpit/Viewer";
  * import {
  *   makeInMemoryVersionChain,
  *   makeInMemoryLeafStore,

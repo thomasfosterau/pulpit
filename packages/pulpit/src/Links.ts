@@ -63,7 +63,8 @@ import * as Ref from "effect/Ref";
 import { MAX_COLLECTION_SIZE, type CollectionOps } from "./Collections.ts";
 import { localeFallbacks, type LocalisedResolution } from "./Pages.ts";
 import type { PathNotFound } from "./Paths.ts";
-import type { LocalisedResource, SubtypeOps } from "./Subtype.ts";
+import type { LocalisedResource } from "./Localisation.ts";
+import type { SubtypeOps } from "./Subtype.ts";
 import type { NodeNotFound } from "./VersionChain.ts";
 
 /**
@@ -213,7 +214,9 @@ interface ReadEntry<Entry> extends LocalisedResource<Entry> {
  * import { defineLinkList } from "@thomasfosterau/pulpit/Links";
  * import { resolveLocalised } from "@thomasfosterau/pulpit/Pages";
  * import { routable } from "@thomasfosterau/pulpit/Paths";
- * import { defineLocaleLevel, defineSubtype, nobodyFollows } from "@thomasfosterau/pulpit/Subtype";
+ * import { defineLocaleLevel } from "@thomasfosterau/pulpit/Localisation";
+ * import { defineSubtype } from "@thomasfosterau/pulpit/Subtype";
+ * import { nobodyFollows } from "@thomasfosterau/pulpit/Viewer";
  * import {
  *   makeInMemoryCollectionStore,
  *   makeInMemoryLeafStore,

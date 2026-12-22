@@ -66,7 +66,8 @@ import {
 } from "./Blobs.ts";
 import { defineCollection, type CollectionDefinition, type CollectionOps } from "./Collections.ts";
 import { qOf } from "./internal/qvalue.ts";
-import { MAX_PAGE_LIMIT, type SubtypeOps } from "./Subtype.ts";
+import { MAX_PAGE_LIMIT } from "./Filter.ts";
+import type { SubtypeOps } from "./Subtype.ts";
 import type { ChainState } from "./VersionChain.ts";
 
 // ── Vocabulary ────────────────────────────────────────────────────────

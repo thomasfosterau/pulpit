@@ -15,7 +15,7 @@ import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
-import type { Viewer } from "@thomasfosterau/pulpit/Subtype";
+import type { Viewer } from "@thomasfosterau/pulpit/Viewer";
 import type { PostType, Taxonomy } from "../Api.ts";
 
 // ── Errors ────────────────────────────────────────────────────────────

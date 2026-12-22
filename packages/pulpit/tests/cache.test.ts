@@ -18,7 +18,9 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { CacheEvictionFailed, makeResourceCache, type VersionedKv } from "../src/Cache.ts";
-import { defineSubtype, ownedAccess, subtypeHandlers, type LeafRow } from "../src/Subtype.ts";
+import { ownedAccess } from "../src/Access.ts";
+import { defineSubtype, type LeafRow } from "../src/Subtype.ts";
+import { subtypeHandlers } from "../src/SubtypeHandlers.ts";
 import {
   makeInMemoryVersionChain,
   makeInMemoryFollowers,

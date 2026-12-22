@@ -10,19 +10,17 @@ import * as P from "effect/Predicate";
 import * as TestClock from "effect/testing/TestClock";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import { MAX_SET_VALUES, always } from "../src/Filter.ts";
+import { always, MAX_PAGE_LIMIT, MAX_SET_VALUES } from "../src/Filter.ts";
 import { byCodePoint } from "../src/internal/list-order.ts";
+import { ownedAccess } from "../src/Access.ts";
 import {
   defineSubtype,
-  MAX_PAGE_LIMIT,
   OwnerSetTooLarge,
-  ownedAccess,
   readableOwners,
   type LeafRow,
   type OwnersRequest,
-  type Viewer,
-  type ViewerAccount,
 } from "../src/Subtype.ts";
+import type { Viewer, ViewerAccount } from "../src/Viewer.ts";
 import {
   makeInMemoryVersionChain,
   makeInMemoryFollowers,

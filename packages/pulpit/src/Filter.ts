@@ -9,6 +9,9 @@
  * {@link evaluate} runs it against an in-memory row, which is what lets the
  * unit suite prove the list filter and the row predicate never disagree.
  *
+ * The page a list answers ({@link Page}) and the bound on its size
+ * ({@link pageWindow}) are here too.
+ *
  * The constructors here build every expression the kernel uses, and fold a
  * value SQL and JavaScript would read differently to {@link never}. Two
  * conventions sit on top of `Query`:
@@ -700,3 +703,49 @@ const holdsFor = (
  */
 export const evaluate = (filter: ListFilter, row: FilterRow, context: EvaluationContext): boolean =>
   holdsFor(filter, row, context, { isNegated: false, unanswerable: false });
+
+// ── A list page ───────────────────────────────────────────────────────
+
+/**
+ * One list page. Unless the request sets `total: false`, `total` is the
+ * unpaged number of rows matching the filter. With `total: false`, `more`
+ * reports whether a row exists past the page instead.
+ *
+ * @since 0.1.0
+ */
+export interface Page<A> {
+  readonly rows: ReadonlyArray<A>;
+  readonly total?: number;
+  readonly more?: boolean;
+}
+
+/**
+ * The hard cap on a page (`SEC-INPUT-003`): no request drives an unbounded `LIMIT`.
+ *
+ * @since 0.1.0
+ */
+export const MAX_PAGE_LIMIT = 1000;
+
+interface PageWindow {
+  readonly limit: number;
+  readonly offset: number;
+  readonly total?: boolean;
+}
+
+/**
+ * SEC-INPUT-003: a page window clamped to [1, MAX_PAGE_LIMIT] and offset >= 0; a non-finite limit reads as MAX_PAGE_LIMIT, a non-finite offset as 0. Forwards `total: false` so the store reports `more` instead of `total`.
+ *
+ * @since 0.4.0
+ */
+export const pageWindow = (request: PageWindow): PageWindow => {
+  const query = {
+    limit: Number.isFinite(request.limit)
+      ? Math.max(1, Math.min(Math.trunc(request.limit), MAX_PAGE_LIMIT))
+      : MAX_PAGE_LIMIT,
+    offset: Number.isFinite(request.offset) ? Math.max(0, Math.trunc(request.offset)) : 0,
+  } satisfies PageWindow;
+  if (request.total === false) {
+    Object.assign(query, { total: false });
+  }
+  return query;
+};

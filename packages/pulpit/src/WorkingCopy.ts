@@ -24,13 +24,14 @@
  * @since 0.1.0
  */
 
-import * as Clock from "effect/Clock";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
-import type { Forbidden, SubtypeOps, Unauthorized, WriteRejected } from "./Subtype.ts";
+import type { WriteRejected } from "./Hooks.ts";
+import { nowDate } from "./internal/plain-rows.ts";
+import type { SubtypeOps } from "./Subtype.ts";
+import type { Forbidden, Unauthorized } from "./Viewer.ts";
 import {
   NodeNotFound,
   type ChainPatch,
@@ -127,10 +128,6 @@ export interface WorkingCopyOps<E, R> {
     R
   >;
 }
-
-const nowDate: Effect.Effect<Date> = Effect.map(Clock.currentTimeMillis, (millis) =>
-  DateTime.toDate(DateTime.makeUnsafe(millis)),
-);
 
 /**
  * Bind a leaf's working copies: `leaf` gates and commits, `chain` reads

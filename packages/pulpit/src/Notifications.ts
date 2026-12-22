@@ -14,7 +14,7 @@
  * - **An event is an outbox row**, `(kind, recipient, actor, subject)`,
  *   written by the write that caused it, inside that write's transaction:
  *   a write that rolls back notifies nobody. A chain write emits through a
- *   before hook ({@link notificationHook}, the place `./Subtype` names for
+ *   before hook ({@link notificationHook}, the place `./Hooks` names for
  *   an outbox); a write that appends no version (a report, a proposal's
  *   decision, a follow) emits through {@link emitting}, inside the same
  *   transaction as the write it wraps. A draft addressed to its own actor
@@ -67,14 +67,9 @@ import { nowDate, signedIn } from "./internal/plain-rows.ts";
 import type { ProposalStore } from "./Proposals.ts";
 import type { ReportStore } from "./Moderation.ts";
 import { hasAny, type SocialStore } from "./Social.ts";
-import {
-  pageWindow,
-  type BeforeWriteEvent,
-  type BeforeWriteHook,
-  type Page,
-  type Unauthorized,
-  type Viewer,
-} from "./Subtype.ts";
+import { pageWindow, type Page } from "./Filter.ts";
+import type { BeforeWriteEvent, BeforeWriteHook } from "./Hooks.ts";
+import type { Unauthorized, Viewer } from "./Viewer.ts";
 import {
   localesOf,
   type ChainPatch,
@@ -661,7 +656,7 @@ const priorStates = (event: BeforeWriteEvent): ReadonlyArray<ChainState> =>
  * import * as Effect from "effect/Effect";
  * import * as Option from "effect/Option";
  * import { mentionCreatedHook } from "@thomasfosterau/pulpit/Notifications";
- * import type { BeforeWriteEvent } from "@thomasfosterau/pulpit/Subtype";
+ * import type { BeforeWriteEvent } from "@thomasfosterau/pulpit/Hooks";
  * import {
  *   jsonMentionExtractor,
  *   makeInMemoryDocumentStore,

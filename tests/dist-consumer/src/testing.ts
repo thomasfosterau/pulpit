@@ -17,14 +17,14 @@ import type { CacheEvictionFailed } from "@thomasfosterau/pulpit/Cache";
 import { canonicalText, type DocumentStore } from "@thomasfosterau/pulpit/Documents";
 import type { EdgeRow, EdgeStore, EdgeValues, EndpointView } from "@thomasfosterau/pulpit/Edges";
 import type { ListFilter } from "@thomasfosterau/pulpit/Filter";
+import type { ResourceCacheSeam } from "@thomasfosterau/pulpit/Cache";
 import {
   defineSubtype,
-  type FollowerSeam,
   type LeafRow,
   type LeafStore,
   type ListOrder,
-  type ResourceCacheSeam,
 } from "@thomasfosterau/pulpit/Subtype";
+import type { FollowerSeam } from "@thomasfosterau/pulpit/Viewer";
 import {
   jsonMentionExtractor,
   makeInMemoryVersionChain,

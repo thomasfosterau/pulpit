@@ -97,34 +97,32 @@ import {
   gt,
   isIn,
   isNever,
+  isNotIn,
   isNull,
   lt,
   lte,
-  isNotIn,
   MAX_SET_VALUES,
   never,
   or,
+  pageWindow,
   type ListFilter,
   type MemberSet,
+  type Page,
 } from "./Filter.ts";
 import { renameColumns } from "./internal/filter-columns.ts";
 import { knownViewer, knownViewerOf } from "./internal/delegated-access.ts";
 import { canViewOwnedRow, declaresColumns, ownedFacts } from "./internal/owned-columns.ts";
 import { canViewReferenceRow, referenceListFilter } from "./internal/reference-columns.ts";
+import { ownedListFilter, readScopeFor, type LeafAccess } from "./Access.ts";
+import type { LeafRow } from "./Subtype.ts";
 import {
   Forbidden,
-  ownedListFilter,
-  pageWindow,
-  readScopeFor,
   Unauthorized,
   type AccessPolicy,
   type FollowerSeam,
-  type LeafAccess,
-  type LeafRow,
-  type Page,
   type Viewer,
   type ViewerAccount,
-} from "./Subtype.ts";
+} from "./Viewer.ts";
 import { NodeNotFound, type ColumnValue } from "./VersionChain.ts";
 
 /** A column value as text for an error: a string as itself, anything else formatted (never `[object Object]`). */

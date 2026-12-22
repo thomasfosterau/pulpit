@@ -24,7 +24,7 @@ import {
   published,
   type ListFilter,
 } from "@thomasfosterau/pulpit/Filter";
-import type { AccessPolicy, Viewer } from "@thomasfosterau/pulpit/Subtype";
+import type { AccessPolicy, Viewer } from "@thomasfosterau/pulpit/Viewer";
 import type { PostType, PostColumns, Taxonomy, TermColumns } from "../Api.ts";
 import {
   TAXONOMIES,

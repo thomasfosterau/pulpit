@@ -31,14 +31,14 @@
 
 import * as Effect from "effect/Effect";
 import { PathNotFound, type Resolution } from "./Paths.ts";
-import { localePreferences, type LocalisedResource } from "./Subtype.ts";
+import { localePreferences, type LocalisedResource } from "./Localisation.ts";
 import type { NodeNotFound } from "./VersionChain.ts";
 
 /**
  * The locales a page read tries, in order: the requested tag, its CLDR
  * ancestors (`pt-BR` → `pt`, `en-AU` → `en-001` → `en`), then the family's
  * default, each once. Tags are canonicalised, as writes store them, and a
- * malformed one dropped. It is `./Subtype`'s `localePreferences` for one
+ * malformed one dropped. It is `./Localisation`'s `localePreferences` for one
  * requested tag.
  *
  * @example
@@ -117,7 +117,9 @@ export interface LocalisedRoutesConfig {
  * import * as Option from "effect/Option";
  * import { resolveLocalised } from "@thomasfosterau/pulpit/Pages";
  * import { routable } from "@thomasfosterau/pulpit/Paths";
- * import { defineLocaleLevel, defineSubtype, nobodyFollows } from "@thomasfosterau/pulpit/Subtype";
+ * import { defineLocaleLevel } from "@thomasfosterau/pulpit/Localisation";
+ * import { defineSubtype } from "@thomasfosterau/pulpit/Subtype";
+ * import { nobodyFollows } from "@thomasfosterau/pulpit/Viewer";
  * import {
  *   makeInMemoryVersionChain,
  *   makeInMemoryLeafStore,

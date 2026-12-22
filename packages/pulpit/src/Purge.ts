@@ -54,16 +54,10 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { BlobStore, ContentHash } from "./Blobs.ts";
-import type { CacheEvictionFailed } from "./Cache.ts";
+import type { CacheEvictionFailed, ResourceCacheSeam } from "./Cache.ts";
 import { purgeNode } from "./internal/purge-node.ts";
 import type { DocumentHash } from "./Documents.ts";
-import {
-  Forbidden,
-  Unauthorized,
-  type ResourceCacheSeam,
-  type Viewer,
-  type ViewerAccount,
-} from "./Subtype.ts";
+import { Forbidden, Unauthorized, type Viewer, type ViewerAccount } from "./Viewer.ts";
 import { NodeNotFound, type VersionChain } from "./VersionChain.ts";
 import { knownViewerOf } from "./internal/delegated-access.ts";
 

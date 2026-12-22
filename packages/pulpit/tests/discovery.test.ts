@@ -45,16 +45,15 @@ import {
   type RecentChangesPage,
   type RecentChangesRequest,
 } from "../src/Discovery.ts";
+import { ownedAccess } from "../src/Access.ts";
+import { defineLocaleLevel } from "../src/Localisation.ts";
 import {
-  defineLocaleLevel,
   defineSubtype,
-  ownedAccess,
   type LeafRow,
   type SubtypeDefinition,
   type SubtypeOps,
-  type Viewer,
-  type ViewerAccount,
 } from "../src/Subtype.ts";
+import type { Viewer, ViewerAccount } from "../src/Viewer.ts";
 import {
   makeInMemoryVersionChain,
   makeInMemoryFollowers,

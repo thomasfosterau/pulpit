@@ -8,7 +8,8 @@
  */
 
 import { always, eq, isNull, never, ne, type ListFilter } from "@thomasfosterau/pulpit/Filter";
-import type { LeafRow, ListOrder, PublicationFact } from "@thomasfosterau/pulpit/Subtype";
+import type { PublicationFact } from "@thomasfosterau/pulpit/Publication";
+import type { LeafRow, ListOrder } from "@thomasfosterau/pulpit/Subtype";
 import {
   makeInMemoryLeafStore,
   makeInMemoryPublication,

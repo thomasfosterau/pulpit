@@ -42,7 +42,12 @@
     "./Leaf": "./src/Leaf.ts",
     "./Traits": "./src/Traits.ts",
     "./Filter": "./src/Filter.ts",
+    "./Viewer": "./src/Viewer.ts",
+    "./Access": "./src/Access.ts",
+    "./Hooks": "./src/Hooks.ts",
     "./Subtype": "./src/Subtype.ts",
+    "./SubtypeHandlers": "./src/SubtypeHandlers.ts",
+    "./Localisation": "./src/Localisation.ts",
     "./Publication": "./src/Publication.ts",
     "./Cache": "./src/Cache.ts",
     "./Documents": "./src/Documents.ts",
@@ -107,9 +112,29 @@
         "types": "./dist/Filter.d.ts",
         "default": "./dist/Filter.js"
       },
+      "./Viewer": {
+        "types": "./dist/Viewer.d.ts",
+        "default": "./dist/Viewer.js"
+      },
+      "./Access": {
+        "types": "./dist/Access.d.ts",
+        "default": "./dist/Access.js"
+      },
+      "./Hooks": {
+        "types": "./dist/Hooks.d.ts",
+        "default": "./dist/Hooks.js"
+      },
       "./Subtype": {
         "types": "./dist/Subtype.d.ts",
         "default": "./dist/Subtype.js"
+      },
+      "./SubtypeHandlers": {
+        "types": "./dist/SubtypeHandlers.d.ts",
+        "default": "./dist/SubtypeHandlers.js"
+      },
+      "./Localisation": {
+        "types": "./dist/Localisation.d.ts",
+        "default": "./dist/Localisation.js"
       },
       "./Publication": {
         "types": "./dist/Publication.d.ts",

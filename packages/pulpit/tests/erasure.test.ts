@@ -46,8 +46,8 @@ import {
 import { audienceSeam } from "../src/Audience.ts";
 import type { ProposalRow } from "../src/Proposals.ts";
 import type { ReportRow } from "../src/Moderation.ts";
-import type { Viewer } from "../src/Subtype.ts";
-import type { VersionRow } from "../src/VersionChain.ts";
+import type { Viewer } from "../src/Viewer.ts";
+import { defineVersionChain, type VersionRow } from "../src/VersionChain.ts";
 import { NOW as AT } from "./fixtures.ts";
 import {
   makeInMemoryAccountErasureStore,
@@ -64,7 +64,6 @@ import {
   makeInMemoryVersionChain,
   makeInMemoryWorkingCopyStore,
 } from "../src/testing.ts";
-import { defineVersionChain } from "../src/VersionChain.ts";
 
 const GONE = "u-gone";
 const OTHER = "u-other";

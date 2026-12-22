@@ -32,7 +32,7 @@ import { isTransition, ModerationState } from "./internal/moderation-rules.ts";
 import type { ModerationDeclaration } from "./Moderation.ts";
 // Type-only, so nothing of effect-auth loads.
 // fallow-ignore-next-line policy-violation:pulpit/browser-entries-stay-off-effect-auth
-import type { LeafAccess } from "./Subtype.ts";
+import type { LeafAccess } from "./Access.ts";
 
 /** A column that may hold nothing: `null` in a row, and `null` where a stored row has no such column. */
 const clearable = <S extends Schema.Top>(value: S) =>
@@ -281,7 +281,7 @@ const accessOf = (type: Type.Any): LeafAccess => {
  * import { Type } from "@thomasfosterau/effect-domain";
  * import * as Schema from "effect/Schema";
  * import * as Traits from "@thomasfosterau/pulpit/Traits";
- * import { ownedAccess } from "@thomasfosterau/pulpit/Subtype";
+ * import { ownedAccess } from "@thomasfosterau/pulpit/Access";
  *
  * const Comment = Type.make("comments", {
  *   fields: { body: Schema.String },

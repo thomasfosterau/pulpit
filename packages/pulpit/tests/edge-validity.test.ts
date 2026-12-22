@@ -23,7 +23,7 @@ import {
   type EdgeStore,
   type EdgeValues,
 } from "../src/Edges.ts";
-import type { Viewer } from "../src/Subtype.ts";
+import type { Viewer } from "../src/Viewer.ts";
 import { makeInMemoryEdgeStore, makeInMemoryFollowers, makeInMemoryNodes } from "../src/testing.ts";
 import { gardeneriaPolicy, member, moderator, NOW } from "./fixtures.ts";
 

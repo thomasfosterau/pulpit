@@ -29,16 +29,10 @@ import {
   DocumentViolation,
   type DocumentCheck,
 } from "../src/Documents.ts";
-import {
-  defineSubtype,
-  ownedAccess,
-  WriteRejected,
-  type BeforeWriteEvent,
-  type BeforeWriteHook,
-  type LeafRow,
-} from "../src/Subtype.ts";
-import type { LocalePatch, WriteAction } from "../src/VersionChain.ts";
-import { defineVersionChain } from "../src/VersionChain.ts";
+import { ownedAccess } from "../src/Access.ts";
+import { WriteRejected, type BeforeWriteEvent, type BeforeWriteHook } from "../src/Hooks.ts";
+import { defineSubtype, type LeafRow } from "../src/Subtype.ts";
+import { defineVersionChain, type LocalePatch, type WriteAction } from "../src/VersionChain.ts";
 import { decodes, NOW } from "./fixtures.ts";
 import {
   makeInMemoryDocumentStore,

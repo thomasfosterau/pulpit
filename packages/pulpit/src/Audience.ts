@@ -49,16 +49,9 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type { MemberSet } from "./Filter.ts";
+import { pageWindow, type MemberSet, type Page } from "./Filter.ts";
 import { nowDate, signedIn as signedInAs } from "./internal/plain-rows.ts";
-import {
-  Forbidden,
-  pageWindow,
-  type Page,
-  type Unauthorized,
-  type Viewer,
-  type ViewerAccount,
-} from "./Subtype.ts";
+import { Forbidden, type Unauthorized, type Viewer, type ViewerAccount } from "./Viewer.ts";
 import { knownViewerOf } from "./internal/delegated-access.ts";
 
 // ── Vocabulary ────────────────────────────────────────────────────────
@@ -296,7 +289,7 @@ export interface GroupOwnerStore<E, R> {
 }
 
 /**
- * The audience half of `./Subtype`'s `FollowerSeam`: its `isMember` /
+ * The audience half of `./Viewer`'s `FollowerSeam`: its `isMember` /
  * `groups` pair, both present.
  *
  * @since 0.2.0
@@ -309,7 +302,7 @@ export interface AudienceSeam<E, R> {
 }
 
 /**
- * The audience half of `./Subtype`'s `FollowerSeam`, built from a
+ * The audience half of `./Viewer`'s `FollowerSeam`, built from a
  * membership store: spread it into the follower seam a leaf or an edge
  * family takes, so a `group` row is readable by the members of the group it
  * names.

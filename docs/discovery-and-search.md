@@ -1,6 +1,6 @@
 # Discovery and search
 
-Hybrid search and the embedding pipeline (`./Search`), and the discovery feed and sitemap enumeration (`./Discovery`). The searchable projection, the read scope a search runs under and hit hydration are `./Subtype`'s: see [Read model → Search](read-model.md#subtype).
+Hybrid search and the embedding pipeline (`./Search`), and the discovery feed and sitemap enumeration (`./Discovery`). The searchable projection, the read scope a search runs under and hit hydration (also `./Search`) are described with the reads they mirror: see [Read model → Search](read-model.md#subtype).
 
 ## `./Search`
 

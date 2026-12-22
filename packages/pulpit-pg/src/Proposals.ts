@@ -26,7 +26,7 @@ import {
   type ProposalRow,
   type ProposalStore,
 } from "@thomasfosterau/pulpit/Proposals";
-import type { Page } from "@thomasfosterau/pulpit/Subtype";
+import type { Page } from "@thomasfosterau/pulpit/Filter";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

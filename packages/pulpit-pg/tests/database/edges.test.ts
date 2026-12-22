@@ -26,7 +26,7 @@ import {
   lt,
   type ListFilter,
 } from "@thomasfosterau/pulpit/Filter";
-import { ownedAccess } from "@thomasfosterau/pulpit/Subtype";
+import { ownedAccess } from "@thomasfosterau/pulpit/Access";
 import type { ColumnValue } from "@thomasfosterau/pulpit/VersionChain";
 import {
   makeInMemoryEdgeStore,

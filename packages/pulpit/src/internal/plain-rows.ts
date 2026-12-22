@@ -11,8 +11,8 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { always, and, eq, type ListFilter } from "../Filter.ts";
-import { pageWindow, Unauthorized, type Viewer, type ViewerAccount } from "../Subtype.ts";
+import { always, and, eq, pageWindow, type ListFilter } from "../Filter.ts";
+import { Unauthorized, type Viewer, type ViewerAccount } from "../Viewer.ts";
 
 export const dateAt = (millis: number): Date => DateTime.toDate(DateTime.makeUnsafe(millis));
 
@@ -20,15 +20,16 @@ export const dateAt = (millis: number): Date => DateTime.toDate(DateTime.makeUns
 export const nowDate: Effect.Effect<Date> = Effect.map(Clock.currentTimeMillis, dateAt);
 
 /** The signed-in account, or `Unauthorized`. */
+export const accountOf = (viewer: Viewer): Effect.Effect<ViewerAccount, Unauthorized> =>
+  Effect.fromOption(
+    viewer,
+    () => new Unauthorized({ message: "This operation needs a signed-in viewer." }),
+  );
+
+/** {@link accountOf} over the request's viewer effect. */
 export const signedIn = <R>(
   viewer: Effect.Effect<Viewer, never, R>,
-): Effect.Effect<ViewerAccount, Unauthorized, R> =>
-  Effect.flatMap(viewer, (account) =>
-    Effect.fromOption(
-      account,
-      () => new Unauthorized({ message: "This operation needs a signed-in viewer." }),
-    ),
-  );
+): Effect.Effect<ViewerAccount, Unauthorized, R> => Effect.flatMap(viewer, accountOf);
 
 interface PlainRowQuery {
   readonly where: ListFilter;
