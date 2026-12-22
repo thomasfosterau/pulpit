@@ -1,6 +1,6 @@
 {
   "name": "@thomasfosterau/pulpit-media",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Image uploads and renditions for @thomasfosterau/pulpit, on @thomasfosterau/effect-media: metadata extraction, location stripping and responsive variants.",
   "keywords": [
     "cms",
