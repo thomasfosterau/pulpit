@@ -1,5 +1,35 @@
 # @thomasfosterau/pulpit
 
+## 0.5.0
+
+### Minor Changes
+
+- [#561](https://github.com/thomasfosterau/pulpit/pull/561) [`efe9748`](https://github.com/thomasfosterau/pulpit/commit/efe974833051b885d4abd61afcb09600eb99bdb3) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - Media uploads and renditions no longer trust the client.
+
+  **The stored media type comes from the bytes.** `defineFileWrites` takes `identify`, which names a file's type from its bytes; `@thomasfosterau/pulpit-media/Uploads` has one, `identifyMediaType`. Without it, or for bytes it can't name, a file is stored as `application/octet-stream`. `fileUrl` gives no URL for a type a browser runs, SVG included.
+
+  - **Breaking:** pass `identify: identifyMediaType`, or `trustDeclaredType: true` to keep storing what the client claims.
+  - **Breaking:** `fileUrl` needs the file's `mediaType`. Pass `{ serveActive: true }` to keep serving SVG, HTML or XML.
+
+  **Direct uploads.** `defineDirectUploads` lets a client send bytes straight to storage, through a `BlobStaging` area, and takes the content hash from what arrived. `confirmBytes` now confirms only bytes that hash to the version's `contentHash`.
+
+  - **Breaking:** `BlobStore.signedUploadUrl` is gone: implement `BlobStaging` instead. If you signed uploads to a `blobKey`, check that the objects stored there match their keys.
+  - **Breaking:** `BlobStore.head` returns a `contentHash`: the store's own SHA-256 of the object, or none.
+
+  **A public image can't be hidden by private copies of it.** `renditions.serve` and `readable` take the `node` the image was found on and check it first; otherwise they page through the nodes that reference the bytes.
+
+  - **Breaking:** `MediaReferences.referencing` takes `{ after, limit }` and returns each node once, in a stable order.
+
+- [#560](https://github.com/thomasfosterau/pulpit/pull/560) [`ffa2c7b`](https://github.com/thomasfosterau/pulpit/commit/ffa2c7b8f6bdf351a98577eeee594042bb421b75) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **A leaf declared as an effect-domain type can be localised.** `Leaf.make` accepts a type with `FieldRole.translatable` fields and keeps each locale as an effect-domain locale facet, with its own revision and lineage. On PostgreSQL, `makeLeafStore` reads the locale level `OntologyTree.make` derives for it: a locale's row shows the base locale's value for a field it lacks.
+
+  **Breaking: a translation's staleness is the kernel's revision count, not a source hash.** `getVersion` returns `revisions`, how often each locale's text has changed, and a translation is stale when its source has moved past the revision it records.
+
+  - Lineage is three locale columns with fixed names, exported as `lineageColumns`: `derivedFrom` and `derivation` (nullable text) and `derivedFromRevision` (nullable integer). Drop `derivedFromVersion` and `derivedFromHash`. A row with no `derivedFromRevision` reads as an original, so record one when you migrate existing translations.
+  - `LineageColumns`, `defaultLineageColumns`, `sourceHashOf`, the declaration's `lineage` and `recordAcceptedTranslation`'s `lineage` are gone. `LocaleLineage` is effect-domain's `Locale.Lineage`, and `lineagePatch` takes one.
+  - A `TranslationPair` carries `sourceRevision`.
+  - Source text edited and then edited back to its old wording leaves its translations stale; before, they were current again. Restoring a version still makes the translations that were current there current.
+  - Only a leaf made with `Leaf.make` counts revisions. Over any other chain, `pending` and `sweep` find missing translations and never stale ones.
+
 ## 0.4.0
 
 ### Minor Changes
