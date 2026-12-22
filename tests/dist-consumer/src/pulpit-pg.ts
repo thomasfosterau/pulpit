@@ -20,13 +20,8 @@ import {
 } from "@thomasfosterau/pulpit-pg/VersionChain";
 import type { VersionChain } from "@thomasfosterau/pulpit/VersionChain";
 import type { ListFilter } from "@thomasfosterau/pulpit/Filter";
-import type {
-  LeafRow,
-  LeafStore,
-  ListOrder,
-  LiveView,
-  PublicationStore,
-} from "@thomasfosterau/pulpit/Subtype";
+import type { PublicationStore } from "@thomasfosterau/pulpit/Publication";
+import type { LeafRow, LeafStore, ListOrder, LiveView } from "@thomasfosterau/pulpit/Subtype";
 import { makeLeafLog } from "@thomasfosterau/pulpit-pg/Leaf";
 import type { Log } from "@thomasfosterau/pulpit/Leaf";
 import {

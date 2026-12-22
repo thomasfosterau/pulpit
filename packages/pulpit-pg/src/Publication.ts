@@ -40,13 +40,8 @@ import * as Table from "@thomasfosterau/effect-orm/Table";
 import { columnOf, VersionTreeError } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import type { ListFilter } from "@thomasfosterau/pulpit/Filter";
 import type { SearchBranch } from "@thomasfosterau/pulpit/Search";
-import type {
-  LeafRow,
-  LeafStore,
-  LiveView,
-  PublicationFact,
-  PublicationStore,
-} from "@thomasfosterau/pulpit/Subtype";
+import type { PublicationFact, PublicationStore } from "@thomasfosterau/pulpit/Publication";
+import type { LeafRow, LeafStore, LiveView } from "@thomasfosterau/pulpit/Subtype";
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -158,7 +153,8 @@ const PUBLISHED_AT = "publishedAt";
  * import { makePublications } from "@thomasfosterau/pulpit-pg/Publication";
  * import { makeVersionChains } from "@thomasfosterau/pulpit-pg/VersionChain";
  * import { eq, membersWhere } from "@thomasfosterau/pulpit/Filter";
- * import { defineSubtype, ownedAccess, type LeafRow } from "@thomasfosterau/pulpit/Subtype";
+ * import { ownedAccess } from "@thomasfosterau/pulpit/Access";
+ * import { defineSubtype, type LeafRow } from "@thomasfosterau/pulpit/Subtype";
  * import * as Effect from "effect/Effect";
  * import * as Option from "effect/Option";
  *

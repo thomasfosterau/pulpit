@@ -52,7 +52,9 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { EdgeEnd, EdgeEnds } from "./Edges.ts";
-import type { Forbidden, SubtypeOps, Unauthorized, WriteRejected } from "./Subtype.ts";
+import type { WriteRejected } from "./Hooks.ts";
+import type { SubtypeOps } from "./Subtype.ts";
+import type { Forbidden, Unauthorized } from "./Viewer.ts";
 import type {
   ChainPatch,
   ChainState,

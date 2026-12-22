@@ -41,7 +41,7 @@
  *   the document is stored, so an off-grammar document is never written
  *   (`DOC-001` keeps a stored document forever, so the check must come first);
  * - **At the chain write**, {@link documentCheckHook} is a before-write hook
- *   (`./Subtype`'s `LifecycleHooks`) that reads back every document a
+ *   (`./Hooks`' `LifecycleHooks`) that reads back every document a
  *   `create`, `update` or `restore` sets and refuses the write with
  *   `WriteRejected` when one fails its field's check, so no version ever
  *   references an unchecked document, whichever path stored it.
@@ -69,7 +69,7 @@ import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { WriteRejected, type BeforeWriteEvent, type BeforeWriteHook } from "./Subtype.ts";
+import { WriteRejected, type BeforeWriteEvent, type BeforeWriteHook } from "./Hooks.ts";
 import type { ChainPatch, ColumnValue } from "./VersionChain.ts";
 
 // ── Vocabulary ────────────────────────────────────────────────────────

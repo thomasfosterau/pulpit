@@ -24,7 +24,9 @@ import { defineCollection } from "../src/Collections.ts";
 import { defineEdgeOps, type EdgeRow, type EdgeValues } from "../src/Edges.ts";
 import { always } from "../src/Filter.ts";
 import { acceptedAnswerGate, defineReshares, nodeWriteGate } from "../src/Relations.ts";
-import { defineSubtype, ownedAccess, type LeafRow, type Viewer } from "../src/Subtype.ts";
+import { ownedAccess } from "../src/Access.ts";
+import { defineSubtype, type LeafRow } from "../src/Subtype.ts";
+import type { Viewer } from "../src/Viewer.ts";
 import {
   makeInMemoryVersionChain,
   makeInMemoryCollectionStore,

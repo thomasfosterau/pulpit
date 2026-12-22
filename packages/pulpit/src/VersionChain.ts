@@ -63,7 +63,7 @@
  * declared as a type. This module keeps what is the kernel's: the vocabulary, the tagged
  * errors, the tri-state patch and the field-level compare, and
  * {@link defineVersionChain}, which runs a leaf's before-append hooks
- * (`./Subtype`'s lifecycle hooks) over the port. Authorisation is not this
+ * (`./Hooks`) over the port. Authorisation is not this
  * module's concern either: the subtype factory (`./Subtype`) gates before
  * it calls in.
  *

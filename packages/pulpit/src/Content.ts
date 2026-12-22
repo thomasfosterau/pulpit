@@ -32,14 +32,14 @@ import * as Schema from "effect/Schema";
  * - `public` — anyone, signed in or not; the only state the KV read-through
  *   cache may ever hold (`isPubliclyServeable` in `./Publication`);
  * - `followers` — the owner, the owner's followers (the follower seam in
- *   `./Subtype`), and the privileged rung;
+ *   `./Viewer`), and the privileged rung;
  * - `group` — the owner, the members of the group the row's declared
  *   `groupColumn` names (the audience seam's `isMember`, `./Audience`),
  *   and the privileged rung. A row whose group column names no
  *   group (the group was deleted) reads as `private`;
  * - `private` — the owner and the privileged rung only.
  *
- * The predicate lives in ONE place — `canViewOwned` in `./Subtype` — and
+ * The predicate lives in ONE place — `canViewOwned` in `./Access` — and
  * every read of an owned row goes through it. Content carries it on the
  * Content branch's version row; owned Entity / File leaves carry the same
  * column on their own version row, declared with

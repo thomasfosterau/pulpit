@@ -11,7 +11,7 @@ import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import { sha256Hex } from "@thomasfosterau/pulpit/Blobs";
-import type { AccessPolicy } from "@thomasfosterau/pulpit/Subtype";
+import type { AccessPolicy } from "@thomasfosterau/pulpit/Viewer";
 import type { WireId, WireIds } from "../Ids.ts";
 import type {
   PostType,

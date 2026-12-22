@@ -32,7 +32,7 @@ import {
   type MembershipStore,
 } from "@thomasfosterau/pulpit/Audience";
 import * as Filter from "@thomasfosterau/pulpit/Filter";
-import type { Page } from "@thomasfosterau/pulpit/Subtype";
+import type { Page } from "@thomasfosterau/pulpit/Filter";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

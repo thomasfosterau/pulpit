@@ -30,13 +30,9 @@ import {
 } from "../src/Comments.ts";
 import { evaluate } from "../src/Filter.ts";
 import { moderatedColumns, moderationHook } from "../src/Moderation.ts";
-import {
-  defineSubtype,
-  ownedAccess,
-  type LeafRow,
-  type Viewer,
-  type ViewerAccount,
-} from "../src/Subtype.ts";
+import { ownedAccess } from "../src/Access.ts";
+import { defineSubtype, type LeafRow } from "../src/Subtype.ts";
+import type { Viewer, ViewerAccount } from "../src/Viewer.ts";
 import type { ChainState } from "../src/VersionChain.ts";
 import {
   makeInMemoryVersionChain,

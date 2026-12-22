@@ -12,15 +12,9 @@
 import type * as Effect from "effect/Effect";
 import { defineEdgeOps, type EdgeRow, type EdgeStore } from "../src/Edges.ts";
 import { eq } from "../src/Filter.ts";
-import {
-  ownedAccess,
-  requireWriter,
-  type AccessPolicy,
-  type FollowerSeam,
-  type LeafRow,
-  type LeafStore,
-  type Viewer,
-} from "../src/Subtype.ts";
+import { ownedAccess, requireWriter } from "../src/Access.ts";
+import type { LeafRow, LeafStore } from "../src/Subtype.ts";
+import type { AccessPolicy, FollowerSeam, Viewer } from "../src/Viewer.ts";
 import { textOf } from "./fixtures.ts";
 
 export const assignments = <E, R>(seams: {

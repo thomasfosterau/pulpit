@@ -21,15 +21,10 @@ import {
   type ImportBatch,
   type MergeMode,
 } from "../src/ReferenceImport.ts";
-import {
-  defineSubtype,
-  ownedAccess,
-  WriteRejected,
-  type BeforeWriteHook,
-  type LeafRow,
-  type Viewer,
-  type ViewerAccount,
-} from "../src/Subtype.ts";
+import { ownedAccess } from "../src/Access.ts";
+import { WriteRejected, type BeforeWriteHook } from "../src/Hooks.ts";
+import { defineSubtype, type LeafRow } from "../src/Subtype.ts";
+import type { Viewer, ViewerAccount } from "../src/Viewer.ts";
 import {
   makeInMemoryVersionChain,
   makeInMemoryExternalIdStore,

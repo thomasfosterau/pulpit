@@ -38,7 +38,8 @@ import {
   type FileWrite,
   type MediaTypePolicy,
 } from "../src/Blobs.ts";
-import { defineSubtype, ownedAccess, type LeafRow } from "../src/Subtype.ts";
+import { ownedAccess } from "../src/Access.ts";
+import { defineSubtype, type LeafRow } from "../src/Subtype.ts";
 import {
   makeInMemoryBlobStaging,
   makeInMemoryBlobStore,

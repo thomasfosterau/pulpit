@@ -25,13 +25,9 @@ import {
   type FilterRow,
   type ListFilter,
 } from "@thomasfosterau/pulpit/Filter";
-import {
-  ownedAccess,
-  searchScopeFilter,
-  type AccessPolicy,
-  type FollowerSeam,
-  type Viewer,
-} from "@thomasfosterau/pulpit/Subtype";
+import { ownedAccess } from "@thomasfosterau/pulpit/Access";
+import { searchScopeFilter } from "@thomasfosterau/pulpit/Search";
+import type { AccessPolicy, FollowerSeam, Viewer } from "@thomasfosterau/pulpit/Viewer";
 import {
   makeInMemoryLeafStore,
   makeInMemoryPublication,

@@ -16,7 +16,9 @@ import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import { checkBytes, findUnreferenced, sweepPending } from "../src/BlobMaintenance.ts";
 import { blobKey, defineFileWrites, renditionPrefix, sha256Hex } from "../src/Blobs.ts";
-import { defineSubtype, ownedAccess, type LeafRow, type Viewer } from "../src/Subtype.ts";
+import { ownedAccess } from "../src/Access.ts";
+import { defineSubtype, type LeafRow } from "../src/Subtype.ts";
+import type { Viewer } from "../src/Viewer.ts";
 import {
   makeInMemoryBlobStore,
   makeInMemoryFileIndex,

@@ -19,16 +19,10 @@ import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { localeFallbacks, resolveLocalised, type LocalisedResolution } from "../src/Pages.ts";
 import { routable } from "../src/Paths.ts";
-import {
-  defineLocaleLevel,
-  defineSubtype,
-  nobodyFollows,
-  ownedAccess,
-  type LeafRow,
-  type PublishOptions,
-  type Viewer,
-  type ViewerAccount,
-} from "../src/Subtype.ts";
+import { ownedAccess } from "../src/Access.ts";
+import { defineLocaleLevel } from "../src/Localisation.ts";
+import { defineSubtype, type LeafRow, type PublishOptions } from "../src/Subtype.ts";
+import { nobodyFollows, type Viewer, type ViewerAccount } from "../src/Viewer.ts";
 import {
   makeInMemoryVersionChain,
   makeInMemoryLeafStore,

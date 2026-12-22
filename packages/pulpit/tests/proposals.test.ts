@@ -33,14 +33,10 @@ import {
   validateProposalPatch,
   type AcceptedProposal,
 } from "../src/Proposals.ts";
-import {
-  defineLocaleLevel,
-  defineSubtype,
-  ownedAccess,
-  type LeafRow,
-  type Viewer,
-  type ViewerAccount,
-} from "../src/Subtype.ts";
+import { ownedAccess } from "../src/Access.ts";
+import { defineLocaleLevel } from "../src/Localisation.ts";
+import { defineSubtype, type LeafRow } from "../src/Subtype.ts";
+import type { Viewer, ViewerAccount } from "../src/Viewer.ts";
 import type { ChainPatch, ChainState, LocaleStates, VersionSnapshot } from "../src/VersionChain.ts";
 import {
   makeInMemoryVersionChain,

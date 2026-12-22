@@ -15,20 +15,16 @@ import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { always, evaluate, locale, LOCALE_COLUMN, MAX_SET_VALUES, never } from "../src/Filter.ts";
 import { renameColumns } from "../src/internal/filter-columns.ts";
+import { ownedAccess } from "../src/Access.ts";
+import { WriteRejected, type LifecycleHooks } from "../src/Hooks.ts";
+import { defineLocaleLevel, type LocalisedResource } from "../src/Localisation.ts";
 import {
-  defineLocaleLevel,
   defineSubtype,
-  ownedAccess,
   SubtypeDeclarationError,
-  WriteRejected,
   type LeafRow,
   type LeafStore,
-  type FollowerSeam,
-  type LocalisedResource,
-  type LifecycleHooks,
-  type Viewer,
-  type ViewerAccount,
 } from "../src/Subtype.ts";
+import type { FollowerSeam, Viewer, ViewerAccount } from "../src/Viewer.ts";
 import {
   type InMemoryLeafStore,
   makeInMemoryVersionChain,

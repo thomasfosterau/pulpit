@@ -84,13 +84,10 @@ import { DocumentHash } from "./Documents.ts";
 import { LINEAGE_COLUMNS, lineageIn, lineageState } from "./internal/lineage.ts";
 import { tagViolation } from "./internal/locale-tags.ts";
 import type { AcceptedProposal } from "./Proposals.ts";
-import {
-  MAX_PAGE_LIMIT,
-  SubtypeDeclarationError,
-  type BeforeWriteEvent,
-  type BeforeWriteHook,
-  type LocaleLevel,
-} from "./Subtype.ts";
+import { MAX_PAGE_LIMIT } from "./Filter.ts";
+import type { BeforeWriteEvent, BeforeWriteHook } from "./Hooks.ts";
+import type { LocaleLevel } from "./Localisation.ts";
+import { SubtypeDeclarationError } from "./internal/declaration-error.ts";
 import {
   localesOf,
   type ChainPatch,
@@ -864,7 +861,7 @@ export const stampHumanLineage = (
 };
 
 /**
- * {@link stampHumanLineage} as a `./Subtype` before hook: add it to the
+ * {@link stampHumanLineage} as a `./Hooks` before hook: add it to the
  * leaf's `LifecycleHooks.before` so a person's edit of a machine
  * translation is recorded as theirs. Its shared-column pass passes the
  * patch through.

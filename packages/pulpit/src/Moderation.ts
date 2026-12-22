@@ -29,7 +29,7 @@
  *   gate admits its owner in every moderation state, and a tombstone needs
  *   no decision.
  *
- * {@link moderationHook} enforces the rules as a before hook (`./Subtype`'s
+ * {@link moderationHook} enforces the rules as a before hook (`./Hooks`'
  * lifecycle seam), so every write path honours them, and
  * {@link defineModeration}'s `moderate` is the decision itself.
  *
@@ -62,22 +62,19 @@ import * as R from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { BoundBudget } from "./Budgets.ts";
-import { always, eq, never, type ListFilter } from "./Filter.ts";
+import { always, eq, never, type ListFilter, type Page } from "./Filter.ts";
 import { changesAny, isTransition } from "./internal/moderation-rules.ts";
 import { nowDate, plainRowQuery, signedIn as signedInAs } from "./internal/plain-rows.ts";
 import { ModerationState } from "./Publication.ts";
+import { WriteRejected, type BeforeWriteEvent, type BeforeWriteHook } from "./Hooks.ts";
+import type { SubtypeOps } from "./Subtype.ts";
 import {
   Forbidden,
   Unauthorized,
-  WriteRejected,
   type AccessPolicy,
-  type BeforeWriteEvent,
-  type BeforeWriteHook,
-  type Page,
-  type SubtypeOps,
   type Viewer,
   type ViewerAccount,
-} from "./Subtype.ts";
+} from "./Viewer.ts";
 import type {
   ChainPatch,
   ChainWrite,

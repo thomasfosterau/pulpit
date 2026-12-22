@@ -52,19 +52,21 @@ import { referenceRowOf } from "../src/internal/delegated-access.ts";
 import { canViewReferenceRow } from "../src/internal/reference-columns.ts";
 import { isPubliclyServeable } from "../src/Publication.ts";
 import {
-  type AccessPolicy,
-  accessPolicyFromGuards,
   canViewOwned,
-  type FollowerSeam,
   ownedAccess,
-  type ReadScope,
   readScopeFor,
-  searchHeadFor,
   softDeleteFilter,
+  type ReadScope,
+} from "../src/Access.ts";
+import { searchHeadFor } from "../src/Search.ts";
+import {
+  accessPolicyFromGuards,
+  viewerFromGuards,
+  type AccessPolicy,
+  type FollowerSeam,
   type Viewer,
   type ViewerAccount,
-  viewerFromGuards,
-} from "../src/Subtype.ts";
+} from "../src/Viewer.ts";
 
 /** gardeneria's ladder and axes, as effect-auth spells them. */
 const Roles = Ladder.make(["user", "contributor", "moderator", "admin"]);

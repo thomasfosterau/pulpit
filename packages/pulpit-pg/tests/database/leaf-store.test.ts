@@ -31,14 +31,10 @@ import {
   published,
   type ListFilter,
 } from "@thomasfosterau/pulpit/Filter";
-import {
-  ownedAccess,
-  searchScopeFilter,
-  type AccessPolicy,
-  type FollowerSeam,
-  type ListOrder,
-  type Viewer,
-} from "@thomasfosterau/pulpit/Subtype";
+import { ownedAccess } from "@thomasfosterau/pulpit/Access";
+import { searchScopeFilter } from "@thomasfosterau/pulpit/Search";
+import type { ListOrder } from "@thomasfosterau/pulpit/Subtype";
+import type { AccessPolicy, FollowerSeam, Viewer } from "@thomasfosterau/pulpit/Viewer";
 import { makeInMemoryLeafStore, makeInMemoryVersionChain } from "@thomasfosterau/pulpit/testing";
 import type { ChainState } from "@thomasfosterau/pulpit/VersionChain";
 import * as Arr from "effect/Array";

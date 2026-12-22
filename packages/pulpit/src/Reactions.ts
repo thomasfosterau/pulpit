@@ -44,9 +44,10 @@ import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
-import { MAX_SET_VALUES } from "./Filter.ts";
+import { MAX_SET_VALUES, pageWindow } from "./Filter.ts";
 import { nowDate, signedIn as signedInAs } from "./internal/plain-rows.ts";
-import { pageWindow, type SubtypeOps, type Unauthorized, type Viewer } from "./Subtype.ts";
+import type { SubtypeOps } from "./Subtype.ts";
+import type { Unauthorized, Viewer } from "./Viewer.ts";
 import type { NodeNotFound } from "./VersionChain.ts";
 import { knownViewerOf } from "./internal/delegated-access.ts";
 

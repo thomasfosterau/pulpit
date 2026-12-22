@@ -34,13 +34,8 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import {
-  WriteRejected,
-  type AccessPolicy,
-  type BeforeWriteHook,
-  type Viewer,
-  type ViewerAccount,
-} from "./Subtype.ts";
+import { WriteRejected, type BeforeWriteHook } from "./Hooks.ts";
+import type { AccessPolicy, Viewer, ViewerAccount } from "./Viewer.ts";
 import { dateAt } from "./internal/plain-rows.ts";
 
 /**
@@ -59,7 +54,7 @@ export const RATE_LIMITED = "rate-limited";
  * ```ts
  * import { strictEqual } from "node:assert";
  * import { isRateLimited, RATE_LIMITED } from "@thomasfosterau/pulpit/Budgets";
- * import { WriteRejected } from "@thomasfosterau/pulpit/Subtype";
+ * import { WriteRejected } from "@thomasfosterau/pulpit/Hooks";
  *
  * const refusal = new WriteRejected({ type: "comments", id: "c-1", action: "create", reason: RATE_LIMITED });
  * strictEqual(isRateLimited(refusal), true);
@@ -323,7 +318,7 @@ export const bindBudget = <E, R>(definition: {
 };
 
 /**
- * A bound budget as a before hook for a chain write (`./Subtype`'s
+ * A bound budget as a before hook for a chain write (`./Hooks`'
  * `hooks.before`), spending one write on each of the `actions` it lists
  * (`create`, by default) and passing the patch through. A localised write
  * spends once: the hook's `locales` pass spends nothing.

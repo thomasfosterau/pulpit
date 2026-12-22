@@ -28,7 +28,8 @@ import {
   type ListableBlobStore,
 } from "./Blobs.ts";
 import type { PurgeStore } from "./Purge.ts";
-import { pageWindow, WriteRejected } from "./Subtype.ts";
+import { pageWindow } from "./Filter.ts";
+import { WriteRejected } from "./Hooks.ts";
 import { NodeNotFound, StaleVersion, VersionConflict } from "./VersionChain.ts";
 
 /**

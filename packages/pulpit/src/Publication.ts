@@ -58,6 +58,7 @@
  * @since 0.1.0
  */
 
+import * as Effect from "effect/Effect";
 import { Cacheability, OwnedAccess } from "@thomasfosterau/effect-auth";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -251,3 +252,56 @@ export const serveablePolicy =
   (options: Omit<ServeabilityOptions, "now"> = {}) =>
   (resource: unknown): resource is PubliclyServeableResource =>
     isPubliclyServeable(resource, options);
+
+// ── The publication log ───────────────────────────────────────────────
+
+/**
+ * One publication fact, as a {@link PublicationStore} records it: the
+ * version made live (none for an unpublish), the instant it takes effect
+ * (now, or a future one: a schedule), who recorded it and when. Facts are
+ * appended, never rewritten, so a node's publication history is data
+ * beside its version chain (`VERSION-CHAIN-001/002` are untouched).
+ *
+ * @since 0.1.0
+ */
+export interface PublicationFact {
+  readonly id: string;
+  /** The version made live, or none for an unpublish. */
+  readonly version: Option.Option<bigint>;
+  /** When the fact takes effect; a future instant schedules it. */
+  readonly at: Date;
+  readonly actorId: Option.Option<string>;
+  readonly recordedAt: Date;
+}
+
+/**
+ * The append-only publication log an application supplies (docs/seams.md).
+ * The **effective** fact is the most recently recorded one whose `at` has
+ * arrived: a later record supersedes an earlier schedule, and a schedule
+ * takes effect at its stamp with no write (the read-time gate,
+ * `isPublishedAt`). Applies no policy and fails only with its `E`.
+ *
+ * @since 0.1.0
+ */
+export interface PublicationStore<E, R> {
+  /** Append one fact. */
+  readonly record: (fact: PublicationFact) => Effect.Effect<void, E, R>;
+  /** The node's effective fact at the store's clock (`now()`), or none. */
+  readonly effective: (id: string) => Effect.Effect<Option.Option<PublicationFact>, E, R>;
+  /** The node's facts, oldest first, at most `limit` of them. */
+  readonly facts: (
+    id: string,
+    limit: number,
+  ) => Effect.Effect<ReadonlyArray<PublicationFact>, E, R>;
+  /**
+   * The pending scheduled publication of each of `ids`, in one read, at the
+   * store's clock (`now()`): the node's most recently recorded fact that
+   * names a version and whose `at` is still ahead, unless a later-recorded
+   * fact overtakes it (one whose `at` is no later than its own, which is
+   * effective by then, so the schedule never takes effect). A node with none
+   * is absent. Applies no policy.
+   */
+  readonly scheduled: (
+    ids: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyArray<PublicationFact>, E, R>;
+}

@@ -22,7 +22,7 @@ import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import { blobKey, renditionPrefix, type BlobStore } from "../src/Blobs.ts";
 import { definePurge, type PurgeDefinition } from "../src/Purge.ts";
-import type { Viewer } from "../src/Subtype.ts";
+import type { Viewer } from "../src/Viewer.ts";
 import { defineVersionChain, type ChainState } from "../src/VersionChain.ts";
 import {
   type InMemoryBlobFailure,

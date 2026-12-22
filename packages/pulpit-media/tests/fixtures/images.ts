@@ -6,13 +6,9 @@ import * as Image from "@thomasfosterau/effect-media/Image";
 import type { ImageFormat } from "@thomasfosterau/effect-media/MediaType";
 import * as Raster from "@thomasfosterau/effect-media/Raster";
 import { defineFileWrites } from "@thomasfosterau/pulpit/Blobs";
-import {
-  defineSubtype,
-  ownedAccess,
-  type LeafRow,
-  type Viewer,
-  type ViewerAccount,
-} from "@thomasfosterau/pulpit/Subtype";
+import { ownedAccess } from "@thomasfosterau/pulpit/Access";
+import { defineSubtype, type LeafRow } from "@thomasfosterau/pulpit/Subtype";
+import type { Viewer, ViewerAccount } from "@thomasfosterau/pulpit/Viewer";
 import {
   makeInMemoryBlobStore,
   makeInMemoryFollowers,

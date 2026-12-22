@@ -122,21 +122,15 @@ import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import type { GroupOwnerStore, MembershipStore } from "./Audience.ts";
 import type { BlobStore } from "./Blobs.ts";
-import type { CacheEvictionFailed } from "./Cache.ts";
+import type { CacheEvictionFailed, ResourceCacheSeam } from "./Cache.ts";
 import { purgeNode } from "./internal/purge-node.ts";
 import type { ReportStore } from "./Moderation.ts";
 import type { ProposalStore } from "./Proposals.ts";
 import type { PurgeReport, PurgeStore } from "./Purge.ts";
 import type { ReactionStore } from "./Reactions.ts";
 import type { SocialStore } from "./Social.ts";
-import {
-  Forbidden,
-  pageWindow,
-  Unauthorized,
-  type ResourceCacheSeam,
-  type Viewer,
-  type ViewerAccount,
-} from "./Subtype.ts";
+import { pageWindow } from "./Filter.ts";
+import { Forbidden, Unauthorized, type Viewer, type ViewerAccount } from "./Viewer.ts";
 import {
   NodeNotFound,
   type ChainPatch,

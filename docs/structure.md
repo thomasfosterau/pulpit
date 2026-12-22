@@ -55,15 +55,9 @@ pulpit ships no category or tag vocabulary: a taxonomy is a reference-data leaf 
 import type * as Effect from "effect/Effect";
 import { defineEdgeOps, type EdgeRow, type EdgeStore } from "@thomasfosterau/pulpit/Edges";
 import { eq } from "@thomasfosterau/pulpit/Filter";
-import {
-  ownedAccess,
-  requireWriter,
-  type AccessPolicy,
-  type FollowerSeam,
-  type LeafRow,
-  type LeafStore,
-  type Viewer,
-} from "@thomasfosterau/pulpit/Subtype";
+import { ownedAccess, requireWriter } from "@thomasfosterau/pulpit/Access";
+import { defineSubtype, type LeafRow, type LeafStore } from "@thomasfosterau/pulpit/Subtype";
+import type { AccessPolicy, FollowerSeam, Viewer } from "@thomasfosterau/pulpit/Viewer";
 
 const assignments = <E, R>(seams: {
   readonly terms: LeafStore<LeafRow, E, R>;
@@ -117,8 +111,6 @@ const termsOf = <E, R>(ops: ReturnType<typeof assignments<E, R>>, noteId: string
 Routable content. A path claim lives on the root node: one path per content item. The locale is chosen when the resolved node is read, never by the path, so a slug translation is not a claim of its own. `routable(ops, { column, paths, chain })` wraps a leaf's `defineSubtype` operations, so that each write keeps the node's claim in step with the state it landed at:
 
 ```ts
-import { routable } from "@thomasfosterau/pulpit/Paths";
-
 const pages = routable(pageOps, { column: "slug", paths: pagePaths, chain });
 const handlers = subtypeHandlers(pages, { transact, inTransaction, cache }); // the claims run inside `transact`
 
@@ -143,9 +135,8 @@ The page recipe: standalone, routable, localised documents (an About page, help,
 - **The read.** `resolveLocalised(pages, { defaultLocale })` returns `(path, locale) => …`. It resolves the path through the leaf's gated `resolve` and reads the node through `getLocalised` in the order `localeFallbacks(locale, defaultLocale)` gives: the requested tag, its CLDR ancestors (`pt-BR` → `pt`, `en-AU` → `en-001` → `en`), then the default.
 
 ```ts
-import { resolveLocalised } from "@thomasfosterau/pulpit/Pages";
 import { routable } from "@thomasfosterau/pulpit/Paths";
-import { defineLocaleLevel, defineSubtype } from "@thomasfosterau/pulpit/Subtype";
+import { defineLocaleLevel } from "@thomasfosterau/pulpit/Localisation";
 
 const pageOps = defineSubtype({
   type: "pages",
@@ -183,8 +174,6 @@ Ordered collections: positioned members of a parent node, such as a list's items
 `CollectionDefinition.mode` is a bare `?: CollectionMode<E, R>`: omit the key for the default model rather than passing `undefined`.
 
 ```ts
-import { defineCollection } from "@thomasfosterau/pulpit/Collections";
-
 const items = defineCollection({
   type: "list-items",
   parent: listOps, // the parent leaf's `defineSubtype` operations
@@ -256,7 +245,6 @@ nav.list(menuId, "pt-BR");
 Three UGC relation patterns, after gardeneria's posts (`sharedId`), questions and answers, and `blog_post_authors`. Each is a recipe over `./Edges` or `./Collections` plus a small helper; none adds a read rule, so every node is read through its own leaf's gate.
 
 ```ts
-import { defineEdgeOps } from "@thomasfosterau/pulpit/Edges";
 import { defineCollection } from "@thomasfosterau/pulpit/Collections";
 import {
   acceptedAnswerGate,

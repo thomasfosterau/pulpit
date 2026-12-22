@@ -16,7 +16,9 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import { defineSubtype, ownedAccess, type LeafRow, type Viewer } from "../src/Subtype.ts";
+import { ownedAccess } from "../src/Access.ts";
+import { defineSubtype, type LeafRow } from "../src/Subtype.ts";
+import type { Viewer } from "../src/Viewer.ts";
 import { defineWorkingCopy } from "../src/WorkingCopy.ts";
 import {
   makeInMemoryVersionChain,

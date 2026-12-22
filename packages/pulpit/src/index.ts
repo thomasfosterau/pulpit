@@ -53,10 +53,25 @@ export * as Traits from "./Traits.ts";
 export * as Filter from "./Filter.ts";
 
 /**
- * The subtype operation factory: `LeafAccess`, the read scope and viewer
- * predicates, the write gates, `defineSubtype` and its handlers seam.
+ * The viewer a request acts for, the role axes (`AccessPolicy`), the follower
+ * and group seam, and the two gate errors.
  */
+export * as Viewer from "./Viewer.ts";
+
+/** A leaf's access kind (`LeafAccess`), its read filters and predicates, and its write gates. */
+export * as Access from "./Access.ts";
+
+/** Lifecycle hooks around a leaf's writes, and `WriteRejected`. */
+export * as Hooks from "./Hooks.ts";
+
+/** The subtype operation factory: `defineSubtype` and the `LeafStore` seams it reads through. */
 export * as Subtype from "./Subtype.ts";
+
+/** A leaf's operations as handler records, and as effect-jsonapi's `ResourceHandlers`. */
+export * as SubtypeHandlers from "./SubtypeHandlers.ts";
+
+/** A leaf's translated columns, and the locale order an `Accept-Language` header asks for. */
+export * as Localisation from "./Localisation.ts";
 
 /**
  * The publication axis, the moderation state, and the cache serveability
@@ -178,7 +193,7 @@ export * as Budgets from "./Budgets.ts";
 export * as Reactions from "./Reactions.ts";
 
 /**
- * The reference resource cache: `./Subtype`'s `ResourceCacheSeam`, with a
+ * The reference resource cache: the `ResourceCacheSeam`, with a
  * read-through `get`, over a minimal versioned key-value seam
  * (`makeResourceCache` over a `VersionedKv`).
  */

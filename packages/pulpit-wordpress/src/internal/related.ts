@@ -10,7 +10,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import type { Viewer } from "@thomasfosterau/pulpit/Subtype";
+import type { Viewer } from "@thomasfosterau/pulpit/Viewer";
 import type { WireId } from "../Ids.ts";
 import type { PostType, ShownItem, Taxonomy, ShownTerm, RenderRequest, Author } from "../Api.ts";
 import { parentTypeOf } from "./wire.ts";

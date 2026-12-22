@@ -26,14 +26,10 @@ import { LOCALE_COLUMN } from "../src/Filter.ts";
 import { DEFAULT_LINK_DEPTH, defineLinkList, type Link, type LinkTarget } from "../src/Links.ts";
 import { resolveLocalised } from "../src/Pages.ts";
 import { routable } from "../src/Paths.ts";
-import {
-  defineLocaleLevel,
-  defineSubtype,
-  ownedAccess,
-  type LeafRow,
-  type PublishOptions,
-  type Viewer,
-} from "../src/Subtype.ts";
+import { ownedAccess } from "../src/Access.ts";
+import { defineLocaleLevel } from "../src/Localisation.ts";
+import { defineSubtype, type LeafRow, type PublishOptions } from "../src/Subtype.ts";
+import type { Viewer } from "../src/Viewer.ts";
 import {
   makeInMemoryCollectionStore,
   makeInMemoryFollowers,

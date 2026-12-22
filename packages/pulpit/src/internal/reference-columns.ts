@@ -1,5 +1,5 @@
 /**
- * **The reference leaf's privacy arm** (`PUB-009`), shared by `./Subtype`
+ * **The reference leaf's privacy arm** (`PUB-009`), shared by `./Access`, `./Subtype`
  * and `./Edges` so a reference row is read one way: as a list filter
  * ({@link referenceListFilter}, behind `referencePrivacyFilter`, the subtype
  * `list` and `./Edges`' `endpointFilter`) and as a row predicate
@@ -34,13 +34,13 @@ import {
 } from "./delegated-access.ts";
 import { ownedFacts } from "./owned-columns.ts";
 
-/** The reference access declaration, structurally (`./Subtype`'s reference `LeafAccess` fits). */
+/** The reference access declaration, structurally (`./Access`' reference `LeafAccess` fits). */
 interface ReferenceColumns {
   readonly followersOfColumn?: string;
   readonly groupColumn?: string;
 }
 
-/** The read scope the arm reads, structurally (`./Subtype`'s `ReadScope` fits). */
+/** The read scope the arm reads, structurally (`./Access`' `ReadScope` fits). */
 type Scope =
   | { readonly kind: "all" }
   | { readonly kind: "public" }

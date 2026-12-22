@@ -11,7 +11,7 @@ import * as DateTime from "effect/DateTime";
 import * as Formatter from "effect/Formatter";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import type { AccessPolicy, ViewerAccount } from "../src/Subtype.ts";
+import type { AccessPolicy, ViewerAccount } from "../src/Viewer.ts";
 import type { ColumnValue } from "../src/VersionChain.ts";
 
 /**

@@ -28,18 +28,15 @@ import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeResourceCache } from "../src/Cache.ts";
 import { always } from "../src/Filter.ts";
+import { ownedAccess } from "../src/Access.ts";
+import { acceptLanguage, defineLocaleLevel, localePreferences } from "../src/Localisation.ts";
+import { defineSubtype, type LeafRow } from "../src/Subtype.ts";
 import {
-  acceptLanguage,
-  defineLocaleLevel,
-  defineSubtype,
-  localePreferences,
-  ownedAccess,
   subtypeHandlers,
   subtypeResourceHandlers,
-  type LeafRow,
   type LocaleWire,
-  type Viewer,
-} from "../src/Subtype.ts";
+} from "../src/SubtypeHandlers.ts";
+import type { Viewer } from "../src/Viewer.ts";
 import {
   makeInMemoryVersionChain,
   makeInMemoryFollowers,

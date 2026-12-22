@@ -1,5 +1,5 @@
 /**
- * **The reference resource cache** — `./Subtype`'s
+ * **The reference resource cache** — the write side a leaf's handlers call,
  * {@link ResourceCacheSeam}, with a read-through `get`, over a minimal
  * versioned key-value seam ({@link VersionedKv}).
  *
@@ -62,7 +62,62 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import type { ResourceCacheSeam } from "./Subtype.ts";
+
+// ── The write-through seam ────────────────────────────────────────────
+
+/**
+ * The resource cache's write side: `set` writes the resource through — the
+ * cache itself refuses (and evicts) a non-serveable one, so a
+ * `public → private` flip self-purges — and `delete` evicts. The application
+ * fills it with a cache it owns; no library is expected to provide one.
+ *
+ * **Compare-on-set**. Both calls carry the version they speak
+ * for, and the cache keeps, per id, the highest version it has been given by
+ * either. A `set` below that version is a no-op, and a `delete` (or a refused
+ * `set`) raises it, outliving the entry it evicted. So a racing writer's
+ * late write-through, or a read-through fill that read before a hiding
+ * write, can never re-cache a resource older than one already evicted or
+ * replaced for the id (`CACHE-AUTH-005`). The compare and the write must be
+ * one atomic step in the cache's store: a store with no conditional write
+ * cannot honour the seam. A read-through fill passes the version its read
+ * saw, and goes through `set` like any other.
+ *
+ * **A localised leaf's cache is keyed by locale**: one entry
+ * per `(id, locale)` a reader was served, so `Accept-Language` can never
+ * answer one locale from another's entry. A version covers all of a node's
+ * locales, so the compare-on-set version is still kept per id: a `set` of
+ * any locale below it is a no-op, a `set` above it drops the id's other
+ * locales (they are older versions), and `delete` evicts every locale of
+ * the id. The kernel never writes a localised leaf through (its writer's
+ * re-read is the node's shared row, no locale's representation): its
+ * handlers evict instead (`SubtypeHandlersConfig.localised`), and
+ * the application's read-through fill passes the locale it served.
+ *
+ * @since 0.1.0
+ */
+export interface ResourceCacheSeam<Resource, R> {
+  /**
+   * Write the resource through, as of `version`: a no-op below the highest
+   * version the cache holds for `id`; the cache refuses (and evicts at
+   * `version`) one that isn't serveable. On a localised leaf `locale`
+   * names the entry's locale (since 0.2.0); absent, the id's one entry.
+   * A serveable fill is best-effort; evicting a refused resource can fail
+   * {@link CacheEvictionFailed}.
+   */
+  readonly set: (
+    id: string,
+    resource: Resource,
+    version: bigint,
+    locale?: string,
+  ) => Effect.Effect<void, CacheEvictionFailed, R>;
+  /**
+   * Evict the resource as of `version`, which a later `set` must reach to
+   * cache it again, every locale's entry of the id included. It can fail
+   * {@link CacheEvictionFailed}; callers must not treat that as a successful
+   * eviction.
+   */
+  readonly delete: (id: string, version: bigint) => Effect.Effect<void, CacheEvictionFailed, R>;
+}
 
 // ── The KV seam ───────────────────────────────────────────────────────
 

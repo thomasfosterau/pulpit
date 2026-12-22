@@ -35,16 +35,10 @@ import {
 } from "../src/Notifications.ts";
 import type { ProposalRow } from "../src/Proposals.ts";
 import type { RelationshipKey } from "../src/Social.ts";
-import {
-  defineSubtype,
-  ownedAccess,
-  WriteRejected,
-  type BeforeWriteEvent,
-  type BeforeWriteHook,
-  type LeafRow,
-  type Viewer,
-  type ViewerAccount,
-} from "../src/Subtype.ts";
+import { ownedAccess } from "../src/Access.ts";
+import { WriteRejected, type BeforeWriteEvent, type BeforeWriteHook } from "../src/Hooks.ts";
+import { defineSubtype, type LeafRow } from "../src/Subtype.ts";
+import type { Viewer, ViewerAccount } from "../src/Viewer.ts";
 import {
   jsonMentionExtractor,
   makeInMemoryDelivery,
