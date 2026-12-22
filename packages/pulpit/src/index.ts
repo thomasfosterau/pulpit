@@ -93,6 +93,12 @@ export * as Proposals from "./Proposals.ts";
 export * as Blobs from "./Blobs.ts";
 
 /**
+ * Byte-store maintenance: finish or report pending uploads, check stored
+ * bytes against their hashes, and find bytes nothing references.
+ */
+export * as BlobMaintenance from "./BlobMaintenance.ts";
+
+/**
  * Routable content: a leaf's path claims tied to its version chain
  * (`routable` over a `PathStore` seam), the aliases a path change leaves
  * behind, and the gated resolution of a path.

@@ -15,11 +15,12 @@
 
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import { blobKey, type BlobStore } from "../src/Blobs.ts";
+import { blobKey, renditionPrefix, type BlobStore } from "../src/Blobs.ts";
 import { definePurge, type PurgeDefinition } from "../src/Purge.ts";
 import type { Viewer } from "../src/Subtype.ts";
 import { defineVersionChain, type ChainState } from "../src/VersionChain.ts";
@@ -252,6 +253,24 @@ describe("definePurge — shared content", () => {
       const report = yield* purge.purge(id);
       expect(report).toEqual({ id, documents: [], blobs: [], bytesLeft: [HASH_A] });
       expect(chain.rows()).toEqual([]);
+    }),
+  );
+
+  it.effect("deletes every cached rendition of the freed bytes, and no other hash's", () =>
+    Effect.gen(function* () {
+      const { blobs, create, purge, putBytes } = yield* setup();
+      const id = yield* create({ contentHash: HASH_A });
+      yield* putBytes(HASH_A);
+      const head = { byteSize: 1, mediaType: "image/webp" };
+      const put = (hash: string, name: string) =>
+        blobs.put(`${renditionPrefix(hash)}${name}`, new Uint8Array([1]), head);
+      // More than one listing page.
+      yield* Effect.forEach(Arr.range(1, 1001), (n) => put(HASH_A, `v1/${n}.webp`), {
+        concurrency: 1,
+      });
+      yield* put(HASH_B, "v1/320.webp");
+      yield* purge.purge(id);
+      expect([...HashMap.keys(blobs.objects())]).toEqual([`${renditionPrefix(HASH_B)}v1/320.webp`]);
     }),
   );
 

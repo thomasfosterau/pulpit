@@ -45,6 +45,7 @@
  */
 
 import { Resource } from "@thomasfosterau/effect-jsonapi";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
@@ -129,6 +130,25 @@ export const sha256Hex = (bytes: Uint8Array): Effect.Effect<ContentHash> =>
 export const blobKey = (hash: ContentHash): string => `sha256/${hash}`;
 
 /**
+ * Where the cached renditions of a content hash are stored
+ * (`./Media`'s `cachedRenditions`), so that erasing the hash can find them.
+ *
+ * @since 0.5.0
+ */
+export const renditionPrefix = (hash: ContentHash): string => `renditions/${hash}/`;
+
+/**
+ * The content hash a stored key belongs to, an original's or a rendition's,
+ * or none for a key the kernel didn't make.
+ *
+ * @since 0.5.0
+ */
+export const hashOfKey = (key: string): Option.Option<ContentHash> =>
+  Option.fromNullishOr(/^(?:sha256\/([0-9a-f]{64})$|renditions\/([0-9a-f]{64})\/)/.exec(key)).pipe(
+    Option.flatMap(([, original, rendition]) => Option.fromNullishOr(original ?? rendition)),
+  );
+
+/**
  * What the blob store knows of one stored object.
  *
  * @since 0.1.0
@@ -170,6 +190,24 @@ export interface BlobStore<E, R> {
   readonly delete: (key: string) => Effect.Effect<void, E, R>;
   /** The URL a reader fetches `key` from, when the store serves one. */
   readonly publicUrl: (key: string) => Option.Option<string>;
+  /**
+   * The stored keys that start with `prefix`, ascending, at most `limit` of
+   * those after `after`. Needed to cache renditions and to find unreferenced
+   * bytes ({@link ListableBlobStore}); a store with neither can omit it.
+   */
+  readonly list?: (
+    prefix: string,
+    page: { readonly after: Option.Option<string>; readonly limit: number },
+  ) => Effect.Effect<ReadonlyArray<string>, E, R>;
+}
+
+/**
+ * A {@link BlobStore} that can list its keys.
+ *
+ * @since 0.5.0
+ */
+export interface ListableBlobStore<E, R> extends BlobStore<E, R> {
+  readonly list: NonNullable<BlobStore<E, R>["list"]>;
 }
 
 /**
@@ -225,6 +263,36 @@ export interface BlobStaging<E, R> {
     head: BlobHead,
   ) => Effect.Effect<boolean, E, R>;
 }
+
+/** The keys one listing asks for while erasing. */
+const ERASE_PAGE = 1000;
+
+/**
+ * Delete a content hash's bytes, and every rendition of them cached in the
+ * same store (when it can list its keys). For purge, and for retrying what a
+ * purge left behind (`PurgeReport.bytesLeft`): only call it for a hash that
+ * nothing references. Safe to repeat.
+ *
+ * @since 0.5.0
+ */
+export const eraseBytes = <E, R>(
+  blobs: Pick<BlobStore<E, R>, "delete" | "list">,
+  hash: ContentHash,
+): Effect.Effect<void, E, R> => {
+  const { list } = blobs;
+  const prefix = renditionPrefix(hash);
+  const eraseRenditions = (after: Option.Option<string>): Effect.Effect<void, E, R> =>
+    list === undefined
+      ? Effect.void
+      : Effect.gen(function* () {
+          const keys = yield* list(prefix, { after, limit: ERASE_PAGE });
+          yield* Effect.forEach(keys, blobs.delete, { concurrency: 8, discard: true });
+          if (keys.length === ERASE_PAGE) yield* eraseRenditions(Arr.last(keys));
+        });
+  // The original first: a rendition being cached meanwhile sees it gone and
+  // removes itself (`./Media`'s `cachedRenditions`).
+  return Effect.andThen(blobs.delete(blobKey(hash)), eraseRenditions(Option.none()));
+};
 
 // ── Media types ───────────────────────────────────────────────────────
 

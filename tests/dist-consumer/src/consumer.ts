@@ -238,6 +238,7 @@ import {
   renditionFormat,
   renditionWidth,
   type MediaItem,
+  type Rendered,
   type RenditionNotFound,
   type RenditionOps,
 } from "@thomasfosterau/pulpit/Media";
@@ -1800,7 +1801,7 @@ export type _RenditionServe = Assert<
   Equals<
     ReturnType<RenditionOps<string, StoreFailure, Transaction>["serve"]>,
     Effect.Effect<
-      { readonly width: number; readonly format: string; readonly rendition: string },
+      Rendered<string> & { readonly format: string },
       RenditionNotFound | StoreFailure,
       Transaction
     >
