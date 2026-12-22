@@ -11,13 +11,18 @@
     "prepare": "vp config && effect-tsgo patch --typescript --oxlint --tsrs"
   },
   "devDependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@alchemy.run/github": "catalog:",
     "@changesets/changelog-github": "catalog:",
     "@changesets/cli": "catalog:",
     "@effect/language-service": "catalog:",
+    "@effect/platform-node": "catalog:",
     "@effect/tsgo": "catalog:",
     "@enfect/oxlint": "catalog:",
+    "@thomasfosterau/alchemy-github": "catalog:",
     "@types/node": "catalog:",
     "@typescript/native": "catalog:",
+    "alchemy": "catalog:",
     "effect": "catalog:",
     "fallow": "catalog:",
     "typescript": "catalog:",

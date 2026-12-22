@@ -19,14 +19,22 @@ An adapter peers on the kernel as `workspace:^`, published as `^<kernel version>
 Repository settings, once:
 
 1. **Settings → Actions → General**: allow GitHub Actions to create and approve pull requests.
-2. **Settings → Environments → `release`**: deployments from `trunk` only; no required reviewers (merging the version PR is the approval).
-3. Protect `trunk`: pull requests and passing CI required.
+2. Deploy [`alchemy.run.ts`](../alchemy.run.ts) for the `release` environment, the rulesets and the security settings (below).
 
 Per package (npm binds trusted publishers per package, and only to an existing one):
 
 1. Release the kernel first. For an adapter, remove `"private": true` in a PR with a changeset for its first release (it joins at the group's next version), and update its README status.
 2. Publish only the unpublished package's first version by hand as described in **First publish / new package** below. Then merge the Version Packages PR: the release job skips versions already on npm and tags them.
 3. After the first publish, add the trusted publisher on npmjs.com as described below, including **Allowed actions** and the 2-day deadline, then revoke any one-time token.
+
+[`alchemy.run.ts`](../alchemy.run.ts) declares the `release` environment (deployments from `trunk` only, no required reviewers, since merging the version PR is the approval), the `trunk` and release-tag rulesets, immutable releases, Dependabot alerts, private vulnerability reporting and secret scanning with push protection. The owner runs it, never CI or an agent:
+
+```sh
+vp run github:plan     # what differs from the live settings
+vp run github:deploy   # applies it
+```
+
+Both need a `GITHUB_TOKEN` with admin access to this repository, and `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` for the state store, from the environment or an untracked `.env`. A later plan shows any setting changed by hand.
 
 ## First publish / new package
 

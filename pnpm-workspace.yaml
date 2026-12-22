@@ -7,6 +7,14 @@ packages:
 catalogMode: strict
 
 catalog:
+  # alchemy.run.ts only. Each `@alchemy.run/*` peers on the exact `alchemy`, so they move together.
+  "@alchemy.run/cloudflare": 2.0.0-beta.88
+  "@alchemy.run/github": 2.0.0-beta.88
+  # alchemy.run.ts's security settings.
+  "@thomasfosterau/alchemy-github": ^0.1.0
+  alchemy: 2.0.0-beta.88
+  # The alchemy CLI's peer for alchemy.run.ts; moves with `effect`.
+  "@effect/platform-node": 4.2.1
   "@changesets/changelog-github": ^1.0.1
   "@changesets/cli": ^3.0.3
   "@effect/docgen": ^4.2.1
@@ -71,6 +79,8 @@ overrides:
   vitest@*: "catalog:"
 nodeLinker: hoisted
 allowBuilds:
+  # Under `@alchemy.run/cloudflare`; its binary is an optional dependency.
+  workerd: false
   esbuild: true
   fallow: true
   msgpackr-extract: true

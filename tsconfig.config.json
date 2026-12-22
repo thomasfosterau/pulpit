@@ -4,5 +4,5 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["vite.config.ts", "vite.package.ts"]
+  "include": ["alchemy.run.ts", "vite.config.ts", "vite.package.ts"]
 }
