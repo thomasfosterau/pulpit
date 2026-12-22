@@ -22,7 +22,7 @@ export * as Content from "./Content.ts";
 export * as Editorial from "./Editorial.ts";
 
 /**
- * The registry flag vocabulary, `validateRegistry`, and the derived families /
+ * The registry of effect-domain types, its flag vocabulary, and the derived families /
  * branches.
  */
 export * as Registry from "./Registry.ts";

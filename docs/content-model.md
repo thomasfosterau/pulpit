@@ -42,40 +42,35 @@ The version chain derives `createdAt` from the first version and `modifiedAt` fr
 
 ## `./Registry`
 
-The flag vocabulary an application's resource registry is declared in, and the construction-time checks that keep it honest. The tree is the application's; the vocabulary and the checks are the kernel's.
+An application's ontology, with the capability flags and construction-time checks a kernel needs beside it. Each entry is an [effect-domain](https://github.com/thomasfosterau/effect-domain) type, whose supertypes place it in the tree; the types are the application's, the flags and the checks are the kernel's.
 
 ```ts
+import { Type } from "@thomasfosterau/effect-domain";
 import { Resource } from "@thomasfosterau/effect-jsonapi";
 import * as Schema from "effect/Schema";
-import {
-  parent,
-  root,
-  validateRegistry,
-  registryWireTypes,
-  type RegistryEntry,
-} from "@thomasfosterau/pulpit/Registry";
+import { Registry } from "@thomasfosterau/pulpit";
 
 // In an application, the `PostResource` from the `./Content` example above.
 const PostResource = Resource.make("posts", { attributes: { title: Schema.String } });
 
-const REGISTRY = [
-  { key: "node", parent: root },
-  { key: "content", parent: parent("node") },
-  {
-    key: "posts",
-    parent: parent("content"),
-    resource: PostResource,
-    id: PostResource.Id,
-    owned: true,
-    pageable: true,
-  },
-] as const satisfies readonly RegistryEntry[];
+const Node = Type.make("node");
+const Content = Type.make("content", { supertypes: [Node] });
+const Post = Type.make("posts", { supertypes: [Content], fields: { title: Schema.String } });
 
-validateRegistry(REGISTRY); // throws RegistryDeclarationError at import on a malformed tree
-registryWireTypes(REGISTRY, ["content"]).owned; // ["posts"]
+const registry = Registry.make([
+  { type: Node },
+  { type: Content },
+  { type: Post, resource: PostResource, id: PostResource.Id, owned: true, pageable: true },
+]); // throws at import on a malformed tree
+
+registry.ontology; // the effect-domain `Ontology` of all three types
+Registry.branchMembers(registry, Content); // [PostResource], typed as that tuple
+Registry.registryWireTypes(registry, [Content]).owned; // ["posts"]
 ```
 
-**Entry points:** `RegistryEntry`, its `RESOURCE_FLAGS`, and `validateRegistry`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
+A marker level (`node`, `content`) is a type of the ontology like any other, but carries no resource, so no leaf is made for it and no node has it.
+
+**Entry points:** `make`, `RegistryEntry` and its `RESOURCE_FLAGS`, and the derivations `flaggedMembers`, `branchMembers` and `registryWireTypes`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
 
 ## `./Documents`
 

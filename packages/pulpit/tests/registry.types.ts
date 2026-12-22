@@ -13,12 +13,14 @@
  */
 
 import * as Schema from "effect/Schema";
+import * as Type from "@thomasfosterau/effect-domain/Type";
 import { Resource } from "@thomasfosterau/effect-jsonapi";
 import {
   branchMembers,
   flaggedMembers,
-  parent,
-  root,
+  make,
+  type PickBranch,
+  type PickResources,
   type RegistryEntry,
 } from "../src/Registry.ts";
 
@@ -37,27 +39,21 @@ const GardenId = Schema.String.pipe(Schema.brand("GardenId"));
 const CommentResource = Resource.make("comments", { id: CommentId, attributes: {} });
 const GardenResource = Resource.make("gardens", { id: GardenId, attributes: {} });
 
-const REGISTRY = [
-  { key: "node", parent: root },
-  { key: "entity", parent: parent("node") },
-  { key: "content", parent: parent("node") },
-  {
-    key: "gardens",
-    parent: parent("entity"),
-    resource: GardenResource,
-    id: GardenId,
-    owned: true,
-  },
-  {
-    key: "comments",
-    parent: parent("content"),
-    resource: CommentResource,
-    id: CommentId,
-    owned: true,
-  },
-] as const satisfies readonly RegistryEntry[];
+const Node = Type.make("node");
+const Entity = Type.make("entity", { supertypes: [Node] });
+const Content = Type.make("content", { supertypes: [Node] });
+const Place = Type.make("place", { supertypes: [Entity] });
+const Garden = Type.make("gardens", { supertypes: [Place] });
+const Comment = Type.make("comments", { supertypes: [Content] });
 
-const ROOTS = ["entity", "content"] as const;
+const REGISTRY = make([
+  { type: Node },
+  { type: Entity },
+  { type: Content },
+  { type: Place },
+  { type: Garden, resource: GardenResource, id: GardenId, owned: true },
+  { type: Comment, resource: CommentResource, id: CommentId, owned: true },
+]);
 
 // ── flaggedMembers narrows to the flagged resources, in registry order ──
 
@@ -72,13 +68,13 @@ export const ownedNotWidened: Equals<typeof owned, readonly Resource.Any[]> = fa
 export const referenceData = flaggedMembers(REGISTRY, "referenceData");
 export const nothingFlagged: Equals<typeof referenceData, readonly []> = true;
 
-// ── branchMembers narrows to the root's direct resource children ──
+// ── branchMembers narrows to the leaves descending from the root ──
 
-export const content = branchMembers(REGISTRY, "content", ROOTS);
+export const content = branchMembers(REGISTRY, Content);
 export const contentIsTuple: Equals<typeof content, readonly [typeof CommentResource]> = true;
 
-// Naming the marker levels under a root widens the tuple to the leaves beneath them.
-export const entity = branchMembers(REGISTRY, "entity", ROOTS, ["entity", "place"]);
+// A leaf beneath a marker level is in the root's tuple.
+export const entity = branchMembers(REGISTRY, Entity);
 export const entityIsTuple: Equals<typeof entity, readonly [typeof GardenResource]> = true;
 
 // The union over the tuple keeps the literal discriminant.
@@ -95,7 +91,7 @@ export const notInBranch: Assignable<ContentBranch["type"], "gardens"> = false;
 // `undefined` is rejected: a caller holding `undefined` omits the key
 // (docs/CONTRIBUTING.md → Coding guidelines).
 
-export const marker: RegistryEntry = { key: "node", parent: root };
+export const marker: RegistryEntry = { type: Node };
 /** A registry entry whose `Key` member holds exactly `Value`. */
 type With<Key extends keyof RegistryEntry, Value> = Omit<RegistryEntry, Key> & {
   readonly [K in Key]: Value;
@@ -108,27 +104,24 @@ export const undefinedResource: Assignable<With<"resource", undefined>, Registry
 // An absent id is omitted, never `undefined`.
 export const undefinedId: Assignable<With<"id", undefined>, RegistryEntry> = false;
 
-const EXPLICIT = [
-  { key: "node", parent: root },
-  {
-    key: "gardens",
-    parent: parent("node"),
-    resource: GardenResource,
-    id: GardenId,
-    owned: true,
-  },
-  { key: "tags", parent: parent("node"), owned: true },
-] as const satisfies readonly RegistryEntry[];
+const Tag = Type.make("tags", { supertypes: [Node] });
+// Never called: `make` refuses the flagged marker at run time.
+const explicit = () =>
+  make([
+    { type: Node },
+    { type: Comment, resource: CommentResource, id: CommentId, owned: true },
+    { type: Tag, owned: true },
+  ]);
+type Explicit = ReturnType<typeof explicit>["entries"];
 
-// `PickResources` / `PickChildren` select only a declared resource: an entry
+// `PickResources` / `PickBranch` select only a declared resource: an entry
 // that omits `resource` is a marker level, even when flagged.
-export const explicitOwned = flaggedMembers(EXPLICIT, "owned");
-export const explicitOwnedIsTuple: Equals<typeof explicitOwned, readonly [typeof GardenResource]> =
-  true;
-export const explicitPageable = flaggedMembers(EXPLICIT, "pageable");
-export const explicitPageableIsEmpty: Equals<typeof explicitPageable, readonly []> = true;
-export const explicitChildren = branchMembers(EXPLICIT, "node", ["node"]);
-export const explicitChildrenIsTuple: Equals<
-  typeof explicitChildren,
-  readonly [typeof GardenResource]
+export const explicitOwned: Equals<
+  PickResources<Explicit, "owned">,
+  readonly [typeof CommentResource]
+> = true;
+export const explicitPageable: Equals<PickResources<Explicit, "pageable">, readonly []> = true;
+export const explicitBranch: Equals<
+  PickBranch<Explicit, "node">,
+  readonly [typeof CommentResource]
 > = true;

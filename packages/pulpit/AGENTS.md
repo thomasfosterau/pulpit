@@ -22,7 +22,7 @@ The versioned-content kernel. The optional packages build on it; it never import
 - **An edge is not a version-chain row**: hard-deleted, never updated except by `closeValidity` (`EDGE-002`). Never give it a version or tombstone column.
 - **On a publish-gated leaf, readers read the live version**; the view-private rung, the corpus-write rung (reference leaves) and the owner read the head. The handlers write a gated leaf's cache only from the anonymous read.
 - **Nothing owned-private is ever cache-serveable** (`CACHE-AUTH-005`); `isPubliclyServeable` in `./Publication` is the one gate.
-- **Declare a registry parent with `parent("key")`**, never `Option.some("key")`, which widens the literal and empties every `PickChildren`.
+- **A type's supertypes are its place in the registry**; keep `Registry.make`'s entries inferred, since a `RegistryEntry` annotation empties every `PickBranch`.
 - **Declaration errors are thrown at import** (`RegistryDeclarationError`, `EdgeDeclarationError`): no runtime exists yet.
 - **`ownerRef`'s `owner` is required in effect-jsonapi's generated `createPayload`**; the operation layer stamps it from the viewer, so a handler strips the linkage. `tests/content.test.ts` pins this.
 
@@ -33,6 +33,6 @@ The versioned-content kernel. The optional packages build on it; it never import
 - **Document**: a content-addressed JSON value stored once by its hash; a version row carries the hash.
 - **Edge**: a relation row outside both nodes' tables; each **end** declares the endpoint leaf's access and an optional `maxEdges`. Taxonomies are a reference leaf plus an edge family.
 - **Content axes**: `visibility` (`public | followers | group | private`), `draft`, and the orthogonal tombstone.
-- **Registry**: the application's ordered `RegistryEntry` list; the kernel owns the flags and `validateRegistry`.
+- **Registry**: the application's ordered `RegistryEntry` list; each an effect-domain type; the kernel owns the flags and `Registry.make`, which yields the ontology.
 - **Store**: a seam implementation that persists and applies no policy. `VersionChain` is a port, not a store: its invariants are its contract.
 - **Access kind**: `reference` (corpus material, public unless the view says otherwise) or `owned` (`owner_id` + `visibility`, gated per viewer); either may declare a `groupColumn`.

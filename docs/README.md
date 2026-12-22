@@ -6,7 +6,7 @@ The cross-cutting prose behind the packages: each module's guide (how its export
 
 | Page | Modules | What it covers |
 | --- | --- | --- |
-| [Content model](content-model.md) | `./Content`, `./Registry`, `./Documents`, `./Filter` | The Content-axis field spreads, the registry flags and checks, content-addressed documents, and `ListFilter` with the contract a SQL renderer must honour. |
+| [Content model](content-model.md) | `./Content`, `./Registry`, `./Documents`, `./Filter` | The Content-axis field spreads, the registry of effect-domain types with its flags and checks, content-addressed documents, and `ListFilter` with the contract a SQL renderer must honour. |
 | [Read model](read-model.md) | `./Subtype`, `./Publication`, `./Cache` | The read gates and who sees what, list order and `sortable`, the gated version history, the head version on the wire, search scope and hydration, the live pointer, localisation, lifecycle hooks, serveability and the resource cache. |
 | [History and review](history-and-review.md) | `./VersionChain`, `./Leaf`, `./WorkingCopy`, `./Proposals`, `./Moderation` | The append-only chain, optimistic concurrency and compare, leaves as effect-domain types, autosave, suggested edits and moderation. |
 | [Structure and routing](structure.md) | `./Edges`, `./Paths`, `./Pages`, `./Collections`, `./Links`, `./Relations` | Edges and what a write discloses, taxonomies, paths and aliases, the page recipe, collections, link lists and the UGC relation patterns. |

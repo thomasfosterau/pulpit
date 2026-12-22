@@ -12,6 +12,7 @@ import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { Guard } from "@thomasfosterau/effect-auth";
+import { Type } from "@thomasfosterau/effect-domain";
 import { Resource } from "@thomasfosterau/effect-jsonapi";
 import {
   Blobs,
@@ -50,14 +51,7 @@ import {
   ownerRef,
   Visibility,
 } from "@thomasfosterau/pulpit/Content";
-import {
-  flaggedMembers,
-  parent,
-  registryWireTypes,
-  root,
-  validateRegistry,
-  type RegistryEntry,
-} from "@thomasfosterau/pulpit/Registry";
+import { flaggedMembers, registryWireTypes } from "@thomasfosterau/pulpit/Registry";
 import {
   defineVersionChain,
   diffLocales,
@@ -454,27 +448,26 @@ export type _DefaultId = Assert<Equals<typeof ContentResource.type, "content">>;
 
 // ── registry ─────────────────────────────────────────────────────────────
 
-const REGISTRY = [
-  { key: "node", parent: root },
-  { key: "content", parent: parent("node") },
-  {
-    key: "posts",
-    parent: parent("content"),
-    resource: Post,
-    id: Post.Id,
-    owned: true,
-  },
-] as const satisfies readonly RegistryEntry[];
+const NodeType = Type.make("node");
+const ContentType = Type.make("content", { supertypes: [NodeType] });
+const PostType = Type.make("posts", { supertypes: [ContentType] });
 
-validateRegistry(REGISTRY);
+const REGISTRY = Registry.make([
+  { type: NodeType },
+  { type: ContentType },
+  { type: PostType, resource: Post, id: Post.Id, owned: true },
+]);
 
 export const owned = flaggedMembers(REGISTRY, "owned");
 export type _Owned = Assert<Equals<typeof owned, readonly [typeof Post]>>;
 export type _OwnedBarrel = Assert<
-  Equals<ReturnType<typeof Registry.flaggedMembers<typeof REGISTRY, "owned">>, typeof owned>
+  Equals<
+    ReturnType<typeof Registry.flaggedMembers<(typeof REGISTRY)["entries"], "owned">>,
+    typeof owned
+  >
 >;
 
-export const wire = registryWireTypes(REGISTRY, ["content"] as const);
+export const wire = registryWireTypes(REGISTRY, [ContentType]);
 export type _Wire = Assert<
   Equals<typeof wire.branches, HashMap.HashMap<"content", ReadonlyArray<string>>>
 >;
