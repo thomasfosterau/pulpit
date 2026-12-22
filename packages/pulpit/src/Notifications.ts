@@ -333,7 +333,7 @@ export interface SocialSuppression<E, R> {
  * @since 0.2.0
  */
 export const socialSuppression = <E, R>(
-  store: Pick<SocialStore<unknown, E, R>, "has" | "anyOf">,
+  store: Pick<SocialStore<E, R>, "has" | "anyOf">,
 ): SocialSuppression<E, R> => ({
   suppressed: (recipientId, actorId) =>
     hasAny(store, [

@@ -39,6 +39,8 @@
     "./Editorial": "./src/Editorial.ts",
     "./Registry": "./src/Registry.ts",
     "./VersionChain": "./src/VersionChain.ts",
+    "./Leaf": "./src/Leaf.ts",
+    "./Traits": "./src/Traits.ts",
     "./Filter": "./src/Filter.ts",
     "./Subtype": "./src/Subtype.ts",
     "./Publication": "./src/Publication.ts",
@@ -91,6 +93,14 @@
       "./VersionChain": {
         "types": "./dist/VersionChain.d.ts",
         "default": "./dist/VersionChain.js"
+      },
+      "./Leaf": {
+        "types": "./dist/Leaf.d.ts",
+        "default": "./dist/Leaf.js"
+      },
+      "./Traits": {
+        "types": "./dist/Traits.d.ts",
+        "default": "./dist/Traits.js"
       },
       "./Filter": {
         "types": "./dist/Filter.d.ts",
@@ -215,11 +225,15 @@
     },
     "access": "public"
   },
+  "dependencies": {
+    "@thomasfosterau/effect-ext": "catalog:"
+  },
   "devDependencies": {
     "@effect/docgen": "catalog:",
     "@effect/language-service": "catalog:",
     "@effect/vitest": "catalog:",
     "@thomasfosterau/effect-auth": "catalog:",
+    "@thomasfosterau/effect-domain": "catalog:",
     "@thomasfosterau/effect-jsonapi": "catalog:",
     "@thomasfosterau/effect-l10n": "catalog:",
     "@types/node": "catalog:",
@@ -229,6 +243,7 @@
   },
   "peerDependencies": {
     "@thomasfosterau/effect-auth": "catalog:peers",
+    "@thomasfosterau/effect-domain": "catalog:peers",
     "@thomasfosterau/effect-jsonapi": "catalog:peers",
     "@thomasfosterau/effect-l10n": "catalog:peers",
     "effect": "catalog:peers"

@@ -54,7 +54,6 @@ import { Db, owners, relations, tables, tree, views } from "../fixtures/tree.ts"
 const { transact: run } = testDatabase();
 
 const chains = makeVersionChains({ tree, tables, client: Db });
-const stores = makeLeafStores({ tree, tables, views, owners, client: Db });
 const uniqueKey = ["subjectId", "objectId", "role"];
 const store = makeEdgeStore({
   table: relations,
@@ -65,6 +64,14 @@ const store = makeEdgeStore({
   uniqueKey,
   identity: tables.root.identity,
   owners,
+  client: Db,
+});
+const stores = makeLeafStores({
+  tree,
+  tables,
+  views,
+  owners,
+  relations: store.relations,
   client: Db,
 });
 
@@ -199,7 +206,7 @@ const columnsOf = (row: EdgeRow) => ({
   validTo: row["validTo"] ?? null,
 });
 
-const filters: ReadonlyArray<readonly [string, ListFilter<never>]> = [
+const filters: ReadonlyArray<readonly [string, ListFilter]> = [
   ["every edge", always],
   ["a role", eq("role", "cites")],
   ["no role", isNull("role")],

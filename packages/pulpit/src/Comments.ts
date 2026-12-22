@@ -145,17 +145,17 @@ export const canViewModerated = (
  *
  * @since 0.1.0
  */
-export const moderationListFilter = <Following>(
+export const moderationListFilter = (
   viewer: Viewer,
   policy: AccessPolicy,
   columns: ModeratedColumns,
-): ListFilter<Following> =>
+): ListFilter =>
   Option.match(viewer, {
-    onNone: (): ListFilter<Following> => eq(columns.stateColumn, "approved"),
-    onSome: (account): ListFilter<Following> =>
+    onNone: (): ListFilter => eq(columns.stateColumn, "approved"),
+    onSome: (account): ListFilter =>
       policy.canModerate(account)
         ? always
-        : or<Following>(eq(columns.stateColumn, "approved"), eq(columns.authorColumn, account.id)),
+        : or(eq(columns.stateColumn, "approved"), eq(columns.authorColumn, account.id)),
   });
 
 // ── The family ────────────────────────────────────────────────────────
@@ -176,14 +176,14 @@ export interface CommentTarget<E, R> {
  *
  * @since 0.1.0
  */
-export interface CommentsDefinition<Resource, Following, E, R> {
+export interface CommentsDefinition<Resource, E, R> {
   /**
    * The comment leaf's operations (`defineSubtype` over an owned access,
    * with `moderationHook` among its hooks).
    */
   readonly comments: SubtypeOps<Resource, E, R>;
   /** The comment leaf's current-version view: the rows the gates read their facts from. */
-  readonly leaves: LeafStore<LeafRow, Following, E, R>;
+  readonly leaves: LeafStore<LeafRow, E, R>;
   /** The leaves a comment may target, by wire type; any other type is `NodeNotFound`. */
   readonly targets: { readonly [type: string]: CommentTarget<E, R> };
   readonly viewer: Effect.Effect<Viewer, never, R>;
@@ -286,8 +286,8 @@ const depthOf = (row: LeafRow): number => {
  *
  * @since 0.1.0
  */
-export const defineComments = <Resource, Following, E, R>(
-  definition: CommentsDefinition<Resource, Following, E, R>,
+export const defineComments = <Resource, E, R>(
+  definition: CommentsDefinition<Resource, E, R>,
 ): CommentOps<Resource, E, R> => {
   const { comments, leaves, policy } = definition;
   const type = comments.type;
@@ -367,18 +367,18 @@ export const defineComments = <Resource, Following, E, R>(
     const viewer = yield* knownViewerOf(definition.viewer);
     yield* targetReadable(request.targetType, request.targetId);
     const parent = Option.match(request.parentId, {
-      onNone: (): ListFilter<never> => always,
+      onNone: (): ListFilter => always,
       onSome: (parentId) =>
         Option.match(parentId, {
-          onNone: (): ListFilter<never> => eq("depth", 0),
+          onNone: (): ListFilter => eq("depth", 0),
           onSome: (id) => eq("parentId", id),
         }),
     });
     return yield* comments.list({
-      where: and<never>(
+      where: and(
         eq("targetType", request.targetType),
         eq("targetId", request.targetId),
-        moderationListFilter<never>(viewer, policy, columns),
+        moderationListFilter(viewer, policy, columns),
         parent,
       ),
       includeDeleted: request.includeDeleted,

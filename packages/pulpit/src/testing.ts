@@ -17,8 +17,9 @@
  * or simulate a state a real database reaches only through a race or a
  * missing row.
  *
- * The follower seam's `in` set is a `HashSet` of account ids
- * ({@link InMemoryFollowing}) throughout, where a SQL store's is a subquery.
+ * A `MemberSet` here (a follower seam's, a membership store's, an edge
+ * store's) holds the ids themselves, where a SQL store's names a relation, so
+ * one of more than `MAX_SET_VALUES` ids fails closed.
  *
  * @example
  * ```ts
@@ -48,19 +49,31 @@
  * @since 0.1.0
  */
 
+import {
+  type Aggregate,
+  Errors,
+  Outbox,
+  type Repository,
+  Transaction,
+} from "@thomasfosterau/effect-domain";
+import * as DomainTesting from "@thomasfosterau/effect-domain/Testing";
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Eq from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import { columnLeaf } from "./internal/column-leaf.ts";
+import * as Leaf from "./Leaf.ts";
 import { sha256Hex, type BlobHead, type BlobStore } from "./Blobs.ts";
 import type { Contribution, ContributionReview, ContributionStore } from "./Contributions.ts";
 import type { BudgetCounter, BudgetRequest, WriteCountStore } from "./Budgets.ts";
@@ -76,7 +89,7 @@ import {
 import {
   evaluate,
   LOCALE_COLUMN,
-  never as neverFilter,
+  memberValues,
   type EvaluationContext,
   type FilterRow,
   type ListFilter,
@@ -135,43 +148,24 @@ import type {
   ResourceCacheSeam,
 } from "./Subtype.ts";
 import {
-  applyLocalePatch,
-  applyPatch,
-  BrokenChain,
   localesOf,
   MAX_HISTORY_LIMIT,
-  NodeAlreadyExists,
   NodeNotFound,
   StaleVersion,
   VersionConflict,
   VersionNotFound,
-  type ChainPatch,
   type ChainState,
-  type ColumnValue,
-  type LocalePatch,
   type LocaleStates,
   type Precondition,
-  type UpdateInput,
-  type VersionAction,
   type VersionChange,
   type VersionChangesRequest,
   type VersionChain,
   type VersionChainEntry,
   type VersionCursor,
   type VersionRow,
-  type VersionSnapshot,
 } from "./VersionChain.ts";
 
 // ── The clock and the follower set ────────────────────────────────────
-
-/**
- * The follower seam's `in` set in every fake here: the ids of the accounts a
- * viewer follows. A SQL store's is a subquery; the in-memory list filters
- * test membership in this set instead.
- *
- * @since 0.1.0
- */
-export type InMemoryFollowing = HashSet.HashSet<string>;
 
 /** The instant a fake's `published` / `notPublished` compare against: the fixed `now`, else the Effect `Clock`'s. */
 const instantOf = (now: Option.Option<Date>): Effect.Effect<Date> =>
@@ -179,30 +173,6 @@ const instantOf = (now: Option.Option<Date>): Effect.Effect<Date> =>
     onNone: () => nowDate,
     onSome: Effect.succeed,
   });
-
-/** The list filter's evaluation context at `now`, over an {@link InMemoryFollowing} set. */
-const contextAt = (now: Date): EvaluationContext<InMemoryFollowing> => ({
-  now,
-  contains: (set, value: ColumnValue) => P.isString(value) && HashSet.has(set, value),
-});
-
-/**
- * `filter` as a view over `columns` reads it: a node over a column the view
- * lacks is `never`, as the SQL renderer renders it (fail closed), so an
- * `isNull`, `notIn` or `notPublished` over such a column admits no row.
- */
-const overColumns = <Following>(
-  filter: ListFilter<Following>,
-  columns: HashSet.HashSet<string>,
-): ListFilter<Following> => {
-  if (filter.kind === "and" || filter.kind === "or") {
-    return {
-      kind: filter.kind,
-      filters: Arr.map(filter.filters, (part) => overColumns(part, columns)),
-    };
-  }
-  return "column" in filter && !HashSet.has(columns, filter.column) ? neverFilter : filter;
-};
 
 /**
  * A node's rows in a localised view: one per locale its version
@@ -239,21 +209,22 @@ const pageOf = <A>(
 };
 
 /**
- * The distinct string values of `column` among the rows matching `where` at
- * `now`, in code-point order, paged: `LeafStore.distinct`'s contract.
+ * The distinct string values of `column` among the rows matching `where`
+ * in `context`, in code-point order, paged: `LeafStore.distinct`'s contract.
  */
 const distinctPage = (
   columns: HashSet.HashSet<string>,
   rows: ReadonlyArray<LeafRow>,
-  query: DistinctQuery<InMemoryFollowing>,
-  now: Date,
+  query: DistinctQuery,
+  context: EvaluationContext,
 ): Page<string> => {
-  const where = overColumns(query.where, columns);
   const values = Arr.sort(
     Arr.dedupe(
       Arr.flatMap(rows, (row) => {
         const value = row[query.column];
-        return evaluate(where, row, contextAt(now)) && P.isString(value) ? [value] : [];
+        return evaluate(query.where, row, { ...context, columns }) && P.isString(value)
+          ? [value]
+          : [];
       }),
     ),
     byCodePoint,
@@ -261,22 +232,21 @@ const distinctPage = (
   return pageOf(values, query, query.total);
 };
 
-/** A view page: the rows matching `where` at `now`, in the list order contract's order. */
+/** A view page: the rows matching `where` in `context`, in the list order contract's order. */
 const viewPage = (
   columns: HashSet.HashSet<string>,
   rows: ReadonlyArray<LeafRow>,
   query: {
-    readonly where: ListFilter<InMemoryFollowing>;
+    readonly where: ListFilter;
     readonly orderBy: ReadonlyArray<ListOrder>;
     readonly limit: number;
     readonly offset: number;
     readonly total?: boolean;
   },
-  now: Date,
+  context: EvaluationContext,
 ) => {
-  const where = overColumns(query.where, columns);
   const matching = Arr.sort(
-    rows.filter((row) => evaluate(where, row, contextAt(now))),
+    rows.filter((row) => evaluate(query.where, row, { ...context, columns })),
     rowOrder(query.orderBy),
   );
   return pageOf(matching, query, query.total);
@@ -292,17 +262,15 @@ const viewPage = (
 const fallbackPage = (
   columns: HashSet.HashSet<string>,
   rows: ReadonlyArray<LeafRow>,
-  query: LocalisedListQuery<InMemoryFollowing>,
-  now: Date,
+  query: LocalisedListQuery,
+  context: EvaluationContext,
 ): Page<LeafRow> => {
   const rank = (row: LeafRow): number => {
     const tag = row[LOCALE_COLUMN];
     return P.isString(tag) ? query.locales.indexOf(tag) : -1;
   };
   const chosen = Arr.reduce(
-    rows.filter(
-      (row) => rank(row) >= 0 && evaluate(overColumns(query.where, columns), row, contextAt(now)),
-    ),
+    rows.filter((row) => rank(row) >= 0 && evaluate(query.where, row, { ...context, columns })),
     HashMap.empty<string, LeafRow>(),
     (best, row) =>
       Option.match(HashMap.get(best, row.id), {
@@ -310,14 +278,14 @@ const fallbackPage = (
         onSome: (held) => (rank(row) < rank(held) ? HashMap.set(best, row.id, row) : best),
       }),
   );
-  return viewPage(columns, HashMap.toValues(chosen), query, now);
+  return viewPage(columns, HashMap.toValues(chosen), query, context);
 };
 
 /**
  * An in-memory {@link FollowerSeam} over an explicit table of who follows
  * whom: each entry is a follower's id and the ids of the accounts it
  * follows. `isFollower` answers from the table and `following` returns the
- * follower's row as an {@link InMemoryFollowing} set (empty for an account the
+ * follower's row as a literal `MemberSet` (empty for an account the
  * table doesn't name), the in-memory reading of effect-auth's `IsFollower`
  * (docs/seams.md → the follower seam). In memory only; not for production.
  *
@@ -325,13 +293,13 @@ const fallbackPage = (
  */
 export const makeInMemoryFollowers = (
   table: Iterable<readonly [follower: string, followed: ReadonlyArray<string>]>,
-): FollowerSeam<InMemoryFollowing, never, never> => {
+): FollowerSeam<never, never> => {
   const follows = HashMap.fromIterable(table);
   const followedBy = (followerId: string): ReadonlyArray<string> =>
     Option.getOrElse(HashMap.get(follows, followerId), Arr.empty);
   return {
     isFollower: (followerId, ownerId) => Effect.succeed(followedBy(followerId).includes(ownerId)),
-    following: (followerId) => HashSet.fromIterable(followedBy(followerId)),
+    following: (followerId) => memberValues(followedBy(followerId)),
   };
 };
 
@@ -343,7 +311,7 @@ export const makeInMemoryFollowers = (
  *
  * @since 0.2.0
  */
-export interface InMemoryVersionChain extends VersionChain<never, never> {
+export interface InMemoryVersionChain<out E = never> extends VersionChain<E, never> {
   /** The leaf's wire type, which every error the chain raises names. */
   readonly type: string;
   /** Every row ever appended, in append order — what the append-only assertions read. */
@@ -353,20 +321,6 @@ export interface InMemoryVersionChain extends VersionChain<never, never> {
   /** Simulate a concurrent writer: the next append for `id` finds its version taken. */
   readonly raceNextAppend: (id: string) => void;
 }
-
-/** What a write stores: the shared state and, when it carries any locale, the locale level. */
-type Written = Pick<VersionSnapshot, "state" | "locales">;
-
-/** The state a write stores: `patch` over `base`, and the locale patch over its locale level. */
-const nextContent = (
-  base: Pick<VersionSnapshot, "state" | "locales">,
-  patch: ChainPatch,
-  locales: LocalePatch,
-): Written => {
-  const state = applyPatch(base.state, patch);
-  const level = applyLocalePatch(localesOf(base), locales);
-  return R.isEmptyRecord(level) ? { state } : { state, locales: level };
-};
 
 const versionKey = (id: string, version: bigint) => `${id}@${version}`;
 
@@ -423,13 +377,11 @@ const afterVersion = (row: VersionRow, cursor: VersionCursor): boolean => {
 };
 
 /**
- * An in-memory {@link VersionChain} for leaf `type`: the port's
- * contract (docs/seams.md → `VersionChain`) over an append log, holding
- * every invariant `./VersionChain`'s module doc states, as
- * `versionChainConformance` checks. The log's `(id, version)` pair is
- * unique, as the database tables' primary key is: an append at a taken pair
- * fails `VersionConflict`, which is what makes the expected-version check
- * atomic. An id it is not given is minted sequentially, UUID-shaped.
+ * An in-memory {@link VersionChain} for leaf `type`: `./Leaf`'s chain over an
+ * effect-domain aggregate whose state is any set of columns, on
+ * effect-domain's own in-memory backend, holding every invariant
+ * `./VersionChain`'s module doc states, as `versionChainConformance` checks.
+ * An id it is not given is minted sequentially, UUID-shaped.
  *
  * `dropState` simulates a partial chain (a level with no row at a version),
  * which a real database reaches through a missing leaf row, and
@@ -439,10 +391,50 @@ const afterVersion = (row: VersionRow, cursor: VersionCursor): boolean => {
  * @since 0.2.0
  */
 export const makeInMemoryVersionChain = (type: string): InMemoryVersionChain => {
+  const chain = makeInMemoryLeafChain(columnLeaf(type));
+  return {
+    ...chain,
+    create: (input) => refusing(chain.create(input)),
+    update: (input) => refusing(chain.update(input)),
+    restore: (input) => refusing(chain.restore(input)),
+    delete: (id, actorId, precondition) => refusing(chain.delete(id, actorId, precondition)),
+    restoreVersion: (id, version, actorId, precondition) =>
+      refusing(chain.restoreVersion(id, version, actorId, precondition)),
+    getVersion: (id, version) => refusing(chain.getVersion(id, version)),
+    history: (id, limit) => refusing(chain.history(id, limit)),
+    head: (id) => refusing(chain.head(id)),
+    versions: (request) => refusing(chain.versions(request)),
+    purge: (id) => refusing(chain.purge(id)),
+  };
+};
+
+/** A leaf of any columns rejects none, so its `InvalidContent` is a defect. */
+const refusing = <A, E>(effect: Effect.Effect<A, E | Leaf.InvalidContent>) =>
+  Effect.catchIf(effect, Schema.is(Leaf.InvalidContent), Effect.die);
+
+/**
+ * An in-memory chain of a leaf the application declared with `Leaf.make`,
+ * as {@link makeInMemoryVersionChain} is of one it has not: the same backend
+ * and simulations, with the type's own rules enforced.
+ *
+ * @since 0.5.0
+ */
+export const makeInMemoryLeafChain = <
+  Name extends string,
+  State,
+  Event extends Aggregate.Tagged,
+  C extends Aggregate.Tagged,
+  E,
+>(
+  leaf: Leaf.Leaf<Name, State, Event, C, E>,
+): InMemoryVersionChain<Exclude<Leaf.ChainFailure<E>, Errors.TransientFailure>> => {
+  const { aggregate, type } = leaf;
   let log: ReadonlyArray<VersionRow> = [];
   let dropped = HashSet.empty<string>();
   let raced = HashSet.empty<string>();
+  let purged = HashMap.empty<string, string>();
   let minted = 0;
+  let purgeCount = 0;
   const rowsOf = (id: string) => log.filter((row) => row.id === id);
 
   /** Whether the next append for `id` is raced, consuming the race. */
@@ -452,206 +444,154 @@ export const makeInMemoryVersionChain = (type: string): InMemoryVersionChain => 
     return wasRaced;
   };
 
-  const head = (id: string) => Effect.sync(() => Option.map(Arr.last(rowsOf(id)), entryOf));
+  /** The backend never deletes, so an id used again after a purge is stored under a new key. */
+  const keyOf = (id: string) => Option.getOrElse(HashMap.get(purged, id), () => id);
 
-  /** The full state at `(id, version)`, or none when it cannot be reconstructed. */
-  const snapshot = (id: string, version: bigint) =>
-    Effect.sync(() =>
-      HashSet.has(dropped, versionKey(id, version))
-        ? Option.none<VersionSnapshot>()
-        : Option.map(
-            Arr.findFirst(rowsOf(id), (candidate) => candidate.version === version),
-            (row): VersionSnapshot =>
-              row.locales === undefined
-                ? { ...entryOf(row), state: row.state }
-                : { ...entryOf(row), state: row.state, locales: row.locales },
-          ),
-    );
+  const unreadable = (id: string, version: bigint) =>
+    HashSet.has(dropped, versionKey(id, version))
+      ? Effect.fail(
+          new Errors.StoredStateInvalid({
+            aggregate: type,
+            id,
+            message: "The state was dropped",
+            cause: undefined,
+          }),
+        )
+      : Effect.void;
 
-  /** Append one row; a taken `(id, version)` (or a raced append) is `VersionConflict`. */
-  const append = (row: VersionRow) =>
-    Effect.suspend(() => {
-      if (takeRace(row.id) || rowsOf(row.id).some((taken) => taken.version === row.version)) {
-        return Effect.fail(new VersionConflict({ id: row.id, version: row.version }));
-      }
-      log = [...log, row];
-      return Effect.void;
+  const rowOf = (
+    { id, change }: Repository.Save<string, State>,
+    { state, locales, stable }: Leaf.Content,
+    version: bigint,
+  ): VersionRow => ({
+    id,
+    type,
+    version,
+    ...Leaf.changeOf(change),
+    state,
+    ...(!R.isEmptyRecord(locales) && { locales }),
+    ...(version === 0n && !R.isEmptyRecord(stable) && { stable }),
+    actorId: change.actor,
+    proposedBy: change.details.proposedBy,
+  });
+
+  // oxlint-disable-next-line effect/effect-run-in-body -- the fake is built synchronously, as a test makes one at module scope, and its backend's layers do no I/O
+  const services = Effect.runSync(
+    Effect.gen(function* () {
+      const backend = yield* DomainTesting.MemoryBackend;
+      const repository = yield* aggregate.Repository;
+      const history = yield* aggregate.History;
+      yield* backend.register(
+        Effect.sync(() => {
+          const saved = log;
+          return Effect.sync(() => {
+            log = saved;
+          });
+        }),
+      );
+      return Context.empty().pipe(
+        Context.add(Transaction.Transaction, yield* Transaction.Transaction),
+        Context.add(Outbox.Outbox, yield* Outbox.Outbox),
+        Context.add(aggregate.Repository, {
+          load: (id) =>
+            Effect.tap(
+              repository.load(keyOf(id)),
+              Option.match({
+                onNone: () => Effect.void,
+                onSome: ({ version }) => unreadable(id, version),
+              }),
+            ),
+          save: (write) =>
+            takeRace(write.id)
+              ? Effect.fail(new Errors.VersionConflict({ aggregate: type, id: write.id }))
+              : Effect.tap(repository.save({ ...write, id: keyOf(write.id) }), (version) =>
+                  Effect.sync(() => {
+                    log = [
+                      ...log,
+                      ...Arr.map(Arr.fromOption(leaf.contentOf(write.state)), (content) =>
+                        rowOf(write, content, version),
+                      ),
+                    ];
+                  }),
+                ),
+        }),
+        Context.add(aggregate.History, {
+          entries: (id, window) => history.entries(keyOf(id), window),
+          at: (id, version) =>
+            Effect.andThen(unreadable(id, version), history.at(keyOf(id), version)),
+        }),
+      );
+    }).pipe(
+      Effect.provide(
+        DomainTesting.repository(aggregate).pipe(Layer.provideMerge(DomainTesting.layer)),
+      ),
+    ),
+  );
+
+  const versions = (request: VersionChangesRequest) =>
+    Effect.sync(() => {
+      const limit = Number.isFinite(request.limit)
+        ? Math.max(1, Math.min(Math.trunc(request.limit), MAX_HISTORY_LIMIT))
+        : MAX_HISTORY_LIMIT;
+      const matching = Arr.sort(
+        Arr.filter(
+          log,
+          (row) =>
+            (request.id === undefined || row.id === request.id) &&
+            (request.version === undefined || row.version === request.version) &&
+            (request.excludeMinor !== true || !row.minor) &&
+            (request.after === undefined || afterVersion(row, request.after)),
+        ),
+        compareVersions,
+      );
+      const page = matching.slice(0, limit + 1);
+      return {
+        rows: page.slice(0, limit).map((row) => changeOf(row, rowsOf(row.id))),
+        more: Arr.length(page) > limit,
+      };
     });
 
-  /** The head and its full state. A head without a state is a broken chain: a defect. */
-  const current = Effect.fnUntraced(function* (id: string) {
-    const entry = yield* head(id);
-    if (Option.isNone(entry)) return Option.none<VersionSnapshot>();
-    const state = yield* snapshot(id, entry.value.version);
-    if (Option.isNone(state)) {
-      return yield* Effect.die(new BrokenChain({ type, id, version: entry.value.version }));
-    }
-    return state;
-  });
-
-  /**
-   * Append at `previous + 1`, after checking the precondition against that
-   * same `previous`: the check and the append's version come from one read,
-   * so a writer that lands in between takes `previous + 1` first and this
-   * append fails the log's key.
-   */
-  const appendNext = Effect.fnUntraced(function* (
-    id: string,
-    previous: VersionChainEntry,
-    action: VersionAction,
-    content: Written,
-    actorId: Option.Option<string>,
-    precondition: Precondition,
-    proposedBy: Option.Option<string> = Option.none(),
-  ) {
-    const expected = precondition.expectedVersion;
-    if (expected !== undefined && expected !== previous.version) {
-      return yield* new StaleVersion({ type, id, expected, current: previous.version });
-    }
-    const version = previous.version + 1n;
-    const timestamp = yield* nowDate;
-    yield* append({
-      id,
-      type,
-      version,
-      action,
-      timestamp,
-      ...content,
-      actorId,
-      proposedBy,
-      changeNote: Option.fromUndefinedOr(precondition.changeNote),
-      minor: precondition.minor ?? false,
+  const purge = (id: string) =>
+    Effect.sync(() => {
+      if (Arr.isReadonlyArrayEmpty(rowsOf(id))) return;
+      log = log.filter((row) => row.id !== id);
+      purged = HashMap.set(
+        purged,
+        id,
+        `ffffffff-ffff-4fff-8fff-${String((purgeCount += 1)).padStart(12, "0")}`,
+      );
     });
-    return { id, version };
+
+  const chain = Leaf.chain(leaf, {
+    log: { versions, purge },
+    mint: Effect.sync(() => {
+      minted += 1;
+      return `00000000-0000-4000-8000-${String(minted).padStart(12, "0")}`;
+    }),
   });
 
-  const merge = Effect.fnUntraced(function* (input: UpdateInput, allowDeleted: boolean) {
-    const prior = yield* current(input.id);
-    if (Option.isNone(prior) || (prior.value.action === "delete" && !allowDeleted)) {
-      return yield* new NodeNotFound({ type, id: input.id });
-    }
-    return yield* appendNext(
-      input.id,
-      prior.value,
-      "update",
-      nextContent(prior.value, input.patch, input.locales ?? {}),
-      input.actorId,
-      input,
-      input.proposedBy,
+  /** An operation over this chain's own backend, which is never transiently unavailable. */
+  const run = <A, E2>(
+    effect: Effect.Effect<A, E2 | Errors.TransientFailure, Leaf.ChainServices<Name>>,
+  ) =>
+    effect.pipe(
+      Effect.catchIf(Schema.is(Errors.TransientFailure), Effect.die),
+      Effect.provideContext(services),
     );
-  });
 
   return {
     type,
-    create: (input) =>
-      Effect.gen(function* () {
-        const id = Option.isSome(input.id)
-          ? input.id.value
-          : yield* Effect.sync(() => {
-              minted += 1;
-              return `00000000-0000-4000-8000-${String(minted).padStart(12, "0")}`;
-            });
-        if (Option.isSome(yield* head(id))) return yield* new NodeAlreadyExists({ type, id });
-        const timestamp = yield* nowDate;
-        yield* append({
-          id,
-          type,
-          version: 0n,
-          action: "create",
-          timestamp,
-          ...nextContent({ state: {} }, input.state, input.locales ?? {}),
-          ...(input.stable === undefined ? undefined : { stable: input.stable }),
-          actorId: input.actorId,
-          proposedBy: Option.none(),
-          changeNote: Option.fromUndefinedOr(input.changeNote),
-          minor: input.minor ?? false,
-        }).pipe(
-          // A racing create that took the id between the check above and
-          // this append surfaces as the version-0 collision.
-          Effect.mapError((error) =>
-            error.version === 0n ? new NodeAlreadyExists({ type, id }) : error,
-          ),
-        );
-        return { id, version: 0n };
-      }),
-    update: (input) => merge(input, false),
-    restore: (input) => merge(input, true),
-    delete: (id, actorId, precondition = {}) =>
-      Effect.gen(function* () {
-        const prior = yield* current(id);
-        if (Option.isNone(prior)) return yield* new NodeNotFound({ type, id });
-        if (prior.value.action === "delete") {
-          return { id, version: prior.value.version, alreadyDeleted: true };
-        }
-        const written = yield* appendNext(
-          id,
-          prior.value,
-          "delete",
-          nextContent(prior.value, {}, {}),
-          actorId,
-          precondition,
-        );
-        return { ...written, alreadyDeleted: false };
-      }),
-    restoreVersion: (id, version, actorId, precondition = {}) =>
-      Effect.gen(function* () {
-        // Read the whole historical state FIRST, so an unreconstructable
-        // version fails before the chain is touched at all.
-        const restored = yield* snapshot(id, version);
-        if (Option.isNone(restored)) return yield* new VersionNotFound({ type, id, version });
-        const entry = yield* head(id);
-        if (Option.isNone(entry)) return yield* new VersionNotFound({ type, id, version });
-        // `update`, not a fourth action: a restore is an ordinary edit whose
-        // content came from history; every locale is restored together with
-        // the shared columns, over nothing.
-        return yield* appendNext(
-          id,
-          entry.value,
-          "update",
-          nextContent({ state: {} }, restored.value.state, localesOf(restored.value)),
-          actorId,
-          precondition,
-        );
-      }),
-    getVersion: (id, version) =>
-      Effect.flatMap(snapshot(id, version), (found) =>
-        Effect.fromOption(found, () => new VersionNotFound({ type, id, version })),
-      ),
-    history: (id, limit = MAX_HISTORY_LIMIT) =>
-      Effect.suspend(() => {
-        const bounded = Math.max(1, Math.min(Math.trunc(limit), MAX_HISTORY_LIMIT));
-        return Arr.match(rowsOf(id).slice(0, bounded).map(entryOf), {
-          onEmpty: () => Effect.fail(new NodeNotFound({ type, id })),
-          onNonEmpty: (entries) => Effect.succeed<ReadonlyArray<VersionChainEntry>>(entries),
-        });
-      }),
-    head,
-    versions: (request: VersionChangesRequest) =>
-      Effect.sync(() => {
-        const limit = Number.isFinite(request.limit)
-          ? Math.max(1, Math.min(Math.trunc(request.limit), MAX_HISTORY_LIMIT))
-          : MAX_HISTORY_LIMIT;
-        const matching = Arr.sort(
-          Arr.filter(
-            log,
-            (row) =>
-              (request.id === undefined || row.id === request.id) &&
-              (request.version === undefined || row.version === request.version) &&
-              (request.excludeMinor !== true || !row.minor) &&
-              (request.after === undefined || afterVersion(row, request.after)),
-          ),
-          compareVersions,
-        );
-        const page = matching.slice(0, limit + 1);
-        return {
-          rows: page.slice(0, limit).map((row) => changeOf(row, rowsOf(row.id))),
-          more: Arr.length(page) > limit,
-        };
-      }),
-    purge: (id) =>
-      Effect.sync(() => {
-        log = log.filter((row) => row.id !== id);
-      }),
+    create: (input) => run(chain.create(input)),
+    update: (input) => run(chain.update(input)),
+    restore: (input) => run(chain.restore(input)),
+    delete: (id, actorId, precondition) => run(chain.delete(id, actorId, precondition)),
+    restoreVersion: (id, version, actorId, precondition) =>
+      run(chain.restoreVersion(id, version, actorId, precondition)),
+    getVersion: (id, version) => run(chain.getVersion(id, version)),
+    history: (id, limit) => run(chain.history(id, limit)),
+    head: (id) => run(chain.head(id)),
+    versions,
+    purge,
     rows: () => log,
     dropState: (id, version) => {
       dropped = HashSet.add(dropped, versionKey(id, version));
@@ -1364,7 +1304,7 @@ export const versionChainConformance = <E, R>(
  *
  * @since 0.1.0
  */
-export interface InMemoryLeafStore extends LeafStore<LeafRow, InMemoryFollowing, never, never> {
+export interface InMemoryLeafStore extends LeafStore<LeafRow, never, never> {
   /** Every owner stamp, node id → owner id — what the owner-stamp assertions read. */
   readonly owners: () => HashMap.HashMap<string, string>;
   /** Simulate an ownerless owned node: drop `id`'s owner stamp (the apps' `core.node_owner` row). */
@@ -1387,6 +1327,13 @@ export interface InMemoryLeafStoreOptions {
   readonly localised?: boolean;
   /** The instant `published` / `notPublished` compare against; the Effect `Clock`'s at each `list` when absent. */
   readonly now?: Date;
+  /**
+   * The relations a filter's `membersWhere` sets are read over, by name; one
+   * absent admits no row.
+   *
+   * @since 0.5.0
+   */
+  readonly relations?: EvaluationContext["relations"];
 }
 
 /**
@@ -1411,6 +1358,7 @@ export const makeInMemoryLeafStore = (
   options: InMemoryLeafStoreOptions,
 ): InMemoryLeafStore => {
   const fixedNow = Option.fromNullishOr(options.now);
+  const { relations = {} } = options;
   let owners = HashMap.empty<string, string>();
   /** The permanent columns a node's create wrote, which its later rows do not repeat. */
   const stableOf = (id: string): ChainState =>
@@ -1461,11 +1409,17 @@ export const makeInMemoryLeafStore = (
     get: (id) => Effect.sync(() => Arr.findFirst(view(), (row) => row.id === id)),
     getMany: (ids) => Effect.sync(() => view().filter((row) => ids.includes(row.id))),
     list: (query) =>
-      Effect.map(instantOf(fixedNow), (now) => viewPage(columns, listed(), query, now)),
+      Effect.map(instantOf(fixedNow), (now) =>
+        viewPage(columns, listed(), query, { now, relations }),
+      ),
     listLocalised: (query) =>
-      Effect.map(instantOf(fixedNow), (now) => fallbackPage(columns, listed(), query, now)),
+      Effect.map(instantOf(fixedNow), (now) =>
+        fallbackPage(columns, listed(), query, { now, relations }),
+      ),
     distinct: (query) =>
-      Effect.map(instantOf(fixedNow), (now) => distinctPage(columns, listed(), query, now)),
+      Effect.map(instantOf(fixedNow), (now) =>
+        distinctPage(columns, listed(), query, { now, relations }),
+      ),
     ownerOf: (id) => Effect.sync(() => HashMap.get(owners, id)),
     stampOwner: (id, ownerId) =>
       Effect.sync(() => {
@@ -1743,7 +1697,7 @@ export const makeInMemoryNodes = (columns: ReadonlyArray<string>): InMemoryNodes
  *
  * @since 0.1.0
  */
-export interface InMemoryEdgeStore extends EdgeStore<EdgeRow, InMemoryFollowing, never, never> {
+export interface InMemoryEdgeStore extends EdgeStore<EdgeRow, never, never> {
   /** Every stored edge, hidden ones included, in insertion order. */
   readonly rows: () => ReadonlyArray<EdgeRow>;
   /**
@@ -1842,12 +1796,12 @@ export const makeInMemoryEdgeStore = (options: InMemoryEdgeStoreOptions): InMemo
     );
 
   /** The stored edges whose join satisfies `where`, in the list's total order. */
-  const matching = (where: ListFilter<InMemoryFollowing>) =>
+  const matching = (where: ListFilter) =>
     Effect.flatMap(instantOf(fixedNow), (now) =>
       Effect.filter(Arr.sort(stored, byCreation), (row) =>
         Effect.map(
           joined(row),
-          Option.exists((present) => evaluate(where, present, contextAt(now))),
+          Option.exists((present) => evaluate(where, present, { now })),
         ),
       ),
     );
@@ -1893,7 +1847,7 @@ export const makeInMemoryEdgeStore = (options: InMemoryEdgeStoreOptions): InMemo
     // satisfy `where`. A non-string member id is never in the set.
     members: ({ column, otherColumn, ids, where }) =>
       Effect.map(matching(where), (rows) =>
-        HashSet.fromIterable(
+        memberValues(
           Arr.flatMap(rows, (row) => {
             const member = row[column];
             const other = row[otherColumn];
@@ -1943,10 +1897,7 @@ const plainRowTable = <Row extends PlainRow>(options: {
     Order.flip(Order.mapInput(Order.String, (row: Row) => row.id)),
   );
   // No plain-row column is a publication stamp, so `now` is never read.
-  const context: EvaluationContext<never> = {
-    now: dateAt(0),
-    contains: () => false,
-  };
+  const context: EvaluationContext = { now: dateAt(0) };
   const find = (id: string) => Arr.findFirst(rows, (row) => row.id === id);
   return {
     rows: () => rows,
@@ -1993,7 +1944,7 @@ const plainRowTable = <Row extends PlainRow>(options: {
         });
         return touched.length;
       }),
-    matching: (where: ListFilter<never>) =>
+    matching: (where: ListFilter) =>
       Arr.sort(
         Arr.filter(rows, (row) => evaluate(where, options.filterRow(row), context)),
         newestFirst,
@@ -2292,9 +2243,9 @@ export interface InMemoryPublication {
   /** The publication log. */
   readonly facts: PublicationStore<never, never>;
   /** The live-version view. */
-  readonly live: LiveView<LeafRow, InMemoryFollowing, never, never>;
+  readonly live: LiveView<LeafRow, never, never>;
   /** The leaf's current-version view, with `draft` computed from the log. */
-  readonly leaves: LeafStore<LeafRow, InMemoryFollowing, never, never>;
+  readonly leaves: LeafStore<LeafRow, never, never>;
   /** Every fact, in record order. */
   readonly recorded: () => ReadonlyArray<PublicationFact>;
 }
@@ -2357,14 +2308,12 @@ export const makeInMemoryPublication = (options: {
   const heads = () =>
     options.leaves.getMany(Arr.dedupe(Arr.map(options.chain.rows(), (row) => row.id)));
   /** The rows a live list reads: per node, its head for `headFor`, else its live row, else none. */
-  const chosen = (headFor: ListFilter<InMemoryFollowing>, now: Date) =>
+  const chosen = (headFor: ListFilter, now: Date) =>
     Effect.map(heads(), (rows) =>
       Arr.flatMap(
         Arr.getSomes(
           Arr.map(rows, (head) =>
-            evaluate(headFor, head, contextAt(now))
-              ? Option.some(headOf(head, now))
-              : liveOf(head, now),
+            evaluate(headFor, head, { now }) ? Option.some(headOf(head, now)) : liveOf(head, now),
           ),
         ),
         listed,
@@ -2397,7 +2346,7 @@ export const makeInMemoryPublication = (options: {
         }),
       ),
   };
-  const live: LiveView<LeafRow, InMemoryFollowing, never, never> = {
+  const live: LiveView<LeafRow, never, never> = {
     get: (id) =>
       atNow((now) =>
         Effect.map(options.leaves.get(id), (head) =>
@@ -2413,23 +2362,23 @@ export const makeInMemoryPublication = (options: {
     list: (query) =>
       atNow((now) =>
         Effect.map(chosen(query.headFor, now), (rows) =>
-          viewPage(options.leaves.columns, rows, query, now),
+          viewPage(options.leaves.columns, rows, query, { now }),
         ),
       ),
     listLocalised: (query) =>
       atNow((now) =>
         Effect.map(chosen(query.headFor, now), (rows) =>
-          fallbackPage(options.leaves.columns, rows, query, now),
+          fallbackPage(options.leaves.columns, rows, query, { now }),
         ),
       ),
     distinct: (query) =>
       atNow((now) =>
         Effect.map(chosen(query.headFor, now), (rows) =>
-          distinctPage(options.leaves.columns, rows, query, now),
+          distinctPage(options.leaves.columns, rows, query, { now }),
         ),
       ),
   };
-  const leaves: LeafStore<LeafRow, InMemoryFollowing, never, never> = {
+  const leaves: LeafStore<LeafRow, never, never> = {
     ...options.leaves,
     get: (id) =>
       atNow((now) =>
@@ -2446,7 +2395,7 @@ export const makeInMemoryPublication = (options: {
             options.leaves.columns,
             Arr.flatMap(rows, (row) => listed(headOf(row, now))),
             query,
-            now,
+            { now },
           ),
         ),
       ),
@@ -2457,7 +2406,7 @@ export const makeInMemoryPublication = (options: {
             options.leaves.columns,
             Arr.flatMap(rows, (row) => listed(headOf(row, now))),
             query,
-            now,
+            { now },
           ),
         ),
       ),
@@ -2468,7 +2417,7 @@ export const makeInMemoryPublication = (options: {
             options.leaves.columns,
             Arr.flatMap(rows, (row) => listed(headOf(row, now))),
             query,
-            now,
+            { now },
           ),
         ),
       ),
@@ -2740,7 +2689,7 @@ const scoredOrder: Order.Order<ScoredRow> = Order.combine(
 
 /**
  * An in-memory {@link SearchBranch} over `rows`: each row the scope admits
- * (evaluated at `now` over {@link InMemoryFollowing}) and `score` gives a
+ * (evaluated at `now`) and `score` gives a
  * score for the query is a hit, best score first, ties by id, at most
  * `request.limit`. The reference semantics of the branch contract: it
  * applies the scope it is handed in the same pass that ranks.
@@ -2754,8 +2703,8 @@ export const makeInMemorySearchBranch = (options: {
   /** The row's score for `query`, or none when it doesn't match. */
   readonly score: (row: FilterRow, query: string) => Option.Option<number>;
   readonly now: Date;
-}): SearchBranch<InMemoryFollowing, never, never> => {
-  const branch: SearchBranch<InMemoryFollowing, never, never> = {
+}): SearchBranch<never, never> => {
+  const branch: SearchBranch<never, never> = {
     name: options.name,
     search: (request) =>
       Effect.sync(() =>
@@ -2764,7 +2713,7 @@ export const makeInMemorySearchBranch = (options: {
             Arr.getSomes(
               Arr.map(
                 Arr.filter(options.rows(), (row) =>
-                  evaluate(request.scope, row, contextAt(options.now)),
+                  evaluate(request.scope, row, { now: options.now }),
                 ),
                 (row) => Option.map(options.score(row, request.query), (score) => ({ row, score })),
               ),
@@ -2788,12 +2737,12 @@ export const makeInMemorySearchBranch = (options: {
  * @since 0.1.0
  */
 export const scopeCheckedBranch = <E, R>(
-  branch: SearchBranch<InMemoryFollowing, E, R>,
+  branch: SearchBranch<E, R>,
   options: {
     readonly rows: () => ReadonlyArray<FilterRow & { readonly id: string }>;
     readonly now: Date;
   },
-): SearchBranch<InMemoryFollowing, E | SearchScopeLeak, R> => ({
+): SearchBranch<E | SearchScopeLeak, R> => ({
   ...branch,
   search: (request) =>
     Effect.flatMap(branch.search(request), (hits) => {
@@ -2802,7 +2751,7 @@ export const scopeCheckedBranch = <E, R>(
         hits,
         (hit) =>
           !Option.exists(HashMap.get(byId, hit.id), (row) =>
-            evaluate(request.scope, row, contextAt(options.now)),
+            evaluate(request.scope, row, { now: options.now }),
           ),
       );
       return Option.match(leak, {
@@ -3139,7 +3088,7 @@ export const makeInMemoryCollectionStore = (): InMemoryCollectionStore => {
  *
  * @since 0.1.0
  */
-export interface InMemorySocialStore extends SocialStore<InMemoryFollowing, never, never> {
+export interface InMemorySocialStore extends SocialStore<never, never> {
   readonly anyOf: (relationships: ReadonlyArray<RelationshipKey>) => Effect.Effect<boolean>;
   /** Every stored relationship. */
   readonly rows: () => ReadonlyArray<Relationship>;
@@ -3151,7 +3100,7 @@ const relationshipIs = (kind: string, from: string, to: string) => (row: Relatio
 /**
  * An in-memory {@link SocialStore}, keyed `(kind, from, to)` as the real
  * table is; `followingOf` reads approved follows only and, with `silencedBy`,
- * returns {@link InMemoryFollowing} sets, where SQL's are subqueries.
+ * returns literal `MemberSet`s, where SQL's name a relation.
  * `addFollow`, `approveFollow` and `addBlock` each run as one synchronous
  * step, so they are atomic against each other as the seam requires. Pending
  * `follow_request` rows grant no follower access. In memory only; not for
@@ -3162,7 +3111,7 @@ const relationshipIs = (kind: string, from: string, to: string) => (row: Relatio
 export const makeInMemorySocialStore = (): InMemorySocialStore => {
   let rows: ReadonlyArray<Relationship> = [];
   const toIds = (from: string, kinds: ReadonlyArray<string>) =>
-    HashSet.fromIterable(
+    memberValues(
       Arr.map(
         Arr.filter(rows, (row) => row.from === from && kinds.includes(row.kind)),
         (row) => row.to,
@@ -3291,7 +3240,7 @@ export const makeInMemorySocialStore = (): InMemorySocialStore => {
  *
  * @since 0.2.0
  */
-export interface InMemoryMembershipStore extends MembershipStore<InMemoryFollowing, never, never> {
+export interface InMemoryMembershipStore extends MembershipStore<never, never> {
   /** Every stored active membership, in insertion order. */
   readonly rows: () => ReadonlyArray<Membership>;
   /** Every pending invitation, in insertion order. */
@@ -3313,20 +3262,20 @@ const matches =
  * An in-memory {@link MembershipStore}: the seam's contract (docs/seams.md
  * → the membership store) over an array of active memberships and one of
  * pending invitations, sharing the key `(groupId, accountId)`:
- * every membership read sees the active rows alone. `groupsOf` returns {@link InMemoryFollowing}, the
- * set the list filter's `in` node takes in memory. In memory only; not for
+ * every membership read sees the active rows alone. `groupsOf` returns
+ * the ids as a literal `MemberSet`. In memory only; not for
  * production.
  *
  * @example
  * ```ts
- * import { strictEqual } from "node:assert";
+ * import { deepStrictEqual } from "node:assert";
  * import * as Effect from "effect/Effect";
- * import * as HashSet from "effect/HashSet";
+ * import { memberValues } from "@thomasfosterau/pulpit/Filter";
  * import { makeInMemoryMembershipStore } from "@thomasfosterau/pulpit/testing";
  *
  * const store = makeInMemoryMembershipStore();
  * Effect.runSync(store.add({ groupId: "g-1", accountId: "u-1", role: "admin", at: new Date(0) }));
- * strictEqual(HashSet.has(store.groupsOf("u-1"), "g-1"), true);
+ * deepStrictEqual(store.groupsOf("u-1"), memberValues(["g-1"]));
  * ```
  *
  * @since 0.2.0
@@ -3389,7 +3338,7 @@ export const makeInMemoryMembershipStore = (): InMemoryMembershipStore => {
       ),
     isMember: (accountId, groupId) => Effect.sync(() => rows.some(matches(groupId, accountId))),
     groupsOf: (accountId) =>
-      HashSet.fromIterable(
+      memberValues(
         Arr.map(
           Arr.filter(rows, (row) => row.accountId === accountId),
           (row) => row.groupId,

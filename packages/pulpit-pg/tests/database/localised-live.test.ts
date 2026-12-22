@@ -158,12 +158,12 @@ const byIdThenLocale = Order.combine(
 const rowsOf = (page: { readonly rows: ReadonlyArray<LeafRow> }, ordered: boolean) =>
   ordered ? Arr.map(page.rows, agreed) : Arr.sort(Arr.map(page.rows, agreed), byIdThenLocale);
 
-const heads: ReadonlyArray<readonly [string, ListFilter<never>]> = [
+const heads: ReadonlyArray<readonly [string, ListFilter]> = [
   ["a reader (no heads)", never],
   ["u-1's heads", eq("ownerId", "u-1")],
   ["every head", always],
 ];
-const chosen = (headFor: ListFilter<never>) =>
+const chosen = (headFor: ListFilter) =>
   Effect.map(
     gated.live.listLocalised({
       headFor,
@@ -177,7 +177,7 @@ const chosen = (headFor: ListFilter<never>) =>
   );
 
 describe("the localised live view agrees with the in-memory one", () => {
-  const lists: ReadonlyArray<readonly [string, ListFilter<never>, ReadonlyArray<ListOrder>]> = [
+  const lists: ReadonlyArray<readonly [string, ListFilter, ReadonlyArray<ListOrder>]> = [
     ["every locale row", always, []],
     ["the locale arm", locale(["en", "fr"]), []],
     ["a translated column", eq("heading", "Four!"), []],
@@ -296,7 +296,7 @@ describe("a localised gated leaf's search branch", () => {
             score: sql`0`,
           })),
       });
-      const hits = (headFor: ListFilter<never>) =>
+      const hits = (headFor: ListFilter) =>
         run(branch.search({ query: "note", scope: always, headFor, limit: 10 }));
       // A reader: the live nodes only, each once whatever its locales.
       expect(yield* hits(never)).toEqual([{ id: id(1) }, { id: id(3) }, { id: id(4) }]);

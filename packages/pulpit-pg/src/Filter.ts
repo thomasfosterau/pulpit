@@ -10,29 +10,35 @@
  * `LeafStore`), which its in-memory `evaluate` and `makeInMemoryLeafStore`
  * read too, so a SQL store and the fakes agree row for row:
  *
- * - `always` is no predicate; `never`, and any node over a column the view
- *   lacks, is `false` (fail closed).
- * - `eq` / `ne` / `anyOf` / `noneOf` / the comparisons bind their values as
- *   parameters, so a `NULL` column satisfies none of them; a `NaN` or
- *   invalid `Date` comparand, and a set past `MAX_SET_VALUES`, is `never`.
- *   A string column compares as `text`, so a value that is no UUID never
- *   fails a comparison with a `uuid` column.
- * - `in` is `col IN (<subquery>)` over the follower or edge seam's
- *   subquery, never a materialised array; `notIn` its exact complement,
- *   `(col IS NULL OR col NOT IN (<subquery>))`.
- * - A string compares and sorts by code point: `col::text COLLATE "C"`.
- * - `published` / `notPublished` use the database's `now()`, parenthesised.
+ * - `always` is no predicate; a leaf that cannot be answered (a column the
+ *   view lacks, a relation the store does not know, a `NaN` or invalid
+ *   instant, a set past `MAX_SET_VALUES`) is `false`, under a `Not` too.
+ * - Values bind as parameters, so a `NULL` column satisfies no leaf and
+ *   every negated one: negation is pushed down to the leaves, each
+ *   `(col IS NULL OR <opposite>)`. A string column compares as `text`, so a
+ *   value that is no UUID never fails a comparison with a `uuid` column.
+ * - An `Exists` is `col IN (<subquery>)` over a {@link FilterRelation}'s
+ *   members, never a materialised array.
+ * - A string orders and sorts by code point: `col::text COLLATE "C"`.
+ * - The kernel's `now` is the database's `now()`.
  * - An order is `<key> ASC|DESC NULLS LAST, …, id ASC`.
  *
  * @since 0.0.0
  */
 
-import { MAX_SET_VALUES, type ListFilter } from "@thomasfosterau/pulpit/Filter";
+import {
+  comparandOf,
+  isAlways,
+  MAX_SET_VALUES,
+  relationshipOf,
+  type ListFilter,
+} from "@thomasfosterau/pulpit/Filter";
 import type { ListOrder } from "@thomasfosterau/pulpit/Subtype";
 import {
   and,
   asc,
   desc,
+  isNotNull,
   isSubquery,
   nonNull,
   nullable,
@@ -43,6 +49,9 @@ import {
   type OrderTerm,
   type Predicate,
 } from "@thomasfosterau/effect-orm/Expr";
+import { unbound } from "@thomasfosterau/effect-orm/Query";
+import * as Table from "@thomasfosterau/effect-orm/Table";
+import { columnOf } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import * as Arr from "effect/Array";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
@@ -67,13 +76,61 @@ export type FilterColumn = AnyExpr;
 export type FilterColumns = { readonly [column: string]: FilterColumn };
 
 /**
- * The set an `in` / `notIn` node reads, the kernel's `Following`: a
- * one-column select (the follower seam's `following`, an edge family's
- * members), or a raw `sql` subquery.
+ * A relation an `Exists` node reads (`membersWhere`'s): its columns, by the
+ * key its filter names them by, and `members`, the one-column select of the
+ * ids of the rows a predicate over them admits. The ids must never be
+ * `NULL`: a `NOT IN` over one admits no row.
  *
- * @since 0.0.0
+ * @since 0.5.0
  */
-export type FilterSet = AnySubquery | AnyExpr;
+export interface FilterRelation {
+  readonly columns: FilterColumns;
+  readonly members: (where: FilterPredicate) => AnySubquery | AnyExpr;
+}
+
+/**
+ * The relations a store's filters may read, by name: the `relations` of the
+ * social, membership and edge stores, spread together, and an application's
+ * own. A filter over a relation missing here admits no row.
+ *
+ * @since 0.5.0
+ */
+export type FilterRelations = { readonly [name: string]: FilterRelation };
+
+/**
+ * A table as a {@link FilterRelation}: its columns by field key, its members
+ * the ids its `key` column holds, `NULL`s left out. Throws
+ * effect-orm-domain's `VersionTreeError` at module load for a key the table
+ * lacks.
+ *
+ * @example
+ * ```ts
+ * import { deepStrictEqual } from "node:assert";
+ * import { Column, PgSchema } from "@thomasfosterau/effect-orm-pg";
+ * import { tableRelation } from "@thomasfosterau/pulpit-pg/Filter";
+ *
+ * const follows = PgSchema.make("core").table("follows", {
+ *   followerId: Column.text().named("follower_id"),
+ *   ownerId: Column.text().named("owner_id"),
+ * });
+ * // Named by a filter as `membersWhere("follows", eq("followerId", viewerId))`.
+ * const relations = { follows: tableRelation(follows, "ownerId") };
+ * deepStrictEqual(Object.keys(relations.follows.columns), ["followerId", "ownerId"]);
+ * ```
+ *
+ * @since 0.5.0
+ */
+export const tableRelation = (table: Table.AnyTable, key: string): FilterRelation => {
+  const member = columnOf(table, key);
+  return {
+    columns: Table.getColumns(table),
+    members: (where) =>
+      unbound
+        .select({ member })
+        .from(table)
+        .where(and(isNotNull(member), where)),
+  };
+};
 
 /**
  * A rendered filter: a SQL predicate over the view's columns.
@@ -84,9 +141,6 @@ export type FilterPredicate = Predicate<string>;
 
 /** A raw SQL condition, typed as the predicate it is. */
 const condition = (expr: AnyExpr): FilterPredicate => sql`${expr}`.as(nullable(Schema.Boolean));
-
-/** A value a filter node compares a column with. */
-type Operand = string | number | boolean | Date;
 
 /** Whether a decoded type is a string: `String`, a string literal, or a union of them (`NULL` aside). */
 const isStringAst = (ast: SchemaAST.AST): boolean =>
@@ -125,80 +179,71 @@ const never: FilterPredicate = condition(sql`false`);
 /** The predicate every row satisfies, inside a combinator. */
 const always: FilterPredicate = condition(sql`true`);
 
-/** A comparand outside the contract: `NaN`, or an invalid `Date`. */
-const isUnorderable = (value: Operand): boolean =>
-  (P.isNumber(value) && Number.isNaN(value)) || (P.isDate(value) && Number.isNaN(value.getTime()));
-
-type Comparison = "eq" | "ne" | "gt" | "gte" | "lt" | "lte";
-
 const operators = { eq: "=", ne: "<>", gt: ">", gte: ">=", lt: "<", lte: "<=" } as const;
+type Comparison = keyof typeof operators;
+const opposites = { eq: "ne", ne: "eq", gt: "lte", gte: "lt", lt: "gte", lte: "gt" } as const;
 
-/** `left <op> $v`, the value bound as a parameter the database types by `left`. */
-const binary = (op: Comparison, left: AnyExpr, value: Operand): FilterPredicate =>
-  condition(sql`${left} ${sql.raw(operators[op])} ${value}`);
+/** A usable comparand, read as it binds; its kind says how the column reads against it. */
+interface Bound {
+  readonly isText: boolean;
+  readonly sql: AnyExpr;
+}
 
-/** `col <op> $v`: a string by code point, an infinity as `float8`, anything else as bound. */
-const compare = (
-  op: "gt" | "gte" | "lt" | "lte",
-  column: FilterColumn,
-  value: string | number | Date,
-): FilterPredicate => {
-  if (isUnorderable(value)) return never;
-  if (P.isString(value)) return binary(op, codePoint(column), value);
-  if (P.isNumber(value) && !Number.isFinite(value)) {
-    return condition(
-      sql`${column} ${sql.raw(operators[op])} ${sql.raw(value > 0 ? "'Infinity'" : "'-Infinity'")}::float8`,
-    );
-  }
-  return binary(op, column, value);
+/**
+ * A comparand as SQL: the kernel's `now` the database's, an infinity a
+ * `float8` (an integer column's parameter could not hold one), anything else
+ * a parameter the database types by the column. None for one no filter may
+ * hold.
+ */
+const bound = (
+  value: Extract<ListFilter, { readonly _tag: "Compare" }>["value"],
+): Option.Option<Bound> =>
+  Option.map(comparandOf(value), (comparand) => {
+    if (P.isTagged(comparand, "Now")) return { isText: false, sql: sql`now()` };
+    if (P.isNumber(comparand) && !Number.isFinite(comparand)) {
+      const infinity = sql.raw(comparand > 0 ? "'Infinity'" : "'-Infinity'");
+      return { isText: false, sql: sql`${infinity}::float8` };
+    }
+    return { isText: P.isString(comparand), sql: sql`${comparand}` };
+  });
+
+/** `col <op> $v`: an equality over {@link operand}, a string's order by code point. */
+const compare = (op: Comparison, column: FilterColumn, value: Bound): FilterPredicate => {
+  const isOrder = op !== "eq" && op !== "ne";
+  const left = isOrder ? (value.isText ? codePoint(column) : column) : operand(column);
+  return condition(sql`${left} ${sql.raw(operators[op])} ${value.sql}`);
 };
 
-/** `left IN (…values)`, or `NOT IN` when `negate`. */
-const inSet = (
-  left: AnyExpr,
-  values: Arr.NonEmptyReadonlyArray<Operand>,
-  negate: boolean,
-): FilterPredicate =>
-  condition(sql`${left} ${sql.raw(negate ? "NOT IN" : "IN")} (${sql.join(values, ", ")})`);
+/** `(col IS NULL OR <predicate>)`: a negated leaf, which a `NULL` column satisfies. */
+const orNull = (column: FilterColumn, predicate: FilterPredicate): FilterPredicate =>
+  condition(sql`(${column} IS NULL OR ${predicate})`);
 
 /** `col IN (<set>)`, or `NOT IN`, over a select or a raw subquery. */
-const inSubquery = (column: FilterColumn, set: FilterSet, negate: boolean): FilterPredicate => {
+const inSubquery = (
+  column: FilterColumn,
+  set: AnySubquery | AnyExpr,
+  negate: boolean,
+): FilterPredicate => {
   const keyword = sql.raw(negate ? "NOT IN" : "IN");
   return condition(
     isSubquery(set) ? sql`${column} ${keyword} ${set}` : sql`${column} ${keyword} (${set})`,
   );
 };
 
-/** A literal set's values, or none when the set is outside the contract (too large, or holding a `NaN`). */
-const boundedSet = <A extends Operand>(values: ReadonlyArray<A>): Option.Option<ReadonlyArray<A>> =>
-  values.length > MAX_SET_VALUES || Arr.some(values, isUnorderable)
-    ? Option.none()
-    : Option.some(values);
-
-/**
- * `left IN (…values)`, or `NOT IN` when `negate`, over a literal set: `false`
- * for a set outside the contract. Over no values `IN` holds for no row and
- * `NOT IN` for every row; `NULL NOT IN (…)` is `NULL`, so a `NULL` column
- * satisfies no non-empty `noneOf`.
- */
-const inBoundedSet = (
-  left: AnyExpr,
-  values: ReadonlyArray<Operand>,
-  negate: boolean,
-): FilterPredicate =>
-  Option.match(boundedSet(values), {
-    onNone: () => never,
-    onSome: (bounded) =>
-      Arr.isReadonlyArrayNonEmpty(bounded) ? inSet(left, bounded, negate) : negate ? always : never,
-  });
+/** The case-sensitive text tests, over a column's code-point form: no pattern characters. */
+const textTests = {
+  contains: (text: AnyExpr, value: string) => sql`strpos(${text}, ${value}::text) > 0`,
+  startsWith: (text: AnyExpr, value: string) => sql`starts_with(${text}, ${value}::text)`,
+  endsWith: (text: AnyExpr, value: string) =>
+    sql`right(${text}, length(${value}::text)) = ${value}::text`,
+} as const;
 
 /**
  * Render a `ListFilter` over `columns` as an effect-orm `WHERE` predicate,
- * or none for `always` (no predicate).
- * `Following` is a subquery ({@link FilterSet}): the follower seam's
- * `following`, or an edge family's members. A node over a column `columns`
- * lacks renders as `false`, and so does a `locale` node over a view with no
- * `locale` column (an unlocalised view).
+ * or none for `always` (no predicate). `relations` are the sets its `Exists`
+ * nodes may read ({@link FilterRelations}). A leaf over a column `columns`
+ * lacks, or a relation `relations` does, renders as `false`, and so does the
+ * `locale` arm over a view with no `locale` column (an unlocalised view).
  *
  * @example
  * ```ts
@@ -223,10 +268,11 @@ const inBoundedSet = (
  * @since 0.0.0
  */
 export const renderListFilter = (
-  filter: ListFilter<FilterSet>,
+  filter: ListFilter,
   columns: FilterColumns,
+  relations: FilterRelations = {},
 ): Option.Option<FilterPredicate> =>
-  filter.kind === "always" ? Option.none() : Option.some(render(filter, columns));
+  isAlways(filter) ? Option.none() : Option.some(renderWhere(filter, columns, relations));
 
 /**
  * Render a `ListFilter` over `columns` as a `WHERE` predicate, `true` for
@@ -235,57 +281,105 @@ export const renderListFilter = (
  * @since 0.0.0
  */
 export const renderWhere = (
-  filter: ListFilter<FilterSet>,
+  filter: ListFilter,
   columns: FilterColumns,
-): FilterPredicate => render(filter, columns);
+  relations: FilterRelations = {},
+): FilterPredicate => render(filter, { columns, relations, isNegated: false, unanswerable: never });
 
-/** One node, `always` included (as `true`, inside a combinator). */
-const render = (filter: ListFilter<FilterSet>, columns: FilterColumns): FilterPredicate => {
-  const withColumn = (
+/** How a node is being read: over which columns, under a `Not` or not, and what one that cannot be answered renders as. */
+interface Reading {
+  readonly columns: FilterColumns;
+  readonly relations: FilterRelations;
+  readonly isNegated: boolean;
+  readonly unanswerable: FilterPredicate;
+}
+
+/** One node, negation pushed down to the leaves so each fails closed on its own, as the kernel's `evaluate` reads it. */
+const render = (filter: ListFilter, reading: Reading): FilterPredicate => {
+  const { columns, relations, isNegated, unanswerable } = reading;
+  /** A leaf over a column and what it needs; unanswerable without either. */
+  const leaf = <A>(
     name: string,
-    f: (column: FilterColumn) => FilterPredicate,
-  ): FilterPredicate => Option.match(R.get(columns, name), { onNone: () => never, onSome: f });
+    needs: Option.Option<A>,
+    f: (column: FilterColumn, needed: A) => FilterPredicate,
+  ): FilterPredicate =>
+    Option.match(Option.zipWith(R.get(columns, name), needs, f), {
+      onNone: () => unanswerable,
+      onSome: (predicate) => predicate,
+    });
+  const all = (filters: ReadonlyArray<ListFilter>, conjunction: boolean): FilterPredicate => {
+    const parts = Arr.map(filters, (part) => render(part, reading));
+    if (!Arr.isReadonlyArrayNonEmpty(parts)) return conjunction ? always : never;
+    return conjunction ? and(...parts) : or(...parts);
+  };
   return Match.value(filter).pipe(
-    Match.discriminatorsExhaustive("kind")({
-      always: () => always,
-      never: () => never,
-      eq: ({ column, value }) =>
-        withColumn(column, (c) => (isUnorderable(value) ? never : binary("eq", operand(c), value))),
-      ne: ({ column, value }) =>
-        withColumn(column, (c) => (isUnorderable(value) ? never : binary("ne", operand(c), value))),
-      in: ({ column, set }) => withColumn(column, (c) => inSubquery(c, set, false)),
-      notIn: ({ column, set }) =>
-        withColumn(column, (c) => condition(sql`(${c} IS NULL OR ${inSubquery(c, set, true)})`)),
-      gt: ({ column, value }) => withColumn(column, (c) => compare("gt", c, value)),
-      gte: ({ column, value }) => withColumn(column, (c) => compare("gte", c, value)),
-      lt: ({ column, value }) => withColumn(column, (c) => compare("lt", c, value)),
-      lte: ({ column, value }) => withColumn(column, (c) => compare("lte", c, value)),
-      anyOf: ({ column, values }) =>
-        withColumn(column, (c) => inBoundedSet(operand(c), values, false)),
-      noneOf: ({ column, values }) =>
-        withColumn(column, (c) => inBoundedSet(operand(c), values, true)),
-      isNull: ({ column }) => withColumn(column, (c) => condition(sql`${c} IS NULL`)),
-      published: ({ column }) =>
-        withColumn(column, (c) => condition(sql`(${c} IS NOT NULL AND ${c} <= now())`)),
-      notPublished: ({ column }) =>
-        withColumn(column, (c) => condition(sql`(${c} IS NULL OR ${c} > now())`)),
-      locale: ({ column, locales }) =>
-        withColumn(column, (c) =>
-          Arr.isReadonlyArrayNonEmpty(locales) && locales.length <= MAX_SET_VALUES
-            ? inSet(c, locales, false)
-            : never,
+    Match.tagsExhaustive({
+      All: () => (isNegated ? never : always),
+      Compare: ({ field, op, value }) =>
+        leaf(field, bound(value), (column, known) =>
+          isNegated
+            ? orNull(column, compare(opposites[op], column, known))
+            : compare(op, column, known),
         ),
-      and: ({ filters }) =>
-        Arr.isReadonlyArrayNonEmpty(filters)
-          ? and(...Arr.map(filters, (f) => render(f, columns)))
-          : always,
-      or: ({ filters }) =>
-        Arr.isReadonlyArrayNonEmpty(filters)
-          ? or(...Arr.map(filters, (f) => render(f, columns)))
-          : never,
+      In: ({ field, values }) =>
+        leaf(
+          field,
+          values.length > MAX_SET_VALUES ? Option.none() : Option.all(Arr.map(values, bound)),
+          (column, known) => {
+            if (Arr.isReadonlyArrayEmpty(known)) return isNegated ? always : never;
+            const set = sql.join(
+              Arr.map(known, (value) => value.sql),
+              ", ",
+            );
+            return isNegated
+              ? orNull(column, condition(sql`${operand(column)} NOT IN (${set})`))
+              : condition(sql`${operand(column)} IN (${set})`);
+          },
+        ),
+      Text: ({ field, op, value }) =>
+        leaf(field, Option.some(value), (column, text) => {
+          // No text to test, but a `NULL` still fails it, and so passes its negation.
+          if (!isStringColumn(column)) {
+            return isNegated
+              ? or(condition(sql`${column} IS NULL`), unanswerable)
+              : and(condition(sql`${column} IS NOT NULL`), unanswerable);
+          }
+          const test = condition(textTests[op](codePoint(column), text));
+          return isNegated ? orNull(column, condition(sql`NOT (${test})`)) : test;
+        }),
+      Present: ({ field }) =>
+        leaf(field, Option.some(sql.raw(isNegated ? "IS NULL" : "IS NOT NULL")), (column, test) =>
+          condition(sql`${column} ${test}`),
+        ),
+      Exists: ({ relationship, filter: members }) =>
+        Option.match(relationshipOf(relationship), {
+          onNone: () => unanswerable,
+          onSome: ({ column: field, relation }) =>
+            leaf(field, R.get(relations, relation), (column, source) => {
+              const set = source.members(
+                render(members, {
+                  columns: source.columns,
+                  relations,
+                  isNegated: false,
+                  // A negated set is safest too large: what it cannot answer, it holds.
+                  unanswerable: isNegated ? opposite(unanswerable) : unanswerable,
+                }),
+              );
+              return isNegated
+                ? orNull(column, inSubquery(column, set, true))
+                : inSubquery(column, set, false);
+            }),
+        }),
+      And: ({ filters }) => all(filters, !isNegated),
+      Or: ({ filters }) => all(filters, isNegated),
+      Not: ({ filter: inner }) => render(inner, { ...reading, isNegated: !isNegated }),
     }),
   );
 };
+
+/** The other constant: `true` for {@link never}, `false` for {@link always}. */
+const opposite = (constant: FilterPredicate): FilterPredicate =>
+  constant === never ? always : never;
 
 /**
  * Render a checked list order over `columns` as `ORDER BY` terms: each key

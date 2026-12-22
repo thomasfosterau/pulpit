@@ -11,11 +11,17 @@ import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
-import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
-import * as Order from "effect/Order";
 import * as TestClock from "effect/testing/TestClock";
-import { isNull, notPublished, or, published } from "../src/Filter.ts";
+import {
+  isNull,
+  notPublished,
+  or,
+  published,
+  always,
+  memberValues,
+  noMembers,
+} from "../src/Filter.ts";
 import { defineVersionChain } from "../src/VersionChain.ts";
 import {
   makeInMemoryVersionChain,
@@ -44,8 +50,8 @@ describe("makeInMemoryFollowers", () => {
   );
 
   it("returns the follower's row as the in set, empty for an account the table doesn't name", () => {
-    expect(Arr.sort(seam.following("u-fan"), Order.String)).toEqual(["u-a", "u-b"]);
-    expect(HashSet.size(seam.following("u-nobody"))).toBe(0);
+    expect(seam.following("u-fan")).toEqual(memberValues(["u-a", "u-b"]));
+    expect(seam.following("u-nobody")).toEqual(noMembers);
   });
 });
 
@@ -166,7 +172,7 @@ describe("makeInMemoryEdgeStore", () => {
         expect(edges.rows().map((row) => row.createdAt.getTime() - stamp)).toEqual([
           1, 2, 2, 4, 5, 5,
         ]);
-        const { rows } = yield* edges.list({ where: { kind: "always" }, limit: 10, offset: 0 });
+        const { rows } = yield* edges.list({ where: always, limit: 10, offset: 0 });
         expect(rows.map((row) => row.id)).toEqual([
           "edge-0001",
           "edge-0002",

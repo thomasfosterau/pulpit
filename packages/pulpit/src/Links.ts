@@ -208,7 +208,6 @@ interface ReadEntry<Entry> extends LocalisedResource<Entry> {
  * import { deepStrictEqual } from "node:assert";
  * import * as Effect from "effect/Effect";
  * import * as HashMap from "effect/HashMap";
- * import * as HashSet from "effect/HashSet";
  * import * as Option from "effect/Option";
  * import { defineCollection } from "@thomasfosterau/pulpit/Collections";
  * import { defineLinkList } from "@thomasfosterau/pulpit/Links";
@@ -242,7 +241,7 @@ interface ReadEntry<Entry> extends LocalisedResource<Entry> {
  *     leaves: makeInMemoryLeafStore(chain, { columns: [...columns], localised: translated.length > 0 }),
  *     viewer,
  *     policy,
- *     followers: nobodyFollows(HashSet.empty<string>()),
+ *     followers: nobodyFollows,
  *     toResource: (row) => ({ id: row.id, path: row["path"], list: row["list"], label: row["label"] }),
  *     ...(translated.length > 0 ? { locales: defineLocaleLevel({ columns: translated }) } : {}),
  *   });

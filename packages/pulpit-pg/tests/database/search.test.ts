@@ -16,7 +16,15 @@
  * reference can compute it exactly.
  */
 
-import { always, eq, never, type FilterRow, type ListFilter } from "@thomasfosterau/pulpit/Filter";
+import {
+  always,
+  eq,
+  membersWhere,
+  memberValues,
+  never,
+  type FilterRow,
+  type ListFilter,
+} from "@thomasfosterau/pulpit/Filter";
 import {
   ownedAccess,
   searchScopeFilter,
@@ -29,16 +37,12 @@ import {
   makeInMemoryPublication,
   makeInMemorySearchBranch,
   makeInMemoryVersionChain,
-  type InMemoryFollowing,
 } from "@thomasfosterau/pulpit/testing";
 import type { ChainState } from "@thomasfosterau/pulpit/VersionChain";
-import { Expr } from "@thomasfosterau/effect-orm";
 import { sql } from "@thomasfosterau/effect-orm/Expr";
-import { unbound } from "@thomasfosterau/effect-orm/Query";
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { beforeAll, it } from "@effect/vitest";
@@ -47,9 +51,8 @@ import { makeLeafStores } from "../../src/LeafStore.ts";
 import { makePublications } from "../../src/Publication.ts";
 import { fullTextRank, makeSearchBranch, type SearchRank } from "../../src/Search.ts";
 import { makeVersionChains } from "../../src/VersionChain.ts";
-import type { FilterSet } from "../../src/Filter.ts";
 import { testDatabase, truncate } from "../fixtures/database.ts";
-import { Db, follows, owners, tables, tree, views } from "../fixtures/tree.ts";
+import { Db, follows, owners, seamRelations, tables, tree, views } from "../fixtures/tree.ts";
 
 const { transact: run } = testDatabase();
 
@@ -88,6 +91,7 @@ describe("a leaf view's branch agrees with the in-memory branch under the read s
     owners,
     name: "substring",
     rank: substring,
+    relations: seamRelations,
     client: Db,
   });
 
@@ -104,17 +108,13 @@ describe("a leaf view's branch agrees with the in-memory branch under the read s
     [9, "u-2", { visibility: "public", title: "agate" }, false],
   ];
 
-  const followers: FollowerSeam<FilterSet, never, unknown> = {
+  const followers: FollowerSeam<never, unknown> = {
     isFollower: (follower, owner) => Effect.succeed(follower === "u-1" && owner === "u-2"),
-    following: (follower) =>
-      unbound
-        .select({ id: follows.ownerId })
-        .from(follows)
-        .where(Expr.eq(follows.followerId, follower)),
+    following: (follower) => membersWhere("follows", eq("followerId", follower)),
   };
-  const memoryFollowers: FollowerSeam<InMemoryFollowing, never, unknown> = {
+  const memoryFollowers: FollowerSeam<never, unknown> = {
     isFollower: followers.isFollower,
-    following: (follower) => HashSet.fromIterable(follower === "u-1" ? ["u-2"] : []),
+    following: (follower) => memberValues(follower === "u-1" ? ["u-2"] : []),
   };
   const policy: AccessPolicy = {
     canViewPrivate: (account) => account.role === "admin",
@@ -350,7 +350,7 @@ describe("a gated leaf's branch agrees with the in-memory branch over the live r
     }),
   );
 
-  const heads: ReadonlyArray<readonly [string, ListFilter<never>]> = [
+  const heads: ReadonlyArray<readonly [string, ListFilter]> = [
     ["no heads (a reader)", never],
     ["u-1's heads", eq("ownerId", "u-1")],
     ["every head", always],

@@ -31,10 +31,10 @@ import type { LeafRow, LeafStore } from "@thomasfosterau/pulpit/Subtype";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
-import type { FilterSet } from "./Filter.ts";
+import type { FilterRelations } from "./Filter.ts";
 import type * as Client from "./internal/client.ts";
 import * as Owners from "./internal/owners.ts";
-import { leafRows, localisedStoreOver, ownedKeys, storeOver } from "./internal/rows.ts";
+import { leafRows, localisedStoreOver, ownedKeys, relating, storeOver } from "./internal/rows.ts";
 
 /**
  * The owner column a leaf store joins in, under the key the kernel's
@@ -95,12 +95,12 @@ export type ClientKey<I> = Client.ClientKey<I>;
 
 /**
  * Every leaf's {@link LeafStore}, keyed by leaf name: rows are the kernel's
- * `LeafRow`, `Following` a subquery ({@link FilterSet}).
+ * `LeafRow`.
  *
  * @since 0.0.0
  */
 export type LeafStores<Leaf extends string, I> = {
-  readonly [K in Leaf]: LeafStore<LeafRow, FilterSet, StoreError, I>;
+  readonly [K in Leaf]: LeafStore<LeafRow, StoreError, I>;
 };
 
 /** A level's own columns: its version table's and its stable table's, but their keys. */
@@ -153,6 +153,10 @@ const checkMerge = (
  * - A leaf with a keyed view (`views.keyed`) lists one row per
  *   `(id, locale)`, and `listLocalised` one row per node in its most
  *   preferred locale.
+ * - `relations` are the sets a list's filter may read by name (the follower
+ *   and membership seams', an edge family's members): the social, membership
+ *   and edge stores' `relations`, spread together. A filter over one missing
+ *   here admits no row.
  *
  * Throws `VersionTreeError` at module load when a view would take a key
  * from two sources (an identity extra named like a level column, say).
@@ -167,18 +171,16 @@ export const makeLeafStores = <S, Leaf extends string, I>(config: {
     readonly keyed?: { readonly [leaf: string]: Table.AnyTable };
   };
   readonly owners: NodeOwnerTable;
+  readonly relations?: FilterRelations;
   readonly client: ClientKey<I>;
 }): LeafStores<Leaf, I> => {
-  const { tree, tables, owners, client } = config;
+  const { tree, tables, owners, relations, client } = config;
   const identityExtras = Arr.filter(
     R.keys(Table.getColumns(tables.root.identity)),
     (key) => key !== "id" && key !== "type",
   );
 
-  const storeOf = (
-    leaf: string,
-    view: Table.AnyTable,
-  ): LeafStore<LeafRow, FilterSet, StoreError, I> => {
+  const storeOf = (leaf: string, view: Table.AnyTable): LeafStore<LeafRow, StoreError, I> => {
     const path = Option.match(
       Arr.findFirst(tree.levels, (level) => level.name === leaf),
       {
@@ -198,14 +200,14 @@ export const makeLeafStores = <S, Leaf extends string, I>(config: {
         ),
       ),
     ]);
-    const shared = leafRows(leaf, view, owners);
+    const shared = relating(leafRows(leaf, view, owners), relations);
     return Option.match(R.get(config.views.keyed ?? {}, leaf), {
       onNone: () => storeOver(leaf, shared, ownedKeys(view), owners, client),
       onSome: (keyedView) =>
         localisedStoreOver(
           leaf,
           shared,
-          leafRows(leaf, keyedView, owners, `${leaf}_locale_rows`),
+          relating(leafRows(leaf, keyedView, owners, `${leaf}_locale_rows`), relations),
           ownedKeys(keyedView),
           owners,
           client,

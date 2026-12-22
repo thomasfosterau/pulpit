@@ -3,57 +3,53 @@
  *
  * Every visibility, soft-delete and publication rule the kernel owns has two
  * readings: a per-row answer (may this viewer see this row?) and a set-shaped
- * answer a LIST turns into its `WHERE`. In the apps the second is Drizzle SQL
- * built inline (`ownedListFilterE`, `loadListVisibilityFilters`,
- * `publishedFilter`), which ties the rule to one database layer and makes the
- * two readings impossible to compare. Here the set-shaped answer is a small
- * predicate tree, {@link ListFilter}: a SQL renderer (pulpit-pg's, see
- * docs/seams.md) turns it into SQL, and
- * {@link evaluate} runs it against an in-memory row — which is what lets the
+ * answer a LIST turns into its `WHERE`. The set-shaped answer is a
+ * {@link ListFilter}, an expression of `@thomasfosterau/effect-ext/Query`: a
+ * SQL renderer (pulpit-pg's, see docs/seams.md) turns it into SQL, and
+ * {@link evaluate} runs it against an in-memory row, which is what lets the
  * unit suite prove the list filter and the row predicate never disagree.
  *
- * `Following` is whatever a seam hands the `in` node: the follower seam's
- * set of followed accounts, or an edge family's members
- * (`EdgeStore.members`); a subquery for SQL, a
- * set for the in-memory evaluator. The `notIn` node takes the same
- * `Following`, for an exclusion (`EdgeOps.nonMemberFilter`).
+ * The constructors here build every expression the kernel uses, and fold a
+ * value SQL and JavaScript would read differently to {@link never}. Two
+ * conventions sit on top of `Query`:
  *
- * Rendering contract a SQL renderer must honour:
+ * - **The query's clock** is the value {@link now}, not an instant, so SQL
+ *   reads the database's `now()` and `evaluate` its context's.
+ * - **A set of ids** (whom a viewer follows, an edge family's members) is a
+ *   {@link MemberSet}: literal values, or the rows of a named relation. A
+ *   relation is an `Exists` whose relationship names the column tested and
+ *   the relation read (see {@link relationshipOf}), so the filter carries no
+ *   subquery and stays plain data; the store resolves the name.
  *
- * | node | SQL |
- * | --- | --- |
- * | `always` | no predicate (no `WHERE` term) |
- * | `never` | a predicate no row satisfies (the apps: `id = '00000000-…'`) |
- * | `eq` / `ne` | `col = $v` / `col <> $v` — a `NULL` column satisfies neither |
- * | `in` | `col IN (<seam subquery>)` — a subquery, never a materialised array; a `NULL` column satisfies none |
- * | `notIn` | `(col IS NULL OR col NOT IN (<seam subquery>))` — the complement of `in` over the same subquery; a `NULL` column satisfies it, and the subquery must never yield a `NULL` (`NOT IN` over a set holding one is `NULL` for every row) |
- * | `gt` / `gte` / `lt` / `lte` | `col > $v` / `col >= $v` / `col < $v` / `col <= $v` — a string compared with `COLLATE "C"` (code-point order), a `Date` as a timestamp, a number numerically (`±Infinity` included); a `NULL` column satisfies none |
- * | `anyOf` | `col = ANY($values)` — a `NULL` column satisfies none; empty is `never`; never a `NULL` element |
- * | `noneOf` | `col <> ALL($values)` — a `NULL` column satisfies none; empty is `always` (`<> ALL` over no values is true); never a `NULL` element (`<> ALL('{1,NULL}')` is `NULL` for every row outside the set) |
- * | `isNull` | `col IS NULL` — the one node a `NULL` column satisfies by itself |
- * | `published` | `(col IS NOT NULL AND col <= now())` — the database's clock, one per query |
- * | `notPublished` | `(col IS NULL OR col > now())` — parenthesised, so it cannot bind to a surrounding `AND` |
- * | `locale` | `col = ANY($locales)` over the view's locale column — as `anyOf`; on a view with no locale level, `never` |
- * | `and` / `or` | `AND` / `OR` over the parts |
+ * Rendering contract a SQL renderer must honour. A predicate is two-valued: a
+ * `NULL` column satisfies no leaf node, so it satisfies every negated one.
  *
- * An `anyOf` / `noneOf` node carrying more than {@link MAX_SET_VALUES} values,
- * duplicates counted, is `never`, in the renderer as in {@link evaluate}
- * (`SEC-INPUT-003`); the constructors already fold it so.
+ * | expression | SQL | under a `Not` |
+ * | --- | --- | --- |
+ * | `All` | no predicate (no `WHERE` term) | `false` |
+ * | `Compare` | `col <op> $v`: a string ordered with `COLLATE "C"` (code-point order), an instant as a timestamp, {@link now} as `now()` | `(col IS NULL OR col <opposite op> $v)` |
+ * | `In` | `col IN ($values)`; no values is `false` | `(col IS NULL OR col NOT IN ($values))`; no values is `true` |
+ * | `Text` | a case-sensitive test of the column's text, no pattern characters | `(col IS NULL OR NOT …)` |
+ * | `Present` | `col IS NOT NULL` | `col IS NULL` |
+ * | `Exists` | `col IN (SELECT key FROM relation WHERE …)`, a subquery, never a materialised array | `(col IS NULL OR col NOT IN (SELECT …))`; the key must never be `NULL` |
+ * | `And` / `Or` | `AND` / `OR` over the parts; no parts is `true` / `false` | `OR` / `AND` over the negated parts |
+ *
+ * **Failing closed.** A leaf the renderer cannot answer admits no row, under
+ * a `Not` as much as outside one: a column the view lacks, a relation the
+ * store does not know, a `NaN` or invalid instant, and a literal set of more
+ * than {@link MAX_SET_VALUES} values, duplicates counted (`SEC-INPUT-003`).
+ * Inside a negated `Exists` it widens the set instead, which excludes more
+ * rows, not fewer.
  *
  * Outside the contract, where SQL and {@link evaluate} cannot be made to
- * agree, `evaluate` fails closed:
+ * agree, `evaluate` fails closed too:
  *
- * - **A column of another type than the comparand** (or than any of a
- *   literal set's values) is a caller or schema error. SQL may coerce the
- *   parameter (an `integer` column against `'1'`) or raise (against
- *   `'abc'`); `evaluate` reads every such row as satisfying no `eq`, `ne`,
- *   comparison, `anyOf` or `noneOf`.
- * - **`NaN`** (and an invalid `Date`). PostgreSQL's `float8` / `numeric` hold
- *   `NaN` equal to itself and above every number, an order JavaScript's
- *   `NaN` does not have. The constructors fold a `NaN` comparand, or a set
- *   holding one, to `never`; `evaluate` reads a `NaN` comparand or column as
- *   satisfying no `eq`, `ne`, comparison, `anyOf` or `noneOf`; and a renderer
- *   must never bind `NaN`, rendering a hand-built node carrying one as `never`.
+ * - **A column of another type than the comparand** is a caller or schema
+ *   error. SQL may coerce the parameter (an `integer` column against `'1'`)
+ *   or raise (against `'abc'`); `evaluate` admits no such row.
+ * - **A `NaN` or invalid `Date` column.** PostgreSQL's `float8` / `numeric`
+ *   hold `NaN` equal to itself and above every number, an order JavaScript's
+ *   `NaN` does not have; `evaluate` admits no such row.
  * - **Sub-millisecond instants.** A PostgreSQL timestamp keeps microseconds,
  *   a JavaScript `Date` milliseconds, so two instants within one millisecond
  *   can compare unequal in SQL and equal in `evaluate`.
@@ -65,15 +61,20 @@
  * @since 0.1.0
  */
 
+import type * as Query from "@thomasfosterau/effect-ext/Query";
 import * as Arr from "effect/Array";
+import * as DateTime from "effect/DateTime";
+import * as HashSet from "effect/HashSet";
 import * as Match from "effect/Match";
+import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 import { byCodePoint } from "./internal/list-order.ts";
 import type { ColumnValue } from "./VersionChain.ts";
 
 /**
- * A value an `eq` / `ne` node compares against. No `null`: `col = NULL` is
+ * A value {@link eq} / {@link ne} compare against. No `null`: `col = NULL` is
  * never true in SQL, so a null comparison would read differently in the
  * renderer and the evaluator.
  *
@@ -82,7 +83,7 @@ import type { ColumnValue } from "./VersionChain.ts";
 export type Scalar = string | number | boolean;
 
 /**
- * A value a `gt` / `gte` / `lt` / `lte` node compares against. A `string`
+ * A value {@link gt} / {@link gte} / {@link lt} / {@link lte} compare against. A `string`
  * orders by code point (SQL's `"C"` collation), a `number` numerically and a
  * `Date` by its instant. Kept apart from {@link Scalar}, which `eq` / `ne`
  * test by identity and so cannot hold a `Date`; a `boolean` has no order a
@@ -93,8 +94,8 @@ export type Scalar = string | number | boolean;
 export type Comparable = string | number | Date;
 
 /**
- * The most values an `anyOf` / `noneOf` node carries (`SEC-INPUT-003`): a
- * literal set past it is `never`, so no request drives an unbounded
+ * The most values a literal set carries (`SEC-INPUT-003`): one past it admits
+ * no row, so no request drives an unbounded
  * `= ANY($values)` parameter. An application's own bound sits below it:
  * `@thomasfosterau/pulpit-wordpress` caps each list parameter at 100, a cap
  * WordPress core itself doesn't set.
@@ -111,50 +112,91 @@ export const MAX_SET_VALUES = 1000;
 export type FilterRow = { readonly [column: string]: ColumnValue };
 
 /**
- * A read predicate over a current-version view's columns.
+ * A read predicate over a current-version view's columns: an effect-ext
+ * `Query` expression. Build one with this module's constructors.
  *
  * @since 0.1.0
  */
-export type ListFilter<Following> =
-  | { readonly kind: "always" }
-  | { readonly kind: "never" }
-  | { readonly kind: "eq"; readonly column: string; readonly value: Scalar }
-  | { readonly kind: "ne"; readonly column: string; readonly value: Scalar }
-  | { readonly kind: "in"; readonly column: string; readonly set: Following }
-  | { readonly kind: "notIn"; readonly column: string; readonly set: Following }
-  | { readonly kind: "gt"; readonly column: string; readonly value: Comparable }
-  | { readonly kind: "gte"; readonly column: string; readonly value: Comparable }
-  | { readonly kind: "lt"; readonly column: string; readonly value: Comparable }
-  | { readonly kind: "lte"; readonly column: string; readonly value: Comparable }
-  | { readonly kind: "anyOf"; readonly column: string; readonly values: ReadonlyArray<Scalar> }
-  | { readonly kind: "noneOf"; readonly column: string; readonly values: ReadonlyArray<Scalar> }
-  | { readonly kind: "isNull"; readonly column: string }
-  | { readonly kind: "published"; readonly column: string }
-  | { readonly kind: "notPublished"; readonly column: string }
-  | { readonly kind: "locale"; readonly column: string; readonly locales: ReadonlyArray<string> }
-  | { readonly kind: "and"; readonly filters: ReadonlyArray<ListFilter<Following>> }
-  | { readonly kind: "or"; readonly filters: ReadonlyArray<ListFilter<Following>> };
+export type ListFilter = Query.Expr;
 
 /**
  * No predicate: every row.
  *
  * @since 0.1.0
  */
-export const always = { kind: "always" } as const;
+export const always: ListFilter = { _tag: "All" };
 
 /**
  * Fail closed: no row.
  *
  * @since 0.1.0
  */
-export const never = { kind: "never" } as const;
+export const never: ListFilter = { _tag: "Or", filters: [] };
 
 /**
- * A `NaN`, or an invalid `Date`: a value with no place in the order SQL and
- * {@link evaluate} share (see the module's "Outside the contract").
+ * Whether `filter` is {@link always}, so a statement needs no `WHERE`.
+ *
+ * @since 0.5.0
  */
-const isUnordered = (value: ColumnValue): boolean =>
-  (P.isNumber(value) && Number.isNaN(value)) || (P.isDate(value) && Number.isNaN(value.getTime()));
+export const isAlways = (filter: ListFilter): boolean => P.isTagged(filter, "All");
+
+/**
+ * Whether `filter` is {@link never}, so a list can answer without a query.
+ *
+ * @since 0.5.0
+ */
+export const isNever = (filter: ListFilter): boolean =>
+  P.isTagged(filter, "Or") && Arr.isReadonlyArrayEmpty(filter.filters);
+
+/**
+ * The query's own clock, as a comparand: SQL's `now()`, one instant per
+ * statement, and {@link evaluate}'s `context.now`.
+ *
+ * @since 0.5.0
+ */
+export const now = { _tag: "Now" } as const;
+
+/**
+ * A comparand as {@link evaluate} and a renderer read it, with {@link now}
+ * still symbolic: none for a value no filter may hold (a `NaN`, an invalid
+ * `Date`, a `null`, an object), which fails closed.
+ *
+ * @since 0.5.0
+ */
+export const comparandOf = (
+  value: Query.Compare["value"],
+): Option.Option<string | number | bigint | boolean | Date | typeof now> => {
+  if (P.isTagged(value, "Now")) return Option.some(now);
+  if (DateTime.isDateTime(value)) return Option.some(DateTime.toDateUtc(value));
+  if (P.isDate(value)) return Number.isNaN(value.getTime()) ? Option.none() : Option.some(value);
+  if (P.isNumber(value)) return Number.isNaN(value) ? Option.none() : Option.some(value);
+  return P.isString(value) || P.isBoolean(value) || P.isBigInt(value)
+    ? Option.some(value)
+    : Option.none();
+};
+
+/** Whether a usable comparand is {@link now}. */
+const isNow = (
+  value: string | number | bigint | boolean | Date | typeof now,
+): value is typeof now => P.isTagged(value, "Now");
+
+/** `column <op> value`, or {@link never} for a value with no place in the order SQL and {@link evaluate} share. */
+const comparison = (op: Query.CompareOp, column: string, value: Scalar | Comparable): ListFilter =>
+  Option.match(comparandOf(value), {
+    onNone: () => never,
+    onSome: (comparand): ListFilter => ({
+      _tag: "Compare",
+      field: column,
+      op,
+      value: P.isDate(comparand) ? DateTime.makeUnsafe(comparand) : comparand,
+    }),
+  });
+
+/** `column IS NOT NULL`. */
+const present = (column: string): ListFilter => ({ _tag: "Present", field: column });
+
+/** The complement of `filter`, over every row. */
+const not = (filter: ListFilter): ListFilter => ({ _tag: "Not", filter });
 
 /**
  * `column = value`. A `NaN` value is {@link never}: PostgreSQL's `NaN = NaN`
@@ -162,8 +204,7 @@ const isUnordered = (value: ColumnValue): boolean =>
  *
  * @since 0.1.0
  */
-export const eq = (column: string, value: Scalar) =>
-  isUnordered(value) ? never : ({ kind: "eq", column, value } as const);
+export const eq = (column: string, value: Scalar): ListFilter => comparison("eq", column, value);
 
 /**
  * `column <> value`. A `NULL` or absent column satisfies it no more than it
@@ -172,141 +213,226 @@ export const eq = (column: string, value: Scalar) =>
  *
  * @since 0.1.0
  */
-export const ne = (column: string, value: Scalar) =>
-  isUnordered(value) ? never : ({ kind: "ne", column, value } as const);
-
-/**
- * `column IN (following)`. A `NULL` or absent column satisfies none, whatever
- * `following` holds: SQL's `NULL IN (…)` is `NULL`, not true.
- *
- * @since 0.1.0
- */
-export const isIn = <Following>(column: string, set: Following) =>
-  ({ kind: "in", column, set }) as const;
-
-/**
- * `(column IS NULL OR column NOT IN (following))`: the exact
- * complement of {@link isIn} over the same seam set, so `isIn(c, s)` and
- * `isNotIn(c, s)` partition every row. A `NULL` or absent column satisfies
- * it, whatever `following` holds, and is never asked about; the seam's set
- * must never hold a `NULL` (SQL's `NOT IN` over one is `NULL` for every row).
- *
- * @example
- * ```ts
- * import { strictEqual } from "node:assert";
- * import { evaluate, isNotIn } from "@thomasfosterau/pulpit/Filter";
- *
- * const excluded = new Set(["a"]);
- * const context = { now: new Date(0), contains: (set: Set<string>, value: unknown) => set.has(String(value)) };
- * strictEqual(evaluate(isNotIn("id", excluded), { id: "a" }, context), false);
- * strictEqual(evaluate(isNotIn("id", excluded), { id: "b" }, context), true);
- * strictEqual(evaluate(isNotIn("id", excluded), { id: null }, context), true);
- * ```
- *
- * @since 0.1.0
- */
-export const isNotIn = <Following>(column: string, set: Following) =>
-  ({ kind: "notIn", column, set }) as const;
+export const ne = (column: string, value: Scalar): ListFilter => comparison("ne", column, value);
 
 /**
  * `column > value`. A `NULL` or absent column satisfies it no more than SQL's
- * `NULL > $v` (which is `NULL`); `evaluate` reads a column holding another
- * type than `value` as satisfying none, too. A `NaN` or invalid-`Date` value
- * is {@link never}. See {@link Comparable} for the orders.
+ * `NULL > $v` (which is `NULL`); `evaluate` admits no column holding another
+ * type than `value`, either. A `NaN` or invalid-`Date` value is {@link never}.
+ * See {@link Comparable} for the orders.
  *
  * @since 0.1.0
  */
-export const gt = (column: string, value: Comparable) =>
-  isUnordered(value) ? never : ({ kind: "gt", column, value } as const);
+export const gt = (column: string, value: Comparable): ListFilter =>
+  comparison("gt", column, value);
 
 /**
- * `column >= value`; equality satisfies it, `Infinity` against `Infinity`
- * included. A `NULL` or absent column satisfies none (SQL's `NULL >= $v` is
- * `NULL`); `evaluate` reads a column holding another type than `value` as
- * satisfying none, too. A `NaN` or invalid-`Date` value is {@link never}.
+ * `column >= value`, as {@link gt} reads its column and value; equality
+ * satisfies it, `Infinity` against `Infinity` included.
  *
  * @since 0.1.0
  */
-export const gte = (column: string, value: Comparable) =>
-  isUnordered(value) ? never : ({ kind: "gte", column, value } as const);
+export const gte = (column: string, value: Comparable): ListFilter =>
+  comparison("gte", column, value);
 
 /**
- * `column < value`. A `NULL` or absent column satisfies none (SQL's
- * `NULL < $v` is `NULL`); `evaluate` reads a column holding another type than
- * `value` as satisfying none, too. A `NaN` or invalid-`Date` value is
- * {@link never}.
+ * `column < value`, as {@link gt} reads its column and value.
  *
  * @since 0.1.0
  */
-export const lt = (column: string, value: Comparable) =>
-  isUnordered(value) ? never : ({ kind: "lt", column, value } as const);
+export const lt = (column: string, value: Comparable): ListFilter =>
+  comparison("lt", column, value);
 
 /**
- * `column <= value`; equality satisfies it, `-Infinity` against `-Infinity`
- * included. A `NULL` or absent column satisfies none (SQL's `NULL <= $v` is
- * `NULL`); `evaluate` reads a column holding another type than `value` as
- * satisfying none, too. A `NaN` or invalid-`Date` value is {@link never}.
+ * `column <= value`, as {@link gt} reads its column and value; equality
+ * satisfies it, `-Infinity` against `-Infinity` included.
  *
  * @since 0.1.0
  */
-export const lte = (column: string, value: Comparable) =>
-  isUnordered(value) ? never : ({ kind: "lte", column, value } as const);
+export const lte = (column: string, value: Comparable): ListFilter =>
+  comparison("lte", column, value);
+
+/** Whether a literal set is one no filter may hold: past {@link MAX_SET_VALUES}, or holding an unusable value. */
+const isOutOfBounds = (values: ReadonlyArray<Scalar>): boolean =>
+  values.length > MAX_SET_VALUES || Arr.some(values, (value) => Option.isNone(comparandOf(value)));
 
 /**
- * `column = ANY(values)`: the column equals one of a literal set, each tested
+ * `column IN (values)`: the column equals one of a literal set, each tested
  * as {@link eq} tests its value. A `NULL` or absent column is in no set. No
  * values is {@link never}, and so are more than {@link MAX_SET_VALUES}
  * (duplicates counted, `SEC-INPUT-003`) and a set holding a `NaN`, so
- * {@link and} / {@link or} fold each. This is a literal set; a follower
- * subquery is {@link isIn}'s.
+ * {@link and} / {@link or} fold each.
  *
  * @since 0.1.0
  */
-export const anyOf = (column: string, values: ReadonlyArray<Scalar>) =>
-  Arr.isReadonlyArrayEmpty(values) || values.length > MAX_SET_VALUES || values.some(isUnordered)
+export const anyOf = (column: string, values: ReadonlyArray<Scalar>): ListFilter =>
+  Arr.isReadonlyArrayEmpty(values) || isOutOfBounds(values)
     ? never
-    : ({ kind: "anyOf", column, values: [...values] } as const);
+    : { _tag: "In", field: column, values: [...values] };
 
 /**
- * `column <> ALL(values)`: the column equals none of a literal set, each
+ * `column NOT IN (values)`: the column equals none of a literal set, each
  * tested as {@link ne} tests its value. A `NULL` or absent column satisfies it
- * no more than it satisfies `ne` (SQL's `NULL <> ALL(…)` is `NULL`). No values
- * is {@link always}; more than {@link MAX_SET_VALUES} (duplicates counted) is
- * {@link never}, failing closed rather than excluding only some
- * (`SEC-INPUT-003`), and so is a set holding a `NaN`.
+ * no more than it satisfies `ne`; {@link isNotIn} is the exclusion that keeps
+ * one. No values is {@link always}; more than {@link MAX_SET_VALUES}
+ * (duplicates counted) is {@link never}, failing closed rather than excluding
+ * only some (`SEC-INPUT-003`), and so is a set holding a `NaN`.
  *
  * @since 0.1.0
  */
-export const noneOf = (column: string, values: ReadonlyArray<Scalar>) =>
+export const noneOf = (column: string, values: ReadonlyArray<Scalar>): ListFilter =>
   Arr.isReadonlyArrayEmpty(values)
     ? always
-    : values.length > MAX_SET_VALUES || values.some(isUnordered)
+    : isOutOfBounds(values)
       ? never
-      : ({ kind: "noneOf", column, values: [...values] } as const);
+      : and(present(column), not(anyOf(column, values)));
 
 /**
  * `column IS NULL`: the column holds no value (`evaluate` reads an absent
- * column so, too). The one node a `NULL` column satisfies on its own, so
- * `or(isNull(column), noneOf(column, values))` is the exclusion that keeps an
- * unset column, which a bare {@link noneOf} drops.
+ * column so, too).
  *
  * @since 0.1.0
  */
-export const isNull = (column: string) => ({ kind: "isNull", column }) as const;
+export const isNull = (column: string): ListFilter => not(present(column));
 
 /**
  * Stamped, and the stamp has arrived.
  *
  * @since 0.1.0
  */
-export const published = (column: string) => ({ kind: "published", column }) as const;
+export const published = (column: string): ListFilter => ({
+  _tag: "Compare",
+  field: column,
+  op: "lte",
+  value: now,
+});
 
 /**
  * Not out: unstamped, or stamped in the future — the exact complement of {@link published}.
  *
  * @since 0.1.0
  */
-export const notPublished = (column: string) => ({ kind: "notPublished", column }) as const;
+export const notPublished = (column: string): ListFilter => not(published(column));
+
+/**
+ * A set of ids {@link isIn} / {@link isNotIn} test a column against: what a
+ * follower seam's `following`, a membership store's `groupsOf` and an edge
+ * store's `members` answer. Literal `values`, bounded as {@link anyOf}'s are,
+ * or the rows of a named `relation` its `filter` admits, over the relation's
+ * own columns: a subquery in SQL, however many rows it holds.
+ *
+ * @since 0.5.0
+ */
+export type MemberSet =
+  | { readonly _tag: "Values"; readonly values: ReadonlyArray<string> }
+  | { readonly _tag: "Relation"; readonly relation: string; readonly filter: ListFilter };
+
+/**
+ * A literal {@link MemberSet}.
+ *
+ * @since 0.5.0
+ */
+export const memberValues = (values: Iterable<string>): MemberSet => ({
+  _tag: "Values",
+  values: Arr.fromIterable(values),
+});
+
+/**
+ * The {@link MemberSet} of a named relation's rows that `filter` admits. The
+ * store that renders the filter resolves the name; one it does not know admits
+ * no row. The name may not contain `@`, which separates it from the column in
+ * an `Exists` node.
+ *
+ * @since 0.5.0
+ */
+export const membersWhere = (relation: string, filter: ListFilter): MemberSet => ({
+  _tag: "Relation",
+  relation,
+  filter,
+});
+
+/**
+ * The empty {@link MemberSet}: {@link isIn} over it is {@link never}, and
+ * {@link isNotIn} {@link always}.
+ *
+ * @since 0.5.0
+ */
+export const noMembers: MemberSet = memberValues([]);
+
+/** Separates an `Exists` node's column from its relation; a relation's name holds none. */
+const RELATION_SEPARATOR = "@";
+
+/**
+ * The column an `Exists` node tests and the relation it reads, from its
+ * `relationship` (`<column>@<relation>`); none for one this module did not
+ * name, which fails closed.
+ *
+ * @example
+ * ```ts
+ * import { deepStrictEqual } from "node:assert";
+ * import * as Option from "effect/Option";
+ * import { relationshipOf } from "@thomasfosterau/pulpit/Filter";
+ *
+ * deepStrictEqual(
+ *   relationshipOf("ownerId@relationships"),
+ *   Option.some({ column: "ownerId", relation: "relationships" }),
+ * );
+ * ```
+ *
+ * @since 0.5.0
+ */
+export const relationshipOf = (
+  relationship: string,
+): Option.Option<{ readonly column: string; readonly relation: string }> => {
+  const at = relationship.lastIndexOf(RELATION_SEPARATOR);
+  return at === -1
+    ? Option.none()
+    : Option.some({ column: relationship.slice(0, at), relation: relationship.slice(at + 1) });
+};
+
+/**
+ * `column IN (set)`. A `NULL` or absent column satisfies none, whatever the
+ * set holds: SQL's `NULL IN (…)` is `NULL`, not true. An empty set, or one
+ * whose filter is {@link never}, is {@link never}.
+ *
+ * @since 0.1.0
+ */
+export const isIn = (column: string, set: MemberSet): ListFilter => {
+  if (P.isTagged(set, "Values")) return anyOf(column, set.values);
+  return isNever(set.filter)
+    ? never
+    : {
+        _tag: "Exists",
+        relationship: `${column}${RELATION_SEPARATOR}${set.relation}`,
+        filter: set.filter,
+      };
+};
+
+/**
+ * `(column IS NULL OR column NOT IN (set))`: the exact complement of
+ * {@link isIn} over the same set, so `isIn(c, s)` and `isNotIn(c, s)`
+ * partition every row. A `NULL` or absent column satisfies it, whatever the
+ * set holds. A literal set past {@link MAX_SET_VALUES} is {@link never}.
+ *
+ * @example
+ * ```ts
+ * import { strictEqual } from "node:assert";
+ * import { evaluate, isNotIn, memberValues } from "@thomasfosterau/pulpit/Filter";
+ *
+ * const excluded = isNotIn("id", memberValues(["a"]));
+ * const context = { now: new Date(0) };
+ * strictEqual(evaluate(excluded, { id: "a" }, context), false);
+ * strictEqual(evaluate(excluded, { id: "b" }, context), true);
+ * strictEqual(evaluate(excluded, { id: null }, context), true);
+ * ```
+ *
+ * @since 0.1.0
+ */
+export const isNotIn = (column: string, set: MemberSet): ListFilter => {
+  if (P.isTagged(set, "Values") && isOutOfBounds(set.values)) return never;
+  const member = isIn(column, set);
+  return isNever(member) ? always : not(member);
+};
 
 /**
  * The column a localised leaf's current-version view keys its locale level
@@ -330,7 +456,7 @@ export const LOCALE_COLUMN = "locale";
  * import { strictEqual } from "node:assert";
  * import { evaluate, locale } from "@thomasfosterau/pulpit/Filter";
  *
- * const context = { now: new Date(0), contains: () => false };
+ * const context = { now: new Date(0) };
  * strictEqual(evaluate(locale(["fr", "en"]), { id: "a", locale: "fr" }, context), true);
  * strictEqual(evaluate(locale(["fr", "en"]), { id: "a", locale: "de" }, context), false);
  * strictEqual(evaluate(locale(["fr"]), { id: "a" }, context), false);
@@ -338,17 +464,14 @@ export const LOCALE_COLUMN = "locale";
  *
  * @since 0.1.0
  */
-export const locale = (locales: ReadonlyArray<string>) =>
-  Arr.isReadonlyArrayEmpty(locales) || locales.length > MAX_SET_VALUES
-    ? never
-    : ({ kind: "locale", column: LOCALE_COLUMN, locales: [...locales] } as const);
+export const locale = (locales: ReadonlyArray<string>): ListFilter => anyOf(LOCALE_COLUMN, locales);
 
 /** No parts → the identity; one part → that part, bare; more → the combined node. */
-const collapse = <Following>(
-  parts: ReadonlyArray<ListFilter<Following>>,
-  identity: ListFilter<Following>,
-  combine: (parts: ReadonlyArray<ListFilter<Following>>) => ListFilter<Following>,
-): ListFilter<Following> =>
+const collapse = (
+  parts: ReadonlyArray<ListFilter>,
+  identity: ListFilter,
+  combine: (parts: ReadonlyArray<ListFilter>) => ListFilter,
+): ListFilter =>
   Arr.match(parts, {
     onEmpty: () => identity,
     onNonEmpty: (nonEmpty) =>
@@ -364,16 +487,14 @@ const collapse = <Following>(
  *
  * @since 0.1.0
  */
-export const and = <Following>(
-  ...filters: ReadonlyArray<ListFilter<Following>>
-): ListFilter<Following> => {
-  if (filters.some((filter) => filter.kind === "never")) return never;
-  return collapse(
-    Arr.filter(filters, (filter) => filter.kind !== "always"),
-    always,
-    (parts) => ({ kind: "and", filters: parts }),
-  );
-};
+export const and = (...filters: ReadonlyArray<ListFilter>): ListFilter =>
+  Arr.some(filters, isNever)
+    ? never
+    : collapse(
+        Arr.filter(filters, (filter) => !isAlways(filter)),
+        always,
+        (parts) => ({ _tag: "And", filters: parts }),
+      );
 
 /**
  * Disjunction. `never` parts drop out, an `always` part makes the whole
@@ -381,141 +502,201 @@ export const and = <Following>(
  *
  * @since 0.1.0
  */
-export const or = <Following>(
-  ...filters: ReadonlyArray<ListFilter<Following>>
-): ListFilter<Following> => {
-  if (filters.some((filter) => filter.kind === "always")) return always;
-  return collapse(
-    Arr.filter(filters, (filter) => filter.kind !== "never"),
-    never,
-    (parts) => ({ kind: "or", filters: parts }),
-  );
-};
+export const or = (...filters: ReadonlyArray<ListFilter>): ListFilter =>
+  Arr.some(filters, isAlways)
+    ? always
+    : collapse(
+        Arr.filter(filters, (filter) => !isNever(filter)),
+        never,
+        (parts) => ({ _tag: "Or", filters: parts }),
+      );
 
 /**
- * What {@link evaluate} needs besides the row: the query's clock and the `in` test.
+ * A relation {@link evaluate} reads an `Exists` node over: its rows, and the
+ * column holding the ids.
  *
- * @since 0.1.0
+ * @since 0.5.0
  */
-export interface EvaluationContext<Following> {
-  /** The instant `published` / `notPublished` compare against — the query's `now()`. */
-  readonly now: Date;
-  /**
-   * Whether `value` is a member of the follower seam's `set`. {@link evaluate}
-   * never asks it about a `null` or absent column: such a row satisfies no
-   * `in`, and every `notIn`, whatever this would answer.
-   */
-  readonly contains: (set: Following, value: ColumnValue) => boolean;
+export interface EvaluationRelation {
+  readonly key: string;
+  /** The relation's columns, as {@link EvaluationContext}'s `columns` are the view's. */
+  readonly columns?: HashSet.HashSet<string>;
+  readonly rows: () => ReadonlyArray<FilterRow>;
 }
 
 /**
- * Numbers by `<` / `>`, never by subtraction: `Infinity - Infinity` is `NaN`,
- * which would read `Infinity >= Infinity` as false. Either side `NaN` (or an
- * invalid `Date`'s instant) is `NaN`, which every relational test reads as false.
- */
-const byNumber = (column: number, value: number): number =>
-  Number.isNaN(column) || Number.isNaN(value) ? Number.NaN : Order.Number(column, value);
-
-/**
- * Compare a column with a {@link Comparable}: negative, zero or positive, or
- * `NaN` when the column is `NULL`, absent, of another type or unordered
- * (`NaN`, an invalid `Date`), which every relational test then reads as
- * false, as SQL's `NULL` is.
- */
-const compareTo = (column: ColumnValue, value: Comparable): number => {
-  if (P.isDate(value)) {
-    return P.isDate(column) ? byNumber(column.getTime(), value.getTime()) : Number.NaN;
-  }
-  if (P.isString(value)) {
-    return P.isString(column) ? byCodePoint(column, value) : Number.NaN;
-  }
-  return P.isNumber(column) ? byNumber(column, value) : Number.NaN;
-};
-
-/**
- * `column <> value` as SQL reads it where the two readings agree: a `NULL`
- * column differs from nothing (`NULL <> $v` is `NULL`), and outside the
- * contract — a column of another type than `value`, or a `NaN` on either
- * side — it fails closed rather than answer true.
- */
-const differs = (column: ColumnValue, value: Scalar): boolean =>
-  sameKind(column, value) && !isUnordered(column) && !isUnordered(value) && column !== value;
-
-/** Whether `column` holds the same kind of {@link Scalar} as `value`. */
-const sameKind = (column: ColumnValue, value: Scalar): boolean =>
-  P.isString(value)
-    ? P.isString(column)
-    : P.isNumber(value)
-      ? P.isNumber(column)
-      : P.isBoolean(column);
-
-/** Read a timestamp column the way the publication axis does: a `Date`, or nothing. */
-const instantOf = (value: ColumnValue): number =>
-  value instanceof Date ? value.getTime() : Number.NaN;
-
-/**
- * Run a filter against one row — the in-memory reading of the rendering
- * contract above. A column that is `null` or that the row lacks matches no
- * `eq`, satisfies no `ne`, `in`, comparison, `anyOf` or non-empty `noneOf`,
- * satisfies every `notIn`, and is unpublished: SQL reads `NULL = $v`, `NULL <> $v`, `NULL IN (…)`,
- * `NULL > $v` and `NULL <> ALL(…)` as `NULL`, which a `WHERE` drops, so `ne`
- * is not the complement of `eq`, nor `noneOf` of `anyOf`, over a nullable
- * column; {@link isNull} is the one node such a row satisfies. Such a row fails an `in` without `context.contains` being asked, so
- * the answer never depends on the seam. A set past
- * {@link MAX_SET_VALUES} is `never`. Outside the contract it fails closed: a
- * column of another type than the comparand (or than any of a set's values),
- * and a `NaN` (or invalid `Date`) comparand, set element or column, satisfy
- * no `eq`, `ne`, comparison, `anyOf` or non-empty `noneOf`.
+ * What {@link evaluate} needs besides the row.
  *
  * @since 0.1.0
  */
-export const evaluate = <Following>(
-  filter: ListFilter<Following>,
+export interface EvaluationContext {
+  /** The instant {@link now} reads as: the query's `now()`. */
+  readonly now: Date;
+  /**
+   * The view's columns, so a node over any other fails closed, as SQL's does;
+   * without them a column the row lacks reads as `NULL`.
+   *
+   * @since 0.5.0
+   */
+  readonly columns?: HashSet.HashSet<string>;
+  /**
+   * The relations `Exists` nodes read, by name; one absent fails closed.
+   *
+   * @since 0.5.0
+   */
+  readonly relations?: { readonly [relation: string]: EvaluationRelation };
+}
+
+/**
+ * A column compared with a comparand: negative, zero or positive, or none
+ * when the two are of different types or the column is unordered (`NaN`, an
+ * invalid `Date`). Numbers go by `<` / `>`, never by subtraction:
+ * `Infinity - Infinity` is `NaN`.
+ */
+const compareWith = (
+  column: NonNullable<ColumnValue>,
+  value: string | number | bigint | boolean | Date,
+): Option.Option<number> => {
+  if (P.isString(column) && P.isString(value)) return Option.some(byCodePoint(column, value));
+  if (P.isBoolean(column) && P.isBoolean(value)) return Option.some(Order.Boolean(column, value));
+  if (P.isBigInt(column) && P.isBigInt(value)) return Option.some(Order.BigInt(column, value));
+  if (P.isNumber(column) && P.isNumber(value)) {
+    return Number.isNaN(column) ? Option.none() : Option.some(Order.Number(column, value));
+  }
+  return P.isDate(column) && P.isDate(value) && !Number.isNaN(column.getTime())
+    ? Option.some(Order.Date(column, value))
+    : Option.none();
+};
+
+const holds = {
+  eq: (order) => order === 0,
+  ne: (order) => order !== 0,
+  gt: (order) => order > 0,
+  gte: (order) => order >= 0,
+  lt: (order) => order < 0,
+  lte: (order) => order <= 0,
+} satisfies { readonly [Op in Query.CompareOp]: (order: number) => boolean };
+
+const textTests = {
+  contains: (column, value) => column.includes(value),
+  startsWith: (column, value) => column.startsWith(value),
+  endsWith: (column, value) => column.endsWith(value),
+} satisfies { readonly [Op in Query.TextOp]: (column: string, value: string) => boolean };
+
+/** Whether `column` is one of `comparands`; none when one of them has another type and none matches. */
+const isAmong = (
+  column: NonNullable<ColumnValue>,
+  comparands: ReadonlyArray<string | number | bigint | boolean | Date>,
+): Option.Option<boolean> => {
+  const orders = Arr.map(comparands, (value) => compareWith(column, value));
+  return Arr.some(orders, Option.exists(holds.eq))
+    ? Option.some(true)
+    : Option.map(Option.all(orders), () => false);
+};
+
+/** How a node is being read: under a `Not` or not, and what one that cannot be answered reads as. */
+interface Reading {
+  readonly isNegated: boolean;
+  readonly unanswerable: boolean;
+}
+
+/** One expression against one row, negation pushed down to the leaves so each fails closed on its own. */
+const holdsFor = (
+  filter: ListFilter,
   row: FilterRow,
-  context: EvaluationContext<Following>,
+  context: EvaluationContext,
+  reading: Reading,
 ): boolean => {
-  const arrived = (column: string) => instantOf(row[column] ?? null) <= context.now.getTime();
+  const { isNegated, unanswerable } = reading;
+  const { relations = {} } = context;
+  const settle = Option.match<boolean, boolean, boolean>({
+    onNone: () => unanswerable,
+    onSome: (answer) => answer !== isNegated,
+  });
+  /** A leaf over `column`: unanswerable over one the view lacks, false over a `NULL`. */
+  const leaf = (
+    column: string,
+    test: (value: NonNullable<ColumnValue>) => Option.Option<boolean>,
+  ): boolean => {
+    if (context.columns !== undefined && !HashSet.has(context.columns, column)) return unanswerable;
+    const value = row[column] ?? null;
+    return settle(value === null ? Option.some(false) : test(value));
+  };
+  /** A usable comparand, the clock read; none, whatever the row holds, for a `NaN` or invalid `Date`. */
+  const comparand = (value: Query.Compare["value"]) =>
+    Option.map(comparandOf(value), (known) => (isNow(known) ? context.now : known));
+  const all = (filters: ReadonlyArray<ListFilter>, conjunction: boolean): boolean =>
+    conjunction
+      ? filters.every((part) => holdsFor(part, row, context, reading))
+      : filters.some((part) => holdsFor(part, row, context, reading));
   return Match.value(filter).pipe(
-    Match.discriminatorsExhaustive("kind")({
-      always: () => true,
-      never: () => false,
-      // `NaN === NaN` is false, so a `NaN` on either side already matches nothing.
-      eq: (node) => row[node.column] === node.value,
-      ne: (node) => differs(row[node.column] ?? null, node.value),
-      in: (node) => {
-        const value = row[node.column] ?? null;
-        return value !== null && context.contains(node.set, value);
-      },
-      notIn: (node) => {
-        const value = row[node.column] ?? null;
-        return value === null || !context.contains(node.set, value);
-      },
-      gt: (node) => compareTo(row[node.column] ?? null, node.value) > 0,
-      gte: (node) => compareTo(row[node.column] ?? null, node.value) >= 0,
-      lt: (node) => compareTo(row[node.column] ?? null, node.value) < 0,
-      lte: (node) => compareTo(row[node.column] ?? null, node.value) <= 0,
-      anyOf: (node) =>
-        node.values.length <= MAX_SET_VALUES &&
-        !node.values.some(isUnordered) &&
-        node.values.some((value) => row[node.column] === value),
-      noneOf: (node) => {
-        if (node.values.length > MAX_SET_VALUES) return false;
-        // `<> ALL` over no values is true, even for NULL; the constructor folds that to `always`.
-        if (Arr.isReadonlyArrayEmpty(node.values)) return true;
-        const value = row[node.column] ?? null;
-        return node.values.every((excluded) => differs(value, excluded));
-      },
-      isNull: (node) => (row[node.column] ?? null) === null,
-      published: (node) => arrived(node.column),
-      notPublished: (node) => !arrived(node.column),
-      locale: (node) => {
-        const value = row[node.column] ?? null;
-        return (
-          node.locales.length <= MAX_SET_VALUES && P.isString(value) && node.locales.includes(value)
-        );
-      },
-      and: (node) => node.filters.every((part) => evaluate(part, row, context)),
-      or: (node) => node.filters.some((part) => evaluate(part, row, context)),
+    Match.tagsExhaustive({
+      All: () => !isNegated,
+      Compare: ({ field, op, value }) =>
+        Option.match(comparand(value), {
+          onNone: () => unanswerable,
+          onSome: (known) =>
+            leaf(field, (column) => Option.map(compareWith(column, known), holds[op])),
+        }),
+      In: ({ field, values }) =>
+        Option.match(
+          values.length > MAX_SET_VALUES ? Option.none() : Option.all(Arr.map(values, comparand)),
+          {
+            onNone: () => unanswerable,
+            onSome: (known) => leaf(field, (column) => isAmong(column, known)),
+          },
+        ),
+      Text: ({ field, op, value }) =>
+        leaf(field, (column) =>
+          P.isString(column) ? Option.some(textTests[op](column, value)) : Option.none(),
+        ),
+      Present: ({ field }) => leaf(field, () => Option.some(true)),
+      Exists: ({ relationship, filter: members }) =>
+        Option.match(
+          Option.flatMap(relationshipOf(relationship), ({ column, relation }) =>
+            Option.map(R.get(relations, relation), (source) => ({ column, source })),
+          ),
+          {
+            onNone: () => unanswerable,
+            onSome: ({ column, source }) =>
+              leaf(column, (value) =>
+                Option.some(
+                  source.rows().some(
+                    (member) =>
+                      member[source.key] === value &&
+                      holdsFor(
+                        members,
+                        member,
+                        {
+                          now: context.now,
+                          relations,
+                          ...(source.columns !== undefined && { columns: source.columns }),
+                        },
+                        // A negated set is safest too large: what it cannot answer, it holds.
+                        { isNegated: false, unanswerable: unanswerable !== isNegated },
+                      ),
+                  ),
+                ),
+              ),
+          },
+        ),
+      And: ({ filters }) => all(filters, !isNegated),
+      Or: ({ filters }) => all(filters, isNegated),
+      Not: ({ filter: inner }) =>
+        holdsFor(inner, row, context, { isNegated: !isNegated, unanswerable }),
     }),
   );
 };
+
+/**
+ * Run a filter against one row: the in-memory reading of the rendering
+ * contract above. A column that is `null` or that the row lacks satisfies no
+ * leaf node and every negated one, as the module doc's SQL reads it, so `ne`
+ * is not the complement of `eq`, nor `noneOf` of `anyOf`, over a nullable
+ * column, while `isNotIn` is `isIn`'s and `notPublished` `published`'s. What
+ * it cannot answer admits no row, negated or not.
+ *
+ * @since 0.1.0
+ */
+export const evaluate = (filter: ListFilter, row: FilterRow, context: EvaluationContext): boolean =>
+  holdsFor(filter, row, context, { isNegated: false, unanswerable: false });

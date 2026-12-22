@@ -127,12 +127,14 @@ describe("defineWorkingCopy", () => {
         (operation) =>
           Effect.forEach(
             [actAs(Option.some(otherMember), operation), actAs(Option.none(), operation)],
-            (refused) => Effect.map(Effect.flip(refused), (error) => error._tag),
+            (refused) => tagOf(refused),
             { concurrency: 1 },
           ),
         { concurrency: 1 },
       );
-      expect(refusals).toEqual(operations.map(() => ["Forbidden", "Unauthorized"]));
+      expect(refusals).toEqual(
+        operations.map(() => [Option.some("Forbidden"), Option.some("Unauthorized")]),
+      );
       yield* actAs(Option.some(member), leaf.delete(id));
       expect(yield* tagOf(actAs(Option.some(member), copies.save(id, { title: "x" })))).toEqual(
         Option.some("NodeNotFound"),

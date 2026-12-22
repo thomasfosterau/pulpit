@@ -23,7 +23,7 @@ import * as HashSet from "effect/HashSet";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
-import { always, and, eq, isIn, never, or, type ListFilter } from "../Filter.ts";
+import { always, and, eq, isIn, never, or, type ListFilter, type MemberSet } from "../Filter.ts";
 import type { ColumnValue } from "../VersionChain.ts";
 import {
   canViewReferenceDelegated,
@@ -41,14 +41,14 @@ interface ReferenceColumns {
 }
 
 /** The read scope the arm reads, structurally (`./Subtype`'s `ReadScope` fits). */
-type Scope<Following> =
+type Scope =
   | { readonly kind: "all" }
   | { readonly kind: "public" }
   | {
       readonly kind: "member";
       readonly userId: string;
-      readonly following: Following;
-      readonly groups?: Following;
+      readonly following: MemberSet;
+      readonly groups?: MemberSet;
     };
 
 /** The reference axis's one column; a view without it rides no privacy axis. */
@@ -88,14 +88,14 @@ const groupColumnOf = (
  *
  * @internal
  */
-export const groupArm = <Following>(
+export const groupArm = (
   visibilityColumn: string,
   groupColumn: Option.Option<string>,
-  groups: Option.Option<Following>,
-): ListFilter<Following> =>
+  groups: Option.Option<MemberSet>,
+): ListFilter =>
   Option.match(Option.all([groupColumn, groups]), {
-    onNone: (): ListFilter<Following> => never,
-    onSome: ([column, set]) => and<Following>(eq(visibilityColumn, "group"), isIn(column, set)),
+    onNone: (): ListFilter => never,
+    onSome: ([column, set]) => and(eq(visibilityColumn, "group"), isIn(column, set)),
   });
 
 /**
@@ -113,26 +113,26 @@ export const groupArm = <Following>(
  *
  * @internal
  */
-export const referenceListFilter = <Following>(
+export const referenceListFilter = (
   access: ReferenceColumns,
   viewColumns: HashSet.HashSet<string>,
-  scope: Scope<Following>,
-): ListFilter<Following> => {
+  scope: Scope,
+): ListFilter => {
   if (!HashSet.has(viewColumns, VISIBILITY)) return always;
   const column = followersColumn(access, viewColumns);
   return Match.value(scope).pipe(
     Match.discriminatorsExhaustive("kind")({
-      all: (): ListFilter<Following> => always,
-      public: (): ListFilter<Following> => eq(VISIBILITY, "public"),
-      member: (member): ListFilter<Following> =>
-        or<Following>(
+      all: (): ListFilter => always,
+      public: (): ListFilter => eq(VISIBILITY, "public"),
+      member: (member): ListFilter =>
+        or(
           eq(VISIBILITY, "public"),
           Option.match(column, {
-            onNone: (): ListFilter<Following> => never,
+            onNone: (): ListFilter => never,
             onSome: (followed) =>
-              and<Following>(
+              and(
                 eq(VISIBILITY, "followers"),
-                or<Following>(eq(followed, member.userId), isIn(followed, member.following)),
+                or(eq(followed, member.userId), isIn(followed, member.following)),
               ),
           }),
           groupArm(

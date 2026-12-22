@@ -22,7 +22,7 @@ export * as Content from "./Content.ts";
 export * as Editorial from "./Editorial.ts";
 
 /**
- * The registry flag vocabulary, `validateRegistry`, and the derived families /
+ * The registry of effect-domain types, its flag vocabulary, and the derived families /
  * branches.
  */
 export * as Registry from "./Registry.ts";
@@ -33,6 +33,21 @@ export * as Registry from "./Registry.ts";
  * over a store seam.
  */
 export * as VersionChain from "./VersionChain.ts";
+
+/**
+ * A leaf as an effect-domain type: the commands it accepts on the
+ * application's aggregate (`make`), and its version chain over that
+ * aggregate's repository and history (`chain`).
+ */
+export * as Leaf from "./Leaf.ts";
+
+/**
+ * A leaf's axes as effect-domain traits: ownership and visibility, groups,
+ * publication, moderation and editorial metadata, with the commands that
+ * change them and the declarations derived from them (`declarationOf`,
+ * `moderationOf`).
+ */
+export * as Traits from "./Traits.ts";
 
 /** The list-filter vocabulary the read predicates render into, and its in-memory evaluator. */
 export * as Filter from "./Filter.ts";

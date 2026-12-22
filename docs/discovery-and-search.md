@@ -4,7 +4,7 @@ Hybrid search and the embedding pipeline (`./Search`), and the discovery feed an
 
 ## `./Search`
 
-Hybrid search: the parts of the apps' search pipeline that are not SQL. The ranked queries stay the application's, as [`SearchBranch`](seams.md#searchbranchfollowing-e-r-and-embeddingstoree-r-search-and-embeddings) seams; pulpit fuses them, lets a reranker reorder the result, and runs the embedding pipeline over seams.
+Hybrid search: the parts of the apps' search pipeline that are not SQL. The ranked queries stay the application's, as [`SearchBranch`](seams.md#searchbranche-r-and-embeddingstoree-r-search-and-embeddings) seams; pulpit fuses them, lets a reranker reorder the result, and runs the embedding pipeline over seams.
 
 The optional members (a branch's `weight`, `FusionOptions`' `k`, `limit` and `perBranch`, and `hybridSearch`'s `reranker`, `k` and `perBranch`) are bare `?: T`: a caller that has no value omits the key rather than passing `undefined`.
 

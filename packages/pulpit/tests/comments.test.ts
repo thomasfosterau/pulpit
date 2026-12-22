@@ -42,7 +42,6 @@ import {
   makeInMemoryVersionChain,
   makeInMemoryFollowers,
   makeInMemoryLeafStore,
-  type InMemoryFollowing,
 } from "../src/testing.ts";
 import { follower, gardeneriaPolicy, member, moderator, NOW, otherMember } from "./fixtures.ts";
 
@@ -142,7 +141,7 @@ const world = (maxDepth?: number) => {
     now: NOW,
   });
   const moderation = moderatedColumns(["body"]);
-  const commentLeaf = defineSubtype<LeafRow, LeafRow, InMemoryFollowing, never, never>({
+  const commentLeaf = defineSubtype<LeafRow, LeafRow, never, never>({
     type: "comments",
     access: ownedAccess(),
     chain: commentChain,
@@ -156,7 +155,7 @@ const world = (maxDepth?: number) => {
       after: [],
     }),
   });
-  const definition: CommentsDefinition<LeafRow, InMemoryFollowing, never, never> = {
+  const definition: CommentsDefinition<LeafRow, never, never> = {
     comments: commentLeaf,
     leaves: commentLeaves,
     targets: { posts, terms },

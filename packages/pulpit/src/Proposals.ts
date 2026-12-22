@@ -607,7 +607,7 @@ export interface ProposalStore<E, R> {
    * `core.node_owner`, or `NULL`).
    */
   readonly list: (query: {
-    readonly where: ListFilter<never>;
+    readonly where: ListFilter;
     readonly limit: number;
     readonly offset: number;
     readonly total?: boolean;
@@ -967,13 +967,13 @@ export const defineProposals = <Resource, E, R>(
   });
 
   /** The read scope as a list filter: the same three facts as `readable`. */
-  const readFilter = (viewer: Viewer): ListFilter<never> =>
+  const readFilter = (viewer: Viewer): ListFilter =>
     Option.match(viewer, {
-      onNone: (): ListFilter<never> => never,
+      onNone: (): ListFilter => never,
       onSome: (account) =>
         policy.canModerate(account)
           ? always
-          : or<never>(eq("authorId", account.id), eq("targetOwnerId", account.id)),
+          : or(eq("authorId", account.id), eq("targetOwnerId", account.id)),
     });
 
   const list = Effect.fn(`${type}.proposals.list`)(function* (request: {

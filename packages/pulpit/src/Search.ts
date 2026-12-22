@@ -252,7 +252,7 @@ export const applyReranking = (
  *
  * @since 0.1.0
  */
-export interface BranchRequest<Following> {
+export interface BranchRequest {
   readonly query: string;
   /**
    * The leaf's `searchScopeFilter` for the viewer (`./Subtype`). The branch
@@ -260,7 +260,7 @@ export interface BranchRequest<Following> {
    * `list` renders its filter), so a row outside it is never ranked and its
    * rank never shifts another hit's (`SEC-AUTH-ENUM-001`).
    */
-  readonly scope: ListFilter<Following>;
+  readonly scope: ListFilter;
   /**
    * On a publish-gated leaf, the heads the viewer reads: the leaf's
    * `searchHeadFor` for the viewer (`./Subtype`), exactly the `headFor` its
@@ -269,7 +269,7 @@ export interface BranchRequest<Following> {
    * otherwise, so a reader's search never scores a head's unpublished text
    * and an owner's finds their own. A branch over an ungated leaf ignores it.
    */
-  readonly headFor: ListFilter<Following>;
+  readonly headFor: ListFilter;
   /** At most this many hits, best first; never more than `MAX_PAGE_LIMIT`. */
   readonly limit: number;
 }
@@ -282,15 +282,13 @@ export interface BranchRequest<Following> {
  *
  * @since 0.1.0
  */
-export interface SearchBranch<Following, E, R> {
+export interface SearchBranch<E, R> {
   /** The branch's name, as {@link FusedHit.ranks} keys it. */
   readonly name: string;
   /** Its fusion weight; `1` when omitted (see {@link BranchRanking.weight}). */
   readonly weight?: number;
   /** The hits in scope, best first, at most `request.limit`. */
-  readonly search: (
-    request: BranchRequest<Following>,
-  ) => Effect.Effect<ReadonlyArray<RankedHit>, E, R>;
+  readonly search: (request: BranchRequest) => Effect.Effect<ReadonlyArray<RankedHit>, E, R>;
 }
 
 /**
@@ -315,8 +313,8 @@ export class SearchScopeLeak extends Schema.TaggedError<
  *
  * @since 0.1.0
  */
-export interface HybridSearchDefinition<Following, E, R> {
-  readonly branches: ReadonlyArray<SearchBranch<Following, E, R>>;
+export interface HybridSearchDefinition<E, R> {
+  readonly branches: ReadonlyArray<SearchBranch<E, R>>;
   /** Reorders the fused candidates; omitted, the fused order stands. */
   readonly reranker?: RerankerSeam<E, R>;
   /** The RRF constant ({@link FusionOptions.k}). */
@@ -360,8 +358,8 @@ export interface HybridSearchDefinition<Following, E, R> {
  * @since 0.1.0
  */
 export const hybridSearch =
-  <Following, E, R>(definition: HybridSearchDefinition<Following, E, R>) =>
-  (request: BranchRequest<Following>): Effect.Effect<ReadonlyArray<FusedHit>, E, R> =>
+  <E, R>(definition: HybridSearchDefinition<E, R>) =>
+  (request: BranchRequest): Effect.Effect<ReadonlyArray<FusedHit>, E, R> =>
     Effect.gen(function* () {
       if (request.query.trim() === "") return [];
       const perBranch = bounded(Option.fromUndefinedOr(definition.perBranch));

@@ -44,7 +44,7 @@ import {
   renderWhere,
   type FilterColumn,
   type FilterColumns,
-  type FilterSet,
+  type FilterRelations,
 } from "../Filter.ts";
 import { loose, type ClientKey, type StoreClient, type StoreError } from "./client.ts";
 import { isNodeId } from "./node-id.ts";
@@ -61,6 +61,8 @@ export interface RowSource {
   readonly relation: Table.AnyTable;
   readonly columns: FilterColumns;
   readonly id: FilterColumn;
+  /** The relations a filter over the rows may read ({@link relating}); none until given. */
+  readonly relations: FilterRelations;
 }
 
 /**
@@ -70,6 +72,15 @@ export interface RowSource {
  * @since 0.0.0
  */
 export type Source = (db: StoreClient) => RowSource;
+
+/**
+ * A source whose filters may read `relations`.
+ *
+ * @since 0.5.0
+ */
+export const relating =
+  (source: Source, relations: FilterRelations = {}): Source =>
+  (db) => ({ ...source(db), relations });
 
 /**
  * A view's or subquery's own columns, by field key.
@@ -94,7 +105,7 @@ export const sourceOf = (
   const id = Option.getOrElse(R.get(columns, "id"), () => {
     throw new VersionTreeError({ message: `pulpit-pg: leaf "${leaf}"'s rows have no id` });
   });
-  return { relation, columns, id };
+  return { relation, columns, id, relations: {} };
 };
 
 /**
@@ -185,7 +196,7 @@ export const readsOver = <I>(leaf: string, client: ClientKey<I>) => {
   const page = Effect.fnUntraced(function* (
     sourceFor: Source,
     query: {
-      readonly where: ListFilter<FilterSet>;
+      readonly where: ListFilter;
       readonly orderBy: ReadonlyArray<ListOrder>;
       readonly limit: number;
       readonly offset: number;
@@ -198,7 +209,7 @@ export const readsOver = <I>(leaf: string, client: ClientKey<I>) => {
       const rows = yield* loose(db)
         .select(source.columns)
         .from(source.relation)
-        .where(renderWhere(query.where, source.columns))
+        .where(renderWhere(query.where, source.columns, source.relations))
         .orderBy(...renderListOrder(query.orderBy, source.columns, source.id))
         .limit(query.limit + 1)
         .offset(query.offset);
@@ -210,7 +221,7 @@ export const readsOver = <I>(leaf: string, client: ClientKey<I>) => {
     const rows = yield* loose(db)
       .select({ ...source.columns, pageTotal })
       .from(source.relation)
-      .where(renderWhere(query.where, source.columns))
+      .where(renderWhere(query.where, source.columns, source.relations))
       .orderBy(...renderListOrder(query.orderBy, source.columns, source.id))
       .limit(query.limit)
       .offset(query.offset);
@@ -224,7 +235,7 @@ export const readsOver = <I>(leaf: string, client: ClientKey<I>) => {
   });
 
   /** One column's distinct string values under the filter, by code point, with its total or next-row flag. */
-  const distinct = (sourceFor: Source, query: DistinctQuery<FilterSet>) =>
+  const distinct = (sourceFor: Source, query: DistinctQuery) =>
     Effect.gen(function* () {
       const db = yield* client;
       const source = sourceFor(db);
@@ -236,7 +247,7 @@ export const readsOver = <I>(leaf: string, client: ClientKey<I>) => {
       const values = loose(db)
         .selectDistinct({ value: sql`${key}`.as(Schema.String) })
         .from(source.relation)
-        .where(and(renderWhere(query.where, source.columns), isNotNull(column)))
+        .where(and(renderWhere(query.where, source.columns, source.relations), isNotNull(column)))
         .as("distinct_values");
       const valueColumn = yield* Option.match(R.get(columnsOf(values), "value"), {
         onNone: () =>
@@ -361,7 +372,7 @@ const localeChoice =
     leaf: string,
     sourceFor: Source,
     locales: Arr.NonEmptyReadonlyArray<string>,
-    where: ListFilter<FilterSet>,
+    where: ListFilter,
   ): Source =>
   (db) => {
     const source = sourceFor(db);
@@ -376,7 +387,7 @@ const localeChoice =
       .from(source.relation)
       .where(
         and(
-          renderWhere(where, source.columns),
+          renderWhere(where, source.columns, source.relations),
           sql`${locale} = ANY(${preference})`.as(Schema.Boolean),
         ),
       )
@@ -401,7 +412,7 @@ export const localisedStoreOver = <I>(
   keyedColumns: HashSet.HashSet<string>,
   owners: NodeOwnerTable,
   client: ClientKey<I>,
-): LeafStore<LeafRow, FilterSet, StoreError, I> => {
+): LeafStore<LeafRow, StoreError, I> => {
   const reads = readsOver(leaf, client);
   return {
     ...storeOver(leaf, shared, keyedColumns, owners, client),
@@ -423,7 +434,7 @@ export const localisedStoreOver = <I>(
 export const localisedPage = <I>(
   leaf: string,
   source: Source,
-  query: LocalisedListQuery<FilterSet>,
+  query: LocalisedListQuery,
   client: ClientKey<I>,
 ): Effect.Effect<Page<LeafRow>, StoreError, I> =>
   Arr.isReadonlyArrayNonEmpty(query.locales) && query.locales.length <= MAX_SET_VALUES
@@ -446,7 +457,7 @@ export const storeOver = <I>(
   columns: HashSet.HashSet<string>,
   owners: NodeOwnerTable,
   client: ClientKey<I>,
-): LeafStore<LeafRow, FilterSet, StoreError, I> => {
+): LeafStore<LeafRow, StoreError, I> => {
   const reads = readsOver(leaf, client);
   return {
     columns,
@@ -510,15 +521,15 @@ export type SearchRank = (
  * @since 0.0.0
  */
 export const searchOver = <I>(
-  sourceFor: (request: BranchRequest<FilterSet>) => Source,
+  sourceFor: (request: BranchRequest) => Source,
   options: {
     readonly name: string;
     readonly weight?: number;
     readonly rank: SearchRank;
   },
   client: ClientKey<I>,
-): SearchBranch<FilterSet, StoreError, I> => {
-  const branch: SearchBranch<FilterSet, StoreError, I> = {
+): SearchBranch<StoreError, I> => {
+  const branch: SearchBranch<StoreError, I> = {
     name: options.name,
     search: (request) =>
       Effect.gen(function* () {
@@ -534,7 +545,7 @@ export const searchOver = <I>(
         const rows = yield* loose(db)
           .select({ id: sql`${source.id}::text`.as(Schema.String) })
           .from(source.relation)
-          .where(and(matches, renderWhere(request.scope, source.columns)))
+          .where(and(matches, renderWhere(request.scope, source.columns, source.relations)))
           .orderBy(
             desc(sql`(${score})::float8`, { nulls: "last" }),
             ...renderListOrder([], source.columns, source.id),

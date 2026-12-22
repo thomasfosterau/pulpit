@@ -11,6 +11,7 @@
 
 import type * as Client from "@thomasfosterau/effect-orm/Client";
 import type { AnyExpr, Expr, OrderTerm, Subquery } from "@thomasfosterau/effect-orm/Expr";
+import { unbound } from "@thomasfosterau/effect-orm/Query";
 import type * as Table from "@thomasfosterau/effect-orm/Table";
 import type { ChainError } from "@thomasfosterau/effect-orm-domain/VersionChain";
 import type * as Context from "effect/Context";
@@ -25,6 +26,16 @@ import type * as Effect from "effect/Effect";
  * @since 0.0.0
  */
 export type StoreClient = Client.DatabaseClient<any>;
+
+/**
+ * The builders bound to no database, for a select another statement embeds.
+ *
+ * @since 0.5.0
+ */
+export const unboundClient: StoreClient =
+  // SAFETY: `unbound` has the client's own select builders. A select from it
+  // fails if it is run, so it is only ever embedded in a store's statement.
+  unbound as unknown as StoreClient;
 
 /**
  * The application's client service: its `Client.Service` class, whose

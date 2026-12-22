@@ -7,8 +7,8 @@
  * current-version view, with the owner joined in, under the end's alias, so
  * an edge whose end has no view row is never read and the family's
  * `ListFilter` reads `alias.column` as the end's column (`./Filter`
- * renders it). `members` is that join as a subquery, the `Following` the
- * kernel's `memberFilter` / `nonMemberFilter` hand a leaf store's list, and
+ * renders it). `members` names that join's ids as a relation (the store's
+ * `relations`), which a leaf store's list reads as a subquery, and
  * `closeValidity` sets an interval's end column alone (`EDGE-002`). Every
  * call runs in the caller's transaction.
  *
@@ -17,7 +17,7 @@
 
 import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import * as Constraint from "@thomasfosterau/effect-orm/Constraint";
-import { and, asc, sql, type AnyExpr } from "@thomasfosterau/effect-orm/Expr";
+import { and, asc, isNotNull, sql, type AnyExpr } from "@thomasfosterau/effect-orm/Expr";
 import * as Table from "@thomasfosterau/effect-orm/Table";
 import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import * as Column from "@thomasfosterau/effect-orm-pg/Column";
@@ -25,15 +25,26 @@ import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
 import { columnOf, VersionTreeError } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import type { CloseValidity, EdgeRow, EdgeStore, EdgeValues } from "@thomasfosterau/pulpit/Edges";
 import type { Page } from "@thomasfosterau/pulpit/Subtype";
-import { MAX_SET_VALUES, type ListFilter } from "@thomasfosterau/pulpit/Filter";
+import * as Filter from "@thomasfosterau/pulpit/Filter";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
-import { renderWhere, type FilterColumn, type FilterColumns, type FilterSet } from "./Filter.ts";
-import { loose, type ClientKey, type StoreClient, type StoreError } from "./internal/client.ts";
+import {
+  renderWhere,
+  type FilterColumn,
+  type FilterColumns,
+  type FilterRelations,
+} from "./Filter.ts";
+import {
+  loose,
+  unboundClient,
+  type ClientKey,
+  type StoreClient,
+  type StoreError,
+} from "./internal/client.ts";
 import { storeTable } from "./internal/family.ts";
 import { isNodeId } from "./internal/node-id.ts";
 import { fromOptions, toOptions } from "./internal/nulls.ts";
@@ -146,7 +157,7 @@ const namedIds = (ids: ReadonlyArray<string>): Option.Option<Arr.NonEmptyReadonl
     Option.liftPredicate(Arr.dedupe(ids), (named): named is Arr.NonEmptyArray<string> =>
       Arr.isArrayNonEmpty(named),
     ),
-    (named) => named.length <= MAX_SET_VALUES,
+    (named) => named.length <= Filter.MAX_SET_VALUES,
   );
 
 /** The rows as the kernel's `EdgeRow`s, or a defect (a column type `ColumnValue` cannot hold). */
@@ -188,8 +199,14 @@ const touchedOne = <A, E, R>(rows: Effect.Effect<ReadonlyArray<A>, E, R>) =>
  *   $node FOR NO KEY UPDATE` (docs/seams.md: not `FOR UPDATE`, which would
  *   block every insert keyed to the node), under the caller's READ
  *   COMMITTED transaction.
- * - `members` builds that join as a subquery (`SELECT e.<column> … WHERE
- *   e.<other>::text IN ($ids) AND <where>`), reading nothing.
+ * - `members` reads nothing: it names the set as a `membersWhere` over
+ *   `relations`, one relation per column of the join, called
+ *   `<name>.<column>`. A store that filters by the set takes `relations`
+ *   (`makeLeafStores`) and reads it as `SELECT <column> … WHERE <where>`.
+ *   `name` is the table's qualified name unless given; give one when two
+ *   stores share a table.
+ * - The config's `relations` are the ones `where` itself may read (a
+ *   follower seam's, say); the store's own are always among them.
  * - `closeValidity(id, column, to)` updates that one column (`EDGE-002`).
  *
  * An id that is no canonical UUID names no edge and no node. Throws
@@ -200,13 +217,16 @@ const touchedOne = <A, E, R>(rows: Effect.Effect<ReadonlyArray<A>, E, R>) =>
  */
 export const makeEdgeStore = <I>(config: {
   readonly table: Table.AnyTable;
+  readonly name?: string;
   readonly ends: { readonly [alias: string]: EdgeStoreEnd };
   readonly uniqueKey?: ReadonlyArray<string>;
   readonly identity: Table.AnyTable;
   readonly owners: NodeOwnerTable;
+  readonly relations?: FilterRelations;
   readonly client: ClientKey<I>;
-}): EdgeStore<EdgeRow, FilterSet, StoreError, I> & {
+}): EdgeStore<EdgeRow, StoreError, I> & {
   readonly closeValidity: CloseValidity<StoreError, I>;
+  readonly relations: FilterRelations;
 } => {
   const { table, identity, owners, client } = config;
   const columns: FilterColumns = Table.getColumns(table);
@@ -254,9 +274,26 @@ export const makeEdgeStore = <I>(config: {
         query.innerJoin(source.relation, equal(source.id, on)),
       );
     /** A filter over the join, `true` for `always`. */
-    const predicate = (where: ListFilter<FilterSet>) => renderWhere(where, joinedColumns);
-    return { select, predicate, column: (field: string) => R.get(joinedColumns, field) };
+    const predicate = (where: Filter.ListFilter) =>
+      renderWhere(where, joinedColumns, { ...config.relations, ...relations });
+    return {
+      select,
+      predicate,
+      columns: joinedColumns,
+      column: (field: string) => R.get(joinedColumns, field),
+    };
   };
+
+  const relationOf = (field: string) => `${config.name ?? Table.qualifiedName(table)}.${field}`;
+  const embedded = joinedOf(unboundClient);
+  /** Each column of the join as a set of ids a filter may name. */
+  const relations: FilterRelations = R.mapEntries(embedded.columns, (member, field) => [
+    relationOf(field),
+    {
+      columns: embedded.columns,
+      members: (where) => embedded.select({ member }).where(and(isNotNull(member), where)),
+    },
+  ]);
 
   /** The edge's own columns as a read selects them, `id` as text. */
   const edgeFields: FilterColumns = { ...columns, id: sql`${id}::text`.as(Schema.String) };
@@ -382,27 +419,22 @@ export const makeEdgeStore = <I>(config: {
             ),
           )
         : Effect.succeed(false),
+    relations,
     members: ({ column: field, otherColumn, ids, where }) =>
-      Effect.map(client, (db): FilterSet => {
-        const joined = joinedOf(db);
-        return Option.match(
-          Option.all({
-            named: namedIds(ids),
-            member: joined.column(field),
-            other: joined.column(otherColumn),
-          }),
+      Effect.succeed(
+        Option.match(
+          Option.all([namedIds(ids), embedded.column(field), embedded.column(otherColumn)]),
           {
             // No named node (or no such column), so no member: an empty set, never a failed query.
-            onNone: () =>
-              loose(db)
-                .select({ member: id })
-                .from(table)
-                .where(sql`false`.as(Schema.Boolean)),
-            onSome: ({ named, member, other }) =>
-              joined.select({ member }).where(and(textIn(other, named), joined.predicate(where))),
+            onNone: () => Filter.noMembers,
+            onSome: ([others]) =>
+              Filter.membersWhere(
+                relationOf(field),
+                Filter.and(Filter.anyOf(otherColumn, others), where),
+              ),
           },
-        );
-      }),
+        ),
+      ),
     countBy: ({ column: field, ids, where }) =>
       Effect.gen(function* () {
         const db = yield* client;

@@ -118,6 +118,14 @@ export default defineConfig({
           "typescript/no-unsafe-type-assertion": "off",
         },
       },
+      // A leaf's columns hold whatever a database column does, and a `float8`
+      // one holds `NaN` and the infinities, so the non-finite numbers are meant.
+      {
+        files: ["packages/pulpit/src/Leaf.ts", "packages/pulpit/src/internal/column-leaf.ts"],
+        rules: {
+          "effecttsgo/schema-number": "off",
+        },
+      },
       // pulpit-pg's stores are generic over the application's tree, so the
       // client they yield is the application's database client with its
       // database erased (`Client.DatabaseClient<any>`): effect-orm checks

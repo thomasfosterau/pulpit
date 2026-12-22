@@ -43,7 +43,7 @@ import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { always, isNotIn, type ListFilter } from "./Filter.ts";
+import { always, isNotIn, type ListFilter, type MemberSet } from "./Filter.ts";
 import { nowDate, signedIn as signedInAs } from "./internal/plain-rows.ts";
 import {
   pageWindow,
@@ -144,12 +144,12 @@ export class FollowRequestNotFound extends Schema.TaggedError<
  * The relationship table an application supplies (gardeneria's
  * `social.follows`, widened by a `kind` column), keyed
  * `(kind, from_id, to_id)` with both account foreign keys cascading. A store
- * seam: no policy, never opens a transaction, fails only with its `E`.
- * `Following` is the follower seam's set (a subquery in SQL). See docs/seams.md.
+ * seam: no policy, never opens a transaction, fails only with its `E`. See
+ * docs/seams.md.
  *
  * @since 0.1.0
  */
-export interface SocialStore<Following, E, R> {
+export interface SocialStore<E, R> {
   /** Insert the relationship (`ON CONFLICT DO NOTHING`); whether a row was written. Used for a mute. */
   readonly add: (relationship: Relationship) => Effect.Effect<boolean, E, R>;
   /**
@@ -215,10 +215,10 @@ export interface SocialStore<Following, E, R> {
   }) => Effect.Effect<Page<{ readonly accountId: string; readonly at: Date }>, E, R>;
   /** Whether an approved `follow` row stands, as the follower seam asks it. */
   readonly isFollowing: (follower: string, followed: string) => Effect.Effect<boolean, E, R>;
-  /** The accounts with an approved follow, as the list filter's `in` set (a subquery). */
-  readonly followingOf: (follower: string) => Following;
-  /** The accounts `viewer` muted or blocked, as the list filter's set (a subquery). */
-  readonly silencedBy: (viewer: string) => Following;
+  /** The accounts with an approved follow, for `./Filter`'s `isIn` (a subquery in SQL). */
+  readonly followingOf: (follower: string) => MemberSet;
+  /** The accounts `viewer` muted or blocked, for `./Filter`'s `isNotIn` (a subquery in SQL). */
+  readonly silencedBy: (viewer: string) => MemberSet;
   /**
    * Delete at most `limit` of the relationships from or to the account
    * (account erasure, in bounded batches: `PERF-DB-001`); how
@@ -234,7 +234,7 @@ export interface SocialStore<Following, E, R> {
  * @since 0.4.0
  */
 export const hasAny = <E, R>(
-  store: Pick<SocialStore<unknown, E, R>, "has" | "anyOf">,
+  store: Pick<SocialStore<E, R>, "has" | "anyOf">,
   relationships: ReadonlyArray<RelationshipKey>,
 ): Effect.Effect<boolean, E, R> => {
   if (Arr.isReadonlyArrayEmpty(relationships)) return Effect.succeed(false);
@@ -295,9 +295,9 @@ export interface AccountVisibility<R> {
  *
  * @since 0.1.0
  */
-export const socialFollowers = <Following, E, R>(
-  store: Pick<SocialStore<Following, E, R>, "isFollowing" | "followingOf">,
-): FollowerSeam<Following, E, R> => ({
+export const socialFollowers = <E, R>(
+  store: Pick<SocialStore<E, R>, "isFollowing" | "followingOf">,
+): FollowerSeam<E, R> => ({
   isFollower: store.isFollowing,
   following: store.followingOf,
 });
@@ -309,8 +309,8 @@ export const socialFollowers = <Following, E, R>(
  *
  * @since 0.1.0
  */
-export interface SocialDefinition<Following, E, R> {
-  readonly store: SocialStore<Following, E, R>;
+export interface SocialDefinition<E, R> {
+  readonly store: SocialStore<E, R>;
   /** The request's viewer. */
   readonly viewer: Effect.Effect<Viewer, never, R>;
   /**
@@ -359,7 +359,7 @@ export interface FollowResult {
  *
  * @since 0.1.0
  */
-export interface SocialOps<Following, E, R> {
+export interface SocialOps<E, R> {
   /**
    * Follow `accountId`, immediately or with a pending request when its
    * account requires approval. Fails {@link SelfRelationship} for oneself,
@@ -441,10 +441,10 @@ export interface SocialOps<Following, E, R> {
   /**
    * The opt-in read filter that drops what the viewer silenced:
    * `column` (an author column) not in the accounts the viewer muted or
-   * blocked, through `./Filter`'s `notIn` (a `NULL` author is kept). The
+   * blocked, through `./Filter`'s `isNotIn` (a `NULL` author is kept). The
    * anonymous have silenced nobody: `always`.
    */
-  readonly silencedFilter: (column: string) => Effect.Effect<ListFilter<Following>, never, R>;
+  readonly silencedFilter: (column: string) => Effect.Effect<ListFilter, never, R>;
 }
 
 /**
@@ -490,9 +490,7 @@ const notSelf = (kind: RelationshipKind, account: ViewerAccount, to: string) =>
  *
  * @since 0.1.0
  */
-export const defineSocial = <Following, E, R>(
-  definition: SocialDefinition<Following, E, R>,
-): SocialOps<Following, E, R> => {
+export const defineSocial = <E, R>(definition: SocialDefinition<E, R>): SocialOps<E, R> => {
   const { store } = definition;
   const signedIn = signedInAs(knownViewerOf(definition.viewer));
 
@@ -645,8 +643,8 @@ export const defineSocial = <Following, E, R>(
   const silencedFilter = (column: string) =>
     Effect.map(knownViewerOf(definition.viewer), (viewer) =>
       Option.match(viewer, {
-        onNone: (): ListFilter<Following> => always,
-        onSome: (account): ListFilter<Following> => isNotIn(column, store.silencedBy(account.id)),
+        onNone: (): ListFilter => always,
+        onSome: (account): ListFilter => isNotIn(column, store.silencedBy(account.id)),
       }),
     );
 

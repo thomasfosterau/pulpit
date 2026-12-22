@@ -8,7 +8,7 @@ A headless content management system on [Effect](https://effect.website): versio
 ## Install
 
 ```bash
-pnpm add @thomasfosterau/pulpit effect @thomasfosterau/effect-jsonapi @thomasfosterau/effect-auth @thomasfosterau/effect-l10n
+pnpm add @thomasfosterau/pulpit effect @thomasfosterau/effect-jsonapi @thomasfosterau/effect-auth @thomasfosterau/effect-domain @thomasfosterau/effect-l10n
 ```
 
 Node.js 22 or newer.

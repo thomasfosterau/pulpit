@@ -12,7 +12,6 @@
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as TestClock from "effect/testing/TestClock";
@@ -35,7 +34,6 @@ import {
   makeInMemoryLeafStore,
   makeInMemoryPathStore,
   makeInMemoryPublication,
-  type InMemoryFollowing,
 } from "../src/testing.ts";
 import { LOCALE_COLUMN } from "../src/Filter.ts";
 import { gardeneriaPolicy, member, moderator, NOW, otherMember } from "./fixtures.ts";
@@ -65,7 +63,7 @@ const site = () => {
       leaves: publication.leaves,
       viewer: Effect.sync(() => viewer),
       policy: gardeneriaPolicy,
-      followers: nobodyFollows<InMemoryFollowing>(HashSet.empty()),
+      followers: nobodyFollows,
       toResource: (row: LeafRow): Page => ({
         locale: row[LOCALE_COLUMN],
         title: row["title"],

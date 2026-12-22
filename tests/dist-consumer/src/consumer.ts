@@ -7,11 +7,14 @@
  */
 
 import type * as Arr from "effect/Array";
+import type * as Query from "@thomasfosterau/effect-ext/Query";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
+import type * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { Guard } from "@thomasfosterau/effect-auth";
+import { Type } from "@thomasfosterau/effect-domain";
 import { Resource } from "@thomasfosterau/effect-jsonapi";
 import {
   Blobs,
@@ -50,14 +53,7 @@ import {
   ownerRef,
   Visibility,
 } from "@thomasfosterau/pulpit/Content";
-import {
-  flaggedMembers,
-  parent,
-  registryWireTypes,
-  root,
-  validateRegistry,
-  type RegistryEntry,
-} from "@thomasfosterau/pulpit/Registry";
+import { flaggedMembers, registryWireTypes } from "@thomasfosterau/pulpit/Registry";
 import {
   defineVersionChain,
   diffLocales,
@@ -99,14 +95,20 @@ import {
   noneOf,
   isNull,
   locale,
+  membersWhere,
+  memberValues,
+  noMembers,
+  now,
   LOCALE_COLUMN,
   notPublished,
   or,
   published,
   type Comparable,
   type EvaluationContext,
+  type EvaluationRelation,
   type FilterRow,
   type ListFilter,
+  type MemberSet,
   type Scalar,
 } from "@thomasfosterau/pulpit/Filter";
 import {
@@ -454,27 +456,26 @@ export type _DefaultId = Assert<Equals<typeof ContentResource.type, "content">>;
 
 // ── registry ─────────────────────────────────────────────────────────────
 
-const REGISTRY = [
-  { key: "node", parent: root },
-  { key: "content", parent: parent("node") },
-  {
-    key: "posts",
-    parent: parent("content"),
-    resource: Post,
-    id: Post.Id,
-    owned: true,
-  },
-] as const satisfies readonly RegistryEntry[];
+const NodeType = Type.make("node");
+const ContentType = Type.make("content", { supertypes: [NodeType] });
+const PostType = Type.make("posts", { supertypes: [ContentType] });
 
-validateRegistry(REGISTRY);
+const REGISTRY = Registry.make([
+  { type: NodeType },
+  { type: ContentType },
+  { type: PostType, resource: Post, id: Post.Id, owned: true },
+]);
 
 export const owned = flaggedMembers(REGISTRY, "owned");
 export type _Owned = Assert<Equals<typeof owned, readonly [typeof Post]>>;
 export type _OwnedBarrel = Assert<
-  Equals<ReturnType<typeof Registry.flaggedMembers<typeof REGISTRY, "owned">>, typeof owned>
+  Equals<
+    ReturnType<typeof Registry.flaggedMembers<(typeof REGISTRY)["entries"], "owned">>,
+    typeof owned
+  >
 >;
 
-export const wire = registryWireTypes(REGISTRY, ["content"] as const);
+export const wire = registryWireTypes(REGISTRY, [ContentType]);
 export type _Wire = Assert<
   Equals<typeof wire.branches, HashMap.HashMap<"content", ReadonlyArray<string>>>
 >;
@@ -589,11 +590,10 @@ export type _DiffLocales = Assert<
 
 // ── filter + subtype ─────────────────────────────────────────────────────
 
-interface Subquery {
-  readonly _tag: "Subquery";
-}
-export const filter = and<Subquery>(eq("visibility", "public"));
-export type _Filter = Assert<Equals<typeof filter, ListFilter<Subquery>>>;
+export const filter = and(eq("visibility", "public"));
+export type _Filter = Assert<Equals<typeof filter, ListFilter>>;
+// A list filter is effect-ext's query expression, by name and not only by shape.
+export type _ListFilter = Assert<Equals<ListFilter, Query.Expr>>;
 // Each `filter` export is asserted on its own declared type, not only through a
 // call: a call on a degraded (unbound, so error-typed) callee yields a result
 // that `Equals` cannot tell from the real one.
@@ -601,243 +601,76 @@ export type _Scalar = Assert<Equals<Scalar, string | number | boolean>>;
 export type _Comparable = Assert<Equals<Comparable, string | number | Date>>;
 export type _MaxSetValues = Assert<Equals<typeof MAX_SET_VALUES, 1000>>;
 export type _FilterRow = Assert<Equals<FilterRow, { readonly [column: string]: ColumnValue }>>;
-type Never = { readonly kind: "never" };
-type Always = { readonly kind: "always" };
-type Arm<Kind> = Extract<ListFilter<Subquery>, { readonly kind: Kind }>;
-export type _ListFilterKind = Assert<
-  Equals<
-    ListFilter<Subquery>["kind"],
-    | "always"
-    | "never"
-    | "eq"
-    | "ne"
-    | "in"
-    | "notIn"
-    | "gt"
-    | "gte"
-    | "lt"
-    | "lte"
-    | "anyOf"
-    | "noneOf"
-    | "isNull"
-    | "published"
-    | "notPublished"
-    | "locale"
-    | "and"
-    | "or"
-  >
->;
-export type _ListFilterLocale = Assert<
-  Equals<
-    Arm<"locale">,
-    {
-      readonly kind: "locale";
-      readonly column: string;
-      readonly locales: ReadonlyArray<string>;
-    }
-  >
->;
 export type _LocaleColumn = Assert<Equals<typeof LOCALE_COLUMN, "locale">>;
-export const localeFilter: ListFilter<Subquery> = locale(["en"]);
-export type _ListFilterEq = Assert<
-  Equals<Arm<"eq">, { readonly kind: "eq"; readonly column: string; readonly value: Scalar }>
->;
-export type _ListFilterNe = Assert<
-  Equals<Arm<"ne">, { readonly kind: "ne"; readonly column: string; readonly value: Scalar }>
->;
-export type _ListFilterGt = Assert<
-  Equals<Arm<"gt">, { readonly kind: "gt"; readonly column: string; readonly value: Comparable }>
->;
-export type _ListFilterGte = Assert<
-  Equals<Arm<"gte">, { readonly kind: "gte"; readonly column: string; readonly value: Comparable }>
->;
-export type _ListFilterLt = Assert<
-  Equals<Arm<"lt">, { readonly kind: "lt"; readonly column: string; readonly value: Comparable }>
->;
-export type _ListFilterLte = Assert<
-  Equals<Arm<"lte">, { readonly kind: "lte"; readonly column: string; readonly value: Comparable }>
->;
-export type _ListFilterAnyOf = Assert<
+export const localeFilter: ListFilter = locale(["en"]);
+export type _Now = Assert<Equals<typeof now, { readonly _tag: "Now" }>>;
+export type _MemberSet = Assert<
   Equals<
-    Arm<"anyOf">,
-    { readonly kind: "anyOf"; readonly column: string; readonly values: ReadonlyArray<Scalar> }
+    MemberSet,
+    | { readonly _tag: "Values"; readonly values: ReadonlyArray<string> }
+    | { readonly _tag: "Relation"; readonly relation: string; readonly filter: ListFilter }
   >
 >;
-export type _ListFilterNoneOf = Assert<
-  Equals<
-    Arm<"noneOf">,
-    { readonly kind: "noneOf"; readonly column: string; readonly values: ReadonlyArray<Scalar> }
-  >
->;
-export type _ListFilterIsNull = Assert<
-  Equals<Arm<"isNull">, { readonly kind: "isNull"; readonly column: string }>
->;
-export type _ListFilterPublished = Assert<
-  Equals<Arm<"published">, { readonly kind: "published"; readonly column: string }>
->;
-export type _ListFilterNotPublished = Assert<
-  Equals<Arm<"notPublished">, { readonly kind: "notPublished"; readonly column: string }>
->;
-export type _ListFilterIn = Assert<
-  Equals<Arm<"in">, { readonly kind: "in"; readonly column: string; readonly set: Subquery }>
->;
-export type _ListFilterNotIn = Assert<
-  Equals<Arm<"notIn">, { readonly kind: "notIn"; readonly column: string; readonly set: Subquery }>
->;
-export type _ListFilterAnd = Assert<
-  Equals<
-    Arm<"and">,
-    { readonly kind: "and"; readonly filters: ReadonlyArray<ListFilter<Subquery>> }
-  >
->;
-export type _ListFilterOr = Assert<
-  Equals<Arm<"or">, { readonly kind: "or"; readonly filters: ReadonlyArray<ListFilter<Subquery>> }>
->;
-export type _Always = Assert<Equals<typeof always, Always>>;
-export type _Never = Assert<Equals<typeof never, Never>>;
-export type _Eq = Assert<
-  Equals<
-    typeof eq,
-    (
-      column: string,
-      value: Scalar,
-    ) => Never | { readonly kind: "eq"; readonly column: string; readonly value: Scalar }
-  >
->;
-export type _Ne = Assert<
-  Equals<
-    typeof ne,
-    (
-      column: string,
-      value: Scalar,
-    ) => Never | { readonly kind: "ne"; readonly column: string; readonly value: Scalar }
-  >
->;
-export type _Gt = Assert<
-  Equals<
-    typeof gt,
-    (
-      column: string,
-      value: Comparable,
-    ) => Never | { readonly kind: "gt"; readonly column: string; readonly value: Comparable }
-  >
->;
-export type _Gte = Assert<
-  Equals<
-    typeof gte,
-    (
-      column: string,
-      value: Comparable,
-    ) => Never | { readonly kind: "gte"; readonly column: string; readonly value: Comparable }
-  >
->;
-export type _Lt = Assert<
-  Equals<
-    typeof lt,
-    (
-      column: string,
-      value: Comparable,
-    ) => Never | { readonly kind: "lt"; readonly column: string; readonly value: Comparable }
-  >
->;
-export type _Lte = Assert<
-  Equals<
-    typeof lte,
-    (
-      column: string,
-      value: Comparable,
-    ) => Never | { readonly kind: "lte"; readonly column: string; readonly value: Comparable }
-  >
->;
+export type _Always = Assert<Equals<typeof always, ListFilter>>;
+export type _Never = Assert<Equals<typeof never, ListFilter>>;
+export type _Eq = Assert<Equals<typeof eq, (column: string, value: Scalar) => ListFilter>>;
+export type _Ne = Assert<Equals<typeof ne, (column: string, value: Scalar) => ListFilter>>;
+export type _Gt = Assert<Equals<typeof gt, (column: string, value: Comparable) => ListFilter>>;
+export type _Gte = Assert<Equals<typeof gte, (column: string, value: Comparable) => ListFilter>>;
+export type _Lt = Assert<Equals<typeof lt, (column: string, value: Comparable) => ListFilter>>;
+export type _Lte = Assert<Equals<typeof lte, (column: string, value: Comparable) => ListFilter>>;
 export type _AnyOf = Assert<
-  Equals<
-    typeof anyOf,
-    (
-      column: string,
-      values: ReadonlyArray<Scalar>,
-    ) =>
-      | Never
-      | { readonly kind: "anyOf"; readonly column: string; readonly values: ReadonlyArray<Scalar> }
-  >
+  Equals<typeof anyOf, (column: string, values: ReadonlyArray<Scalar>) => ListFilter>
 >;
 export type _NoneOf = Assert<
-  Equals<
-    typeof noneOf,
-    (
-      column: string,
-      values: ReadonlyArray<Scalar>,
-    ) =>
-      | Always
-      | Never
-      | { readonly kind: "noneOf"; readonly column: string; readonly values: ReadonlyArray<Scalar> }
-  >
+  Equals<typeof noneOf, (column: string, values: ReadonlyArray<Scalar>) => ListFilter>
 >;
-export type _IsNull = Assert<
-  Equals<typeof isNull, (column: string) => { readonly kind: "isNull"; readonly column: string }>
->;
-export type _Published = Assert<
-  Equals<
-    typeof published,
-    (column: string) => { readonly kind: "published"; readonly column: string }
-  >
->;
-export type _NotPublished = Assert<
-  Equals<
-    typeof notPublished,
-    (column: string) => { readonly kind: "notPublished"; readonly column: string }
-  >
->;
-export type _IsIn = Assert<
-  Equals<
-    typeof isIn,
-    <Following>(
-      column: string,
-      set: Following,
-    ) => { readonly kind: "in"; readonly column: string; readonly set: Following }
-  >
->;
+export type _IsNull = Assert<Equals<typeof isNull, (column: string) => ListFilter>>;
+export type _Published = Assert<Equals<typeof published, (column: string) => ListFilter>>;
+export type _NotPublished = Assert<Equals<typeof notPublished, (column: string) => ListFilter>>;
+export type _IsIn = Assert<Equals<typeof isIn, (column: string, set: MemberSet) => ListFilter>>;
 export type _IsNotIn = Assert<
-  Equals<
-    typeof isNotIn,
-    <Following>(
-      column: string,
-      set: Following,
-    ) => { readonly kind: "notIn"; readonly column: string; readonly set: Following }
-  >
+  Equals<typeof isNotIn, (column: string, set: MemberSet) => ListFilter>
 >;
 export type _And = Assert<
-  Equals<
-    typeof and,
-    <Following>(...filters: ReadonlyArray<ListFilter<Following>>) => ListFilter<Following>
-  >
+  Equals<typeof and, (...filters: ReadonlyArray<ListFilter>) => ListFilter>
 >;
-export type _Or = Assert<
+export type _Or = Assert<Equals<typeof or, (...filters: ReadonlyArray<ListFilter>) => ListFilter>>;
+export type _MemberValues = Assert<
+  Equals<typeof memberValues, (values: Iterable<string>) => MemberSet>
+>;
+export type _MembersWhere = Assert<
+  Equals<typeof membersWhere, (relation: string, filter: ListFilter) => MemberSet>
+>;
+export type _NoMembers = Assert<Equals<typeof noMembers, MemberSet>>;
+export type _EvaluationRelation = Assert<
   Equals<
-    typeof or,
-    <Following>(...filters: ReadonlyArray<ListFilter<Following>>) => ListFilter<Following>
+    EvaluationRelation,
+    {
+      readonly key: string;
+      readonly columns?: HashSet.HashSet<string>;
+      readonly rows: () => ReadonlyArray<FilterRow>;
+    }
   >
 >;
 export type _EvaluationContext = Assert<
   Equals<
-    EvaluationContext<Subquery>,
+    EvaluationContext,
     {
       readonly now: Date;
-      readonly contains: (set: Subquery, value: ColumnValue) => boolean;
+      readonly columns?: HashSet.HashSet<string>;
+      readonly relations?: { readonly [relation: string]: EvaluationRelation };
     }
   >
 >;
 export type _Evaluate = Assert<
   Equals<
     typeof evaluate,
-    <Following>(
-      filter: ListFilter<Following>,
-      row: FilterRow,
-      context: EvaluationContext<Following>,
-    ) => boolean
+    (filter: ListFilter, row: FilterRow, context: EvaluationContext) => boolean
   >
 >;
 
-declare const leaves: LeafStore<LeafRow, Subquery, StoreFailure, Transaction>;
+declare const leaves: LeafStore<LeafRow, StoreFailure, Transaction>;
 /** The viewer seams both factories take: an anonymous viewer, no rung, nobody following. */
 const anonymousSeams = {
   viewer: Effect.succeedNone,
@@ -849,7 +682,7 @@ const anonymousSeams = {
   },
   followers: {
     isFollower: () => Effect.succeed(false),
-    following: (): Subquery => ({ _tag: "Subquery" }),
+    following: () => membersWhere("follows", eq("followerId", "v1")),
   },
 };
 interface PostDoc {
@@ -881,8 +714,8 @@ export type _ReadableOwners = Assert<
 >;
 export type _LeafStoreDistinct = Assert<
   Equals<
-    LeafStore<LeafRow, Subquery, StoreFailure, Transaction>["distinct"],
-    (query: DistinctQuery<Subquery>) => Effect.Effect<Page<string>, StoreFailure, Transaction>
+    LeafStore<LeafRow, StoreFailure, Transaction>["distinct"],
+    (query: DistinctQuery) => Effect.Effect<Page<string>, StoreFailure, Transaction>
   >
 >;
 export type _OwnersRequest = Assert<
@@ -898,9 +731,7 @@ export type _OwnersRequest = Assert<
   >
 >;
 // A list filter over the follower seam: the member leaf's list takes memberFilter's output.
-export type _ListRequestFollowing = Assert<
-  Equals<ListRequest<Subquery>["where"], ListFilter<Subquery>>
->;
+export type _ListRequestWhere = Assert<Equals<ListRequest["where"], ListFilter>>;
 export type _ListRequestTotal = Assert<
   Equals<Pick<ListRequest, "total">, { readonly total?: boolean }>
 >;
@@ -910,11 +741,8 @@ export type _PageTotal = Assert<
     { readonly total?: number; readonly more?: boolean }
   >
 >;
-export type _SubtypeOpsListFollowing = Assert<
-  Equals<
-    Parameters<SubtypeOps<unknown, StoreFailure, Transaction, Subquery>["list"]>[0],
-    ListRequest<Subquery>
-  >
+export type _SubtypeOpsListRequest = Assert<
+  Equals<Parameters<SubtypeOps<unknown, StoreFailure, Transaction>["list"]>[0], ListRequest>
 >;
 export type _SubtypeOpsGetManyLocalised = Assert<
   Equals<
@@ -951,7 +779,7 @@ export type _ListRequestOrder = Assert<
 // The leaf's optional sortable allow-list, and its declaration error.
 export type _SubtypeSortable = Assert<
   Equals<
-    Pick<SubtypeDefinition<LeafRow, unknown, never, never, never>, "sortable">,
+    Pick<SubtypeDefinition<LeafRow, unknown, never, never>, "sortable">,
     { readonly sortable?: ReadonlyArray<string> }
   >
 >;
@@ -1026,18 +854,11 @@ export type _SearchProjection = Assert<
 export type _DefineSearchProjection = Assert<
   Equals<ReturnType<typeof defineSearchProjection>, SearchProjection>
 >;
-export type _SearchScope = Assert<
-  Equals<ReturnType<typeof searchScopeFilter<Subquery>>, ListFilter<Subquery>>
->;
+export type _SearchScope = Assert<Equals<ReturnType<typeof searchScopeFilter>, ListFilter>>;
 export type _SearchScopeRequest = Assert<
-  Equals<
-    Parameters<typeof searchScopeFilter<Subquery>>[2],
-    Pick<ListRequest<Subquery>, "includeDeleted" | "where">
-  >
+  Equals<Parameters<typeof searchScopeFilter>[2], Pick<ListRequest, "includeDeleted" | "where">>
 >;
-export type _SearchHeadFor = Assert<
-  Equals<ReturnType<typeof searchHeadFor<Subquery>>, ListFilter<Subquery>>
->;
+export type _SearchHeadFor = Assert<Equals<ReturnType<typeof searchHeadFor>, ListFilter>>;
 export type _HydrateSearchHits = Assert<
   Equals<
     ReturnType<
@@ -1053,7 +874,7 @@ export type _HydrateSearchHits = Assert<
 /* oxlint-enable effect/prefer-option-over-null */
 export type _SubtypeSearch = Assert<
   Equals<
-    Pick<SubtypeDefinition<LeafRow, unknown, never, never, never>, "search">,
+    Pick<SubtypeDefinition<LeafRow, unknown, never, never>, "search">,
     { readonly search?: SearchProjection }
   >
 >;
@@ -1081,7 +902,7 @@ export const unordered = posts.list({
   limit: 10,
   offset: 0,
   includeDeleted: false,
-  where: { kind: "always" },
+  where: always,
 });
 export type _SubtypeCompareParameters = Assert<
   Equals<Parameters<typeof posts.compare>, [id: string, from: bigint, to: bigint]>
@@ -1103,12 +924,8 @@ const closedPolicy = {
   canWriteCorpus: () => false,
 };
 // The three-argument form still type-checks.
-export const bareFilter = referencePrivacyFilter<Subquery>(
-  Option.none(),
-  closedPolicy,
-  leaves.columns,
-);
-export type _BareFilter = Assert<Equals<typeof bareFilter, ListFilter<Subquery>>>;
+export const bareFilter = referencePrivacyFilter(Option.none(), closedPolicy, leaves.columns);
+export type _BareFilter = Assert<Equals<typeof bareFilter, ListFilter>>;
 export const curatedFilter = referencePrivacyFilter(
   Option.none(),
   closedPolicy,
@@ -1117,11 +934,11 @@ export const curatedFilter = referencePrivacyFilter(
     access: { kind: "reference", followersOfColumn: "curatorId" },
     followers: {
       isFollower: () => Effect.succeed(false),
-      following: (): Subquery => ({ _tag: "Subquery" }),
+      following: () => membersWhere("follows", eq("followerId", "v1")),
     },
   }),
 );
-export type _CuratedFilter = Assert<Equals<typeof curatedFilter, ListFilter<Subquery>>>;
+export type _CuratedFilter = Assert<Equals<typeof curatedFilter, ListFilter>>;
 
 // ── publication ──────────────────────────────────────────────────────────
 
@@ -1192,7 +1009,7 @@ export type _BeforeEvent = Assert<
 export type _AfterResource = Assert<
   Equals<AfterWriteEvent<string>["resource"], Option.Option<string>>
 >;
-export type _Due = Assert<Equals<ReturnType<typeof duePublications<never>>, ListFilter<never>>>;
+export type _Due = Assert<Equals<ReturnType<typeof duePublications>, ListFilter>>;
 export type _GetDocument = Assert<
   Equals<
     ReturnType<typeof documents.get>,
@@ -1219,7 +1036,7 @@ export type _NoteUpdate = Assert<
 
 // ── edges ────────────────────────────────────────────────────────────────
 
-declare const edgeStore: EdgeStore<EdgeRow, Subquery, StoreFailure, Transaction>;
+declare const edgeStore: EdgeStore<EdgeRow, StoreFailure, Transaction>;
 interface CreateLink {
   readonly postId: string;
   readonly termId: string;
@@ -1279,11 +1096,8 @@ export type _EdgeOptionalMembers = Assert<
   Equals<
     [
       Pick<EdgeEnd<never, never>, "maxEdges">,
-      Pick<EdgeStore<EdgeRow, never, never, never>, "closeValidity">,
-      Pick<
-        EdgeDefinition<unknown, EdgeRow, unknown, never, never, never>,
-        "onConflict" | "validity"
-      >,
+      Pick<EdgeStore<EdgeRow, never, never>, "closeValidity">,
+      Pick<EdgeDefinition<unknown, EdgeRow, unknown, never, never>, "onConflict" | "validity">,
     ],
     [
       { readonly maxEdges?: number },
@@ -1313,8 +1127,8 @@ export type _FusionOptions = Assert<
 export type _HybridSearchOptionalMembers = Assert<
   Equals<
     [
-      Pick<HybridSearchDefinition<never, never, never>, "k" | "perBranch">,
-      Pick<SearchBranch<never, never, never>, "weight">,
+      Pick<HybridSearchDefinition<never, never>, "k" | "perBranch">,
+      Pick<SearchBranch<never, never>, "weight">,
     ],
     [{ readonly k?: number; readonly perBranch?: number }, { readonly weight?: number }]
   >
@@ -1329,11 +1143,11 @@ export type _RemainingOptionalMembers = Assert<
     [
       Bare<WriteBudget, "exempt">,
       Bare<CollectionDefinition<never, never, never, never>, "mode">,
-      Bare<CommentsDefinition<never, never, never, never>, "maxDepth">,
+      Bare<CommentsDefinition<never, never, never>, "maxDepth">,
       Bare<CommentListRequest, "orderBy">,
       Bare<DiscoveryCursor, "locale">,
       Bare<DiscoveryRequest, "after" | "locale">,
-      Bare<DiscoveryDefinition<LeafRow, never, never, never, never>, "serveable">,
+      Bare<DiscoveryDefinition<LeafRow, never, never, never>, "serveable">,
       Bare<ErasureFamily<never, never>, "accountColumns" | "cache">,
       Bare<
         AccountErasureDefinition<never, never, never>,
@@ -1352,7 +1166,7 @@ export type _RemainingOptionalMembers = Assert<
       Bare<ProposalsDefinition<never, never, never>, "forbidden" | "localeAttributes" | "budget">,
       Bare<Parameters<ProposalOps<never, never>["submit"]>[0], "locales">,
       Bare<PurgeDefinition<never, never, never>, "blobs" | "cache">,
-      Bare<SocialDefinition<never, never, never>, "accounts">,
+      Bare<SocialDefinition<never, never>, "accounts">,
     ],
     [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true]
   >
@@ -1360,20 +1174,20 @@ export type _RemainingOptionalMembers = Assert<
 export type _EdgeValidity = Assert<
   Equals<EdgeValidity, { readonly from: string; readonly to: string }>
 >;
-export type _ValidAt = Assert<Equals<ReturnType<typeof validAt<never>>, ListFilter<never>>>;
+export type _ValidAt = Assert<Equals<ReturnType<typeof validAt>, ListFilter>>;
 export type _InvalidValidityTag = Assert<Equals<InvalidValidity["_tag"], "InvalidValidity">>;
-// Edge membership: the filter is over the family's `Following`.
+// Edge membership: a filter over the family's member set.
 export type _EdgeMemberFilter = Assert<
   Equals<
     ReturnType<typeof links.memberFilter>,
-    Effect.Effect<ListFilter<Subquery>, StoreFailure, Transaction>
+    Effect.Effect<ListFilter, StoreFailure, Transaction>
   >
 >;
-// Edge non-membership: the complement, over the same `Following`.
+// Edge non-membership: the complement, over the same set.
 export type _EdgeNonMemberFilter = Assert<
   Equals<
     ReturnType<typeof links.nonMemberFilter>,
-    Effect.Effect<ListFilter<Subquery>, StoreFailure, Transaction>
+    Effect.Effect<ListFilter, StoreFailure, Transaction>
   >
 >;
 // Readable-edge counts per node: one grouped read, a count per id.
@@ -1387,7 +1201,7 @@ export type _EdgeCountByParameters = Assert<
   Equals<
     Parameters<typeof links.countBy>,
     // oxlint-disable-next-line effect/prefer-option-over-null -- pins the optional `where` parameter's declared `?: T | undefined`
-    [end: string, ids: ReadonlyArray<string>, where?: ListFilter<never> | undefined]
+    [end: string, ids: ReadonlyArray<string>, where?: ListFilter | undefined]
   >
 >;
 export type _EdgeGet = Assert<
@@ -1644,16 +1458,16 @@ export type _FusedRanks = Assert<Equals<FusedHit["ranks"], { readonly [branch: s
 // The gated branch's heads ride on the request.
 export type _BranchRequest = Assert<
   Equals<
-    BranchRequest<Subquery>,
+    BranchRequest,
     {
       readonly query: string;
-      readonly scope: ListFilter<Subquery>;
-      readonly headFor: ListFilter<Subquery>;
+      readonly scope: ListFilter;
+      readonly headFor: ListFilter;
       readonly limit: number;
     }
   >
 >;
-declare const branches: ReadonlyArray<SearchBranch<Subquery, StoreFailure, Transaction>>;
+declare const branches: ReadonlyArray<SearchBranch<StoreFailure, Transaction>>;
 export const searchOver = hybridSearch({ branches });
 export type _HybridSearch = Assert<
   Equals<
@@ -1779,7 +1593,7 @@ export type _CollectionList = Assert<
 export type _SocialBarrel = Assert<Equals<typeof Social.defineSocial, typeof defineSocial>>;
 export type _Follow = Assert<
   Equals<
-    ReturnType<SocialOps<Subquery, StoreFailure, Transaction>["follow"]>,
+    ReturnType<SocialOps<StoreFailure, Transaction>["follow"]>,
     Effect.Effect<
       FollowResult,
       Unauthorized | SelfRelationship | AccountNotVisible | InteractionBlocked | StoreFailure,
@@ -1787,11 +1601,11 @@ export type _Follow = Assert<
     >
   >
 >;
-declare const socialStore: SocialStore<Subquery, StoreFailure, Transaction>;
+declare const socialStore: SocialStore<StoreFailure, Transaction>;
 export type _SocialFollowers = Assert<
   Equals<
-    ReturnType<typeof socialFollowers<Subquery, StoreFailure, Transaction>>,
-    FollowerSeam<Subquery, StoreFailure, Transaction>
+    ReturnType<typeof socialFollowers<StoreFailure, Transaction>>,
+    FollowerSeam<StoreFailure, Transaction>
   >
 >;
 export const socialSeam = socialFollowers(socialStore);
@@ -1809,15 +1623,15 @@ export type _Members = Assert<
     >
   >
 >;
-declare const membershipStore: MembershipStore<Subquery, StoreFailure, Transaction>;
+declare const membershipStore: MembershipStore<StoreFailure, Transaction>;
 export type _AudienceSeam = Assert<
   Equals<
-    ReturnType<typeof audienceSeam<Subquery, StoreFailure, Transaction>>,
-    AudienceSeam<Subquery, StoreFailure, Transaction>
+    ReturnType<typeof audienceSeam<StoreFailure, Transaction>>,
+    AudienceSeam<StoreFailure, Transaction>
   >
 >;
 // The audience pair spreads into a follower seam, which still type-checks as one.
-export const groupAudience: FollowerSeam<Subquery, StoreFailure, Transaction> = {
+export const groupAudience: FollowerSeam<StoreFailure, Transaction> = {
   ...socialSeam,
   ...audienceSeam(membershipStore),
 };

@@ -7,7 +7,6 @@
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
-import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Order from "effect/Order";
@@ -31,7 +30,6 @@ import {
   type ViewerAccount,
 } from "../src/Subtype.ts";
 import {
-  type InMemoryFollowing,
   type InMemoryLeafStore,
   makeInMemoryVersionChain,
   makeInMemoryFollowers,
@@ -50,7 +48,7 @@ import { gardeneriaPolicy, member, moderator, NOW, otherMember, textOf } from ".
 const as = (account: ViewerAccount): Viewer => Option.some(account);
 const anonymous: Viewer = Option.none();
 const follows = makeInMemoryFollowers([]);
-const context = { now: NOW, contains: (_: HashSet.HashSet<string>, __: ColumnValue) => false };
+const context = { now: NOW };
 
 // ── The pure locale level ─────────────────────────────────────────────
 
@@ -213,9 +211,9 @@ describe("the locale arm", () => {
 
   it("is renamed with the rest of a filter's columns", () => {
     expect(renameColumns(locale(["fr"]), (column) => `end.${column}`)).toEqual({
-      kind: "locale",
-      column: `end.${LOCALE_COLUMN}`,
-      locales: ["fr"],
+      _tag: "In",
+      field: `end.${LOCALE_COLUMN}`,
+      values: ["fr"],
     });
   });
 });
@@ -242,10 +240,8 @@ const pages = (
   options: {
     readonly gated?: boolean;
     readonly hooks?: LifecycleHooks<Page, never, never>;
-    readonly leaves?: (
-      store: InMemoryLeafStore,
-    ) => LeafStore<LeafRow, InMemoryFollowing, never, never>;
-    readonly followers?: FollowerSeam<InMemoryFollowing, never, never>;
+    readonly leaves?: (store: InMemoryLeafStore) => LeafStore<LeafRow, never, never>;
+    readonly followers?: FollowerSeam<never, never>;
     readonly preview?: Effect.Effect<Option.Option<string>>;
   } = {},
 ) => {
@@ -377,7 +373,7 @@ describe("localised batch reads", () => {
   it.effect("memoises getLocalised follower checks across the head and locale rows", () =>
     Effect.gen(function* () {
       const lookups: Array<readonly [string, string]> = [];
-      const audience: FollowerSeam<InMemoryFollowing, never, never> = {
+      const audience: FollowerSeam<never, never> = {
         ...follows,
         isFollower: (followerId, ownerId) =>
           Effect.suspend(() => {
@@ -483,7 +479,7 @@ describe("a localised leaf's list", () => {
           yield* ops.update({ id, patch: { colour: "blue" } });
           const request = { limit: 10, offset: 0, includeDeleted: false };
           return [
-            yield* ops.list({ ...request, where: { kind: "always" } }),
+            yield* ops.list({ ...request, where: always }),
             yield* ops.list({ ...request, where: locale(["fr"]) }),
           ] as const;
         });

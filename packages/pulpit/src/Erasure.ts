@@ -306,10 +306,10 @@ export interface AccountErasureDefinition<E, EB, R> {
   readonly proposals?: Pick<ProposalStore<E, R>, "eraseAuthor">;
   readonly reports?: Pick<ReportStore<E, R>, "eraseReporter">;
   readonly reactions?: Pick<ReactionStore<E, R>, "eraseAccount">;
-  readonly social?: Pick<SocialStore<unknown, E, R>, "eraseAccount">;
+  readonly social?: Pick<SocialStore<E, R>, "eraseAccount">;
   readonly workingCopies?: Pick<WorkingCopyStore<E, R>, "eraseAccount">;
   /** Group memberships (`./Audience`): every membership and pending invitation of the account, and every pending invitation it sent, is deleted in bounded batches. */
-  readonly memberships?: Pick<MembershipStore<unknown, E, R>, "eraseAccount">;
+  readonly memberships?: Pick<MembershipStore<E, R>, "eraseAccount">;
   /** The application's own relationships to erase. */
   readonly relations?: ReadonlyArray<AccountRelation<E, R>>;
   /** Rows per batch, clamped to `[1, MAX_PAGE_LIMIT]`; {@link DEFAULT_ERASURE_BATCH} when omitted. */

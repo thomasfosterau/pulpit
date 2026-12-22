@@ -10,6 +10,7 @@
  * deleting an account cascades.
  */
 
+import { evaluate, isIn, type MemberSet } from "@thomasfosterau/pulpit/Filter";
 import { socialSuppression } from "@thomasfosterau/pulpit/Notifications";
 import {
   defineSocial,
@@ -18,21 +19,18 @@ import {
   type RelationshipKey,
 } from "@thomasfosterau/pulpit/Social";
 import { makeInMemorySocialStore } from "@thomasfosterau/pulpit/testing";
-import { sql } from "@thomasfosterau/effect-orm/Expr";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as HashSet from "effect/HashSet";
 import * as Order from "effect/Order";
-import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 import * as Str from "effect/String";
 import { beforeEach, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeSocialStore } from "../../src/Social.ts";
-import type { FilterSet } from "../../src/Filter.ts";
+import { renderWhere } from "../../src/Filter.ts";
 import { loose, type StoreError } from "../../src/internal/client.ts";
 import { testDatabase, truncate } from "../fixtures/database.ts";
 import { Db, accounts, relationships } from "../fixtures/tree.ts";
@@ -104,19 +102,22 @@ const stored = () =>
     }),
   );
 /** The accounts `set` holds: every account is a row of `accounts`, so none is missed. */
-const ids = (set: FilterSet) =>
+const ids = (set: MemberSet) =>
   run(
     Effect.gen(function* () {
       const db = yield* Db;
       const rows = yield* loose(db)
         .select({ id: accounts.id })
         .from(accounts)
-        .where(sql`${accounts.id} IN ${set}`.as(Schema.Boolean))
+        .where(renderWhere(isIn("id", set), { id: accounts.id }, store.relations))
         .orderBy(accounts.id);
       return Arr.map(rows, (row) => row.id);
     }),
   );
-const sorted = (set: HashSet.HashSet<string>) => Arr.sort(Arr.fromIterable(set), Str.Order);
+const sorted = (set: MemberSet) =>
+  Arr.filter(["ana", "ben", "cy", "dee", "eve", "fay", "gus"], (id) =>
+    evaluate(isIn("id", set), { id }, { now: at(0) }),
+  );
 
 describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
   it.live("add, addFollow and addBlock answer alike; a block drops both follows", () =>

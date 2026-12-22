@@ -14,11 +14,11 @@ import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { audienceSeam, defineAudience, type MembershipRole } from "../src/Audience.ts";
+import { memberValues, noMembers } from "../src/Filter.ts";
 import type { Viewer, ViewerAccount } from "../src/Subtype.ts";
 import { makeInMemoryMembershipStore } from "../src/testing.ts";
 import { member, NOW, otherMember } from "./fixtures.ts";
@@ -260,7 +260,7 @@ describe("defineAudience — deleting the group", () => {
       expect(yield* as(Option.some(owner)).removeGroup(GROUP)).toBe(3);
       expect(store.rows()).toEqual([]);
       expect(yield* seam.isMember(member.id, GROUP)).toBe(false);
-      expect(HashSet.size(seam.groups(member.id))).toBe(0);
+      expect(seam.groups(member.id)).toEqual(noMembers);
     }),
   );
 
@@ -285,8 +285,8 @@ describe("the audience seam and the store", () => {
       const seam = audienceSeam(store);
       expect(yield* seam.isMember(member.id, GROUP)).toBe(true);
       expect(yield* seam.isMember(stranger.id, GROUP)).toBe(false);
-      expect(seam.groups(member.id)).toEqual(HashSet.make(GROUP));
-      expect(seam.groups(stranger.id)).toEqual(HashSet.empty());
+      expect(seam.groups(member.id)).toEqual(memberValues([GROUP]));
+      expect(seam.groups(stranger.id)).toEqual(noMembers);
     }),
   );
 
@@ -347,7 +347,7 @@ describe("defineAudience — invitations", () => {
         });
         expect(yield* roleOf(invitee.id)).toEqual(Option.none());
         expect(yield* seam.isMember(invitee.id, GROUP)).toBe(false);
-        expect(HashSet.size(seam.groups(invitee.id))).toBe(0);
+        expect(seam.groups(invitee.id)).toEqual(noMembers);
         expect(
           (yield* as(Option.some(owner)).members(GROUP, pageAll)).rows.map((row) => row.accountId),
         ).not.toContain(invitee.id);

@@ -33,7 +33,6 @@ import {
   makeInMemoryLeafStore,
   makeInMemoryPathStore,
   makeInMemoryVersionChain,
-  type InMemoryFollowing,
 } from "../src/testing.ts";
 import type { ChainState } from "../src/VersionChain.ts";
 import { gardeneriaPolicy, member, NOW } from "./fixtures.ts";
@@ -96,7 +95,7 @@ const fixture = (before?: ReadonlyArray<BeforeWriteHook<never, never>>) => {
   const leaves = makeInMemoryLeafStore(chain, { columns: COLUMNS });
   const paths = makeInMemoryPathStore();
   const viewer: Viewer = Option.some(member);
-  const leaf: SubtypeDefinition<LeafRow, Resource, InMemoryFollowing, never, never> = {
+  const leaf: SubtypeDefinition<LeafRow, Resource, never, never> = {
     type: "posts",
     access: ownedAccess({ draft: true, moderation: true }),
     chain,
@@ -141,11 +140,7 @@ describe("editorial metadata", () => {
         limit: 10,
         offset: 0,
         includeDeleted: false,
-        where: and<InMemoryFollowing>(
-          eq("status", "finished"),
-          eq("confidence", "low"),
-          eq("importance", "high"),
-        ),
+        where: and(eq("status", "finished"), eq("confidence", "low"), eq("importance", "high")),
         orderBy: [],
       });
       expect(Arr.map(page.rows, (resource) => resource.id)).toEqual(["a"]);

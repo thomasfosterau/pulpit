@@ -19,10 +19,17 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
-import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
-import { always, eq, never, type FilterRow, type ListFilter } from "../src/Filter.ts";
+import {
+  always,
+  eq,
+  never,
+  type FilterRow,
+  type ListFilter,
+  memberValues,
+  isIn,
+} from "../src/Filter.ts";
 import {
   applyReranking,
   embedPending,
@@ -54,7 +61,6 @@ import {
   makeInMemorySearchBranch,
   makeInMemoryVersionChain,
   scopeCheckedBranch,
-  type InMemoryFollowing,
 } from "../src/testing.ts";
 import { gardeneriaPolicy, member, moderator, NOW } from "./fixtures.ts";
 
@@ -171,12 +177,12 @@ describe("hybridSearch", () => {
     score: (row, query) => (row["tag"] === query ? Option.some(1) : Option.none()),
     now: NOW,
   });
-  const publicOnly: ListFilter<InMemoryFollowing> = eq("visibility", "public");
+  const publicOnly: ListFilter = eq("visibility", "public");
 
   it.effect("hands every branch the same scope, so no branch ranks a hidden row", () =>
     Effect.gen(function* () {
       const asked: Array<unknown> = [];
-      const spy = (branch: SearchBranch<InMemoryFollowing, never, never>) => ({
+      const spy = (branch: SearchBranch<never, never>) => ({
         ...branch,
         search: (request: Parameters<typeof branch.search>[0]) => {
           asked.push(request.scope);
@@ -199,7 +205,7 @@ describe("hybridSearch", () => {
   it.effect("asks no branch for an empty query, and caps the result at the limit", () =>
     Effect.gen(function* () {
       let called = 0;
-      const counting: SearchBranch<InMemoryFollowing, never, never> = {
+      const counting: SearchBranch<never, never> = {
         ...text,
         search: (request) => Effect.suspend(() => ((called += 1), text.search(request))),
       };
@@ -233,7 +239,7 @@ describe("hybridSearch", () => {
 
   it.effect("scopeCheckedBranch fails a branch that ranks a row outside its scope", () =>
     Effect.gen(function* () {
-      const leaky: SearchBranch<InMemoryFollowing, never, never> = {
+      const leaky: SearchBranch<never, never> = {
         name: "leaky",
         search: () => Effect.succeed(hitsOf("p-private")),
       };
@@ -272,7 +278,7 @@ describe("hybridSearch", () => {
 
   it.effect("the in-memory branch reads the follower set through the scope", () =>
     Effect.gen(function* () {
-      const following = HashSet.make("u-1");
+      const following = memberValues(["u-1"]);
       const followed: ReadonlyArray<Row> = [
         { id: "f-1", owner: "u-1", title: "tomato" },
         { id: "f-2", owner: "u-2", title: "tomato" },
@@ -283,7 +289,7 @@ describe("hybridSearch", () => {
         score: () => Option.some(1),
         now: NOW,
       });
-      const scope = { kind: "in", column: "owner", set: following } as const;
+      const scope = isIn("owner", following);
       expect(
         ids(yield* branch.search({ query: "tomato", scope, headFor: never, limit: 10 })),
       ).toEqual(["f-1"]);
@@ -300,7 +306,7 @@ describe("a publish-gated leaf's search ranks what list reads", () => {
     const heads = makeInMemoryLeafStore(chain, { columns: ["title", "visibility", "draft"] });
     const publication = makeInMemoryPublication({ chain, leaves: heads, now: NOW });
     let viewer: Viewer = Option.some(member);
-    const leaf: SubtypeDefinition<LeafRow, Resource, InMemoryFollowing, never, never> = {
+    const leaf: SubtypeDefinition<LeafRow, Resource, never, never> = {
       type: "posts",
       access: ownedAccess({ draft: true }),
       chain,
@@ -314,7 +320,7 @@ describe("a publish-gated leaf's search ranks what list reads", () => {
     const ops = defineSubtype(leaf);
     // A gated branch as a plain value: it ranks the rows `LiveView.list`
     // reads for the request's `headFor`, under its scope, in one pass.
-    const branch: SearchBranch<InMemoryFollowing, never, never> = {
+    const branch: SearchBranch<never, never> = {
       name: "title",
       search: (request) =>
         Effect.map(

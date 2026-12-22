@@ -7,8 +7,8 @@
  * membership table keyed `(group_id, account_id)`, and the bounded owner
  * reassignment over the application's own group table. A pending row is an
  * invitation, not a membership: every membership read and write takes the
- * `active` rows alone. `groupsOf` is a SQL subquery, the list filter's `in`
- * set, never materialised. Every call runs in the caller's
+ * `active` rows alone. `groupsOf` names a relation the store's `relations`
+ * give, which a filter reads as a subquery, never materialised. Every call runs in the caller's
  * transaction.
  *
  * @since 0.0.0
@@ -17,7 +17,7 @@
 import type { ColumnRef } from "@thomasfosterau/effect-orm/Column";
 import * as Constraint from "@thomasfosterau/effect-orm/Constraint";
 import { and, asc, eq, ne, or, sql, type AnyExpr } from "@thomasfosterau/effect-orm/Expr";
-import { excluded, unbound } from "@thomasfosterau/effect-orm/Query";
+import { excluded } from "@thomasfosterau/effect-orm/Query";
 import * as Table from "@thomasfosterau/effect-orm/Table";
 import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import * as Column from "@thomasfosterau/effect-orm-pg/Column";
@@ -31,13 +31,14 @@ import {
   type Membership,
   type MembershipStore,
 } from "@thomasfosterau/pulpit/Audience";
+import * as Filter from "@thomasfosterau/pulpit/Filter";
 import type { Page } from "@thomasfosterau/pulpit/Subtype";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
-import type { FilterSet } from "./Filter.ts";
+import { tableRelation, type FilterRelations } from "./Filter.ts";
 import { loose, type ClientKey, type StoreError } from "./internal/client.ts";
 import { countOf } from "./internal/count.ts";
 import { eraseBatch } from "./internal/erase.ts";
@@ -127,7 +128,8 @@ const decodeRoles = Schema.decodeUnknownEffect(
 
 /**
  * Bind the kernel's `MembershipStore` to the membership table, in the
- * caller's transaction; its `Following` is an unbound SQL subquery.
+ * caller's transaction. `groupsOf`'s set is read through `relations`, which a
+ * store that filters by it takes (`makeLeafStores`).
  *
  * - `add` is `INSERT … ON CONFLICT (group_id, account_id) DO UPDATE SET
  *   status = 'active', role, at, invited_by = NULL WHERE status =
@@ -151,8 +153,10 @@ const decodeRoles = Schema.decodeUnknownEffect(
 export const makeMembershipStore = <I>(config: {
   readonly table: MembershipTable;
   readonly client: ClientKey<I>;
-}): MembershipStore<FilterSet, StoreError, I> => {
+}): MembershipStore<StoreError, I> & { readonly relations: FilterRelations } => {
   const { table, client } = config;
+  const qualified = Table.qualifiedName(table);
+  const relations: FilterRelations = { [qualified]: tableRelation(table, "groupId") };
   const keyed = (groupId: string, accountId: string, status: "active" | "pending") =>
     and(eq(table.groupId, groupId), eq(table.accountId, accountId), eq(table.status, status));
   const count = sql`count(*)::int`.as(Schema.Int);
@@ -188,6 +192,7 @@ export const makeMembershipStore = <I>(config: {
   };
 
   return {
+    relations,
     add: (membership: Membership) =>
       Effect.gen(function* () {
         const db = yield* client;
@@ -281,10 +286,10 @@ export const makeMembershipStore = <I>(config: {
       }),
     isMember: (accountId, groupId) => Effect.map(roleOf(groupId, accountId), Option.isSome),
     groupsOf: (accountId) =>
-      unbound
-        .select({ groupId: table.groupId })
-        .from(table)
-        .where(and(eq(table.accountId, accountId), eq(table.status, "active"))),
+      Filter.membersWhere(
+        qualified,
+        Filter.and(Filter.eq("accountId", accountId), Filter.eq("status", "active")),
+      ),
     eraseAccount: (accountId, limit) =>
       Effect.flatMap(client, (db) =>
         eraseBatch(db, {

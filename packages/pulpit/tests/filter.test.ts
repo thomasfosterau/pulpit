@@ -2,9 +2,8 @@
  * The in-memory reading of the list-filter rendering contract. `eq` and `ne`
  * are pinned against SQL's three-valued logic: a `NULL` or absent column
  * satisfies neither, because `NULL = $v` and `NULL <> $v` are both `NULL`
- * and a `WHERE` drops the row. `in` is pinned the same way:
- * `NULL IN (…)` is `NULL`, so a `NULL` or absent column satisfies no `in`
- * and the follower seam is never asked about it. The comparison
+ * and a `WHERE` drops the row. `isIn` is pinned the same way,
+ * over literal members and over a relation's, and `isNotIn` is its complement. The comparison
  * arms (`gt` / `gte` / `lt` / `lte`) and the literal sets (`anyOf` /
  * `noneOf`) follow the same rule: `NULL > $v`, `NULL = ANY(…)`
  * and `NULL <> ALL(…)` are all `NULL`. Strings order by code point (SQL's
@@ -19,7 +18,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as HashSet from "effect/HashSet";
-import * as P from "effect/Predicate";
+import * as Option from "effect/Option";
 import {
   always,
   and,
@@ -33,6 +32,11 @@ import {
   isNotIn,
   isNull,
   type EvaluationContext,
+  memberValues,
+  membersWhere,
+  noMembers,
+  now,
+  relationshipOf,
   type FilterRow,
   type ListFilter,
   lt,
@@ -48,17 +52,12 @@ import {
 } from "../src/Filter.ts";
 import type { ColumnValue } from "../src/VersionChain.ts";
 
-type Following = HashSet.HashSet<string>;
-
 const NOW = DateTime.toDate(DateTime.makeUnsafe("2026-09-18T12:00:00.000Z"));
 const LATER = DateTime.toDate(DateTime.makeUnsafe(NOW.getTime() + 1));
 
-const context: EvaluationContext<Following> = {
-  now: NOW,
-  contains: (set, value) => P.isString(value) && HashSet.has(set, value),
-};
+const context: EvaluationContext = { now: NOW };
 
-const run = (filter: ListFilter<Following>, row: FilterRow) => evaluate(filter, row, context);
+const run = (filter: ListFilter, row: FilterRow) => evaluate(filter, row, context);
 
 describe("evaluate — eq / ne against SQL's three-valued reading", () => {
   it("eq matches the value and nothing else", () => {
@@ -84,7 +83,7 @@ describe("evaluate — eq / ne against SQL's three-valued reading", () => {
   });
 
   it("a NULL or absent column fails or(eq, ne), as in SQL", () => {
-    const filter = or<Following>(eq("action", "delete"), ne("action", "delete"));
+    const filter = or(eq("action", "delete"), ne("action", "delete"));
     expect(run(filter, { action: null })).toBe(false);
     expect(run(filter, {})).toBe(false);
     expect(run(filter, { action: "update" })).toBe(true);
@@ -93,8 +92,8 @@ describe("evaluate — eq / ne against SQL's three-valued reading", () => {
   it("NaN is outside the contract and fails closed: a NaN value is never, a NaN column satisfies neither", () => {
     // PostgreSQL's `'NaN' = 'NaN'` is true and `'NaN' <> 'NaN'` false, which JavaScript's NaN cannot mirror.
     expect([eq("c", Number.NaN), ne("c", Number.NaN)]).toEqual([never, never]);
-    const handEq: ListFilter<Following> = { kind: "eq", column: "c", value: Number.NaN };
-    const handNe: ListFilter<Following> = { kind: "ne", column: "c", value: Number.NaN };
+    const handEq: ListFilter = { _tag: "Compare", op: "eq", field: "c", value: Number.NaN };
+    const handNe: ListFilter = { _tag: "Compare", op: "ne", field: "c", value: Number.NaN };
     expect(
       Arr.map([handEq, handNe], (filter) => [
         run(filter, { c: Number.NaN }),
@@ -112,86 +111,147 @@ describe("evaluate — eq / ne against SQL's three-valued reading", () => {
   });
 });
 
-describe("evaluate — in against SQL's `NULL IN (…)`", () => {
-  type SpySet = HashSet.HashSet<ColumnValue>;
+const people: EvaluationContext = {
+  now: NOW,
+  relations: {
+    follows: {
+      key: "toId",
+      rows: () => [
+        { toId: "a", fromId: "me", at: NOW },
+        { toId: "b", fromId: "you", at: NOW },
+        { toId: "c", fromId: "me", at: LATER },
+        { toId: null, fromId: "me", at: NOW },
+      ],
+    },
+  },
+};
+const owners: ReadonlyArray<FilterRow> = [
+  { owner: "a" },
+  { owner: "b" },
+  { owner: "c" },
+  { owner: null },
+  {},
+];
+const held = (filter: ListFilter, within = people) =>
+  Arr.map(owners, (row) => evaluate(filter, row, within));
+const NOBODY = [false, false, false, false, false];
 
-  /** A `contains` that would admit `null`, recording every value it is asked about. */
-  const spying = () => {
-    const asked: Array<ColumnValue> = [];
-    const spy: EvaluationContext<SpySet> = {
-      now: NOW,
-      contains: (set, value) => {
-        asked.push(value);
-        return HashSet.has(set, value);
-      },
-    };
-    const set: SpySet = HashSet.make<ReadonlyArray<ColumnValue>>(null, "a");
-    // The seam really would admit `null`, so only `evaluate` can be what drops it.
-    expect(HashSet.has(set, null)).toBe(true);
-    const runSpy = (filter: ListFilter<SpySet>, row: FilterRow) => evaluate(filter, row, spy);
-    return { asked, set, runSpy };
-  };
+describe("evaluate — isIn / isNotIn over a member set", () => {
+  const mine = membersWhere("follows", eq("fromId", "me"));
 
-  it("a NULL column satisfies no in, and contains is never asked", () => {
-    const { asked, set, runSpy } = spying();
-    expect(runSpy(isIn("owner", set), { owner: null })).toBe(false);
-    expect(asked).toEqual([]);
-  });
-
-  it("an absent column satisfies no in, and contains is never asked", () => {
-    const { asked, set, runSpy } = spying();
-    expect(runSpy(isIn("owner", set), { other: "a" })).toBe(false);
-    expect(asked).toEqual([]);
-  });
-
-  it("a non-null column still asks contains", () => {
-    const { asked, set, runSpy } = spying();
-    expect(runSpy(isIn("owner", set), { owner: "a" })).toBe(true);
-    expect(runSpy(isIn("owner", set), { owner: "b" })).toBe(false);
-    expect(asked).toEqual(["a", "b"]);
-  });
-
-  it("inside and / or, a NULL or absent column's in is false and contains is never asked", () => {
-    const { asked, set, runSpy } = spying();
-    const inOr = or<SpySet>(isIn("owner", set), eq("kind", "post"));
-    const inAnd = and<SpySet>(isIn("owner", set), eq("kind", "page"));
-    const rows: ReadonlyArray<FilterRow> = [{ owner: null, kind: "page" }, { kind: "page" }];
-    expect(Arr.map(rows, (row) => [runSpy(inOr, row), runSpy(inAnd, row)])).toEqual([
-      [false, false],
-      [false, false],
+  it("literal members admit their rows, and a NULL or absent column is in no set", () => {
+    expect(held(isIn("owner", memberValues(["a", "c"])))).toEqual([
+      true,
+      false,
+      true,
+      false,
+      false,
     ]);
-    expect(runSpy(inOr, { owner: null, kind: "post" })).toBe(true);
-    expect(asked).toEqual([]);
+    expect(held(isIn("owner", noMembers))).toEqual(NOBODY);
+  });
+
+  it("a relation's members are the keys of the rows its filter admits", () => {
+    expect(held(isIn("owner", mine))).toEqual([true, false, true, false, false]);
+    // The relation's own filter reads the query's clock too.
+    const already = membersWhere("follows", and(eq("fromId", "me"), published("at")));
+    expect(held(isIn("owner", already))).toEqual([true, false, false, false, false]);
+    expect(held(isIn("owner", membersWhere("follows", never)))).toEqual(NOBODY);
+  });
+
+  it("isNotIn is the exact complement over the same set, NULL and absent columns included", () => {
+    const sets = [memberValues(["a", "c"]), noMembers, mine, membersWhere("follows", never)];
+    Arr.forEach(sets, (set) =>
+      expect(held(isNotIn("owner", set))).toEqual(
+        Arr.map(held(isIn("owner", set)), (isMember) => !isMember),
+      ),
+    );
+  });
+
+  it("a relation the store does not know admits no row, in the set or out of it", () => {
+    const unknown = membersWhere("strangers", always);
+    expect(held(isIn("owner", unknown))).toEqual(NOBODY);
+    expect(held(isNotIn("owner", unknown))).toEqual(NOBODY);
+    expect(held(isNotIn("owner", mine), context)).toEqual(NOBODY);
+  });
+
+  it("an unanswerable test inside the set narrows isIn and widens what isNotIn excludes", () => {
+    const vague = membersWhere("follows", {
+      _tag: "Compare",
+      op: "eq",
+      field: "fromId",
+      value: Number.NaN,
+    });
+    expect(held(isIn("owner", vague))).toEqual(NOBODY);
+    expect(held(isNotIn("owner", vague))).toEqual([false, false, false, true, true]);
+  });
+
+  it("literal members past MAX_SET_VALUES admit no row, in the set or out of it", () => {
+    const many = memberValues(Arr.makeBy(MAX_SET_VALUES + 1, (i) => `v${i}`));
+    expect([isIn("owner", many), isNotIn("owner", many)]).toEqual([never, never]);
+  });
+
+  it("the relationship names the column tested and the relation read", () => {
+    const node = isIn("owner", mine);
+    expect(node).toMatchObject({ _tag: "Exists", relationship: "owner@follows" });
+    // A column may itself hold the separator; a relation's name may not.
+    expect(relationshipOf("a@b@follows")).toEqual(
+      Option.some({ column: "a@b", relation: "follows" }),
+    );
+    expect(relationshipOf("follows")).toEqual(Option.none());
   });
 });
 
-describe("evaluate — notIn against `(col IS NULL OR col NOT IN (…))`", () => {
-  type Set = HashSet.HashSet<ColumnValue>;
-  const set: Set = HashSet.make<ReadonlyArray<ColumnValue>>("a");
+const not = (filter: ListFilter): ListFilter => ({ _tag: "Not", filter });
 
-  it("is the exact complement of in over the same set, NULL and absent columns included", () => {
-    const asked: Array<ColumnValue> = [];
-    const counting: EvaluationContext<Set> = {
-      now: NOW,
-      contains: (held, value) => {
-        asked.push(value);
-        return HashSet.has(held, value);
-      },
-    };
-    const rows: ReadonlyArray<FilterRow> = [{ owner: "a" }, { owner: "b" }, { owner: null }, {}];
-    expect(Arr.map(rows, (row) => evaluate(isNotIn("owner", set), row, counting))).toEqual([
+const text = (op: "contains" | "startsWith" | "endsWith", value: string): ListFilter => ({
+  _tag: "Text",
+  op,
+  field: "t",
+  value,
+});
+
+describe("evaluate — Not over effect-ext's own nodes", () => {
+  const rows: ReadonlyArray<FilterRow> = [{ c: 1 }, { c: 2 }, { c: null }, {}];
+  const over = (filter: ListFilter) => Arr.map(rows, (row) => run(filter, row));
+
+  it("a predicate is two-valued: a negated leaf admits a NULL or absent column", () => {
+    expect(over(not(eq("c", 1)))).toEqual([false, true, true, true]);
+    expect(over(not(gt("c", 1)))).toEqual([true, false, true, true]);
+    expect(over(not(not(eq("c", 1))))).toEqual([true, false, false, false]);
+  });
+
+  it("a negated and / or is the or / and of its negated parts", () => {
+    expect(over(not(and(gte("c", 1), lt("c", 2))))).toEqual([false, true, true, true]);
+    expect(over(not(or(eq("c", 1), eq("c", 2))))).toEqual([false, false, true, true]);
+    expect(over(not(always))).toEqual([false, false, false, false]);
+    expect(over(not(never))).toEqual([true, true, true, true]);
+  });
+
+  it("an unanswerable leaf admits no row under a Not either", () => {
+    const nan: ListFilter = { _tag: "Compare", op: "eq", field: "c", value: Number.NaN };
+    expect(over(not(nan))).toEqual([false, false, false, false]);
+    const curated: EvaluationContext = { now: NOW, columns: HashSet.make("other") };
+    expect(Arr.map(rows, (row) => evaluate(not(eq("c", 1)), row, curated))).toEqual([
       false,
-      true,
-      true,
-      true,
+      false,
+      false,
+      false,
     ]);
-    Arr.forEach(rows, (row) =>
-      expect(evaluate(isNotIn("owner", set), row, counting)).toBe(
-        !evaluate(isIn("owner", set), row, counting),
-      ),
-    );
-    // A NULL or absent column is never asked about.
-    expect(asked.every((value) => value !== null)).toBe(true);
+  });
+
+  it("Text tests the text case-sensitively, and gives % and _ no meaning", () => {
+    const titles: ReadonlyArray<FilterRow> = [{ t: "50%_off" }, { t: "Off 50" }, { t: null }];
+    const admits = (filter: ListFilter) => Arr.map(titles, (row) => run(filter, row));
+    expect(admits(text("contains", "%_"))).toEqual([true, false, false]);
+    expect(admits(text("startsWith", "Off"))).toEqual([false, true, false]);
+    expect(admits(text("endsWith", "off"))).toEqual([true, false, false]);
+    expect(admits(not(text("contains", "50")))).toEqual([false, false, true]);
+  });
+
+  it("the clock sentinel reads the context's instant", () => {
+    const due: ListFilter = { _tag: "Compare", op: "lte", field: "at", value: now };
+    expect([run(due, { at: NOW }), run(due, { at: LATER })]).toEqual([true, false]);
+    expect(evaluate(due, { at: LATER }, { now: LATER })).toBe(true);
   });
 });
 
@@ -199,12 +259,6 @@ describe("evaluate — the other nodes", () => {
   it("always / never", () => {
     expect(run(always, {})).toBe(true);
     expect(run(never, {})).toBe(false);
-  });
-
-  it("in asks the follower seam", () => {
-    const set = HashSet.make("a");
-    expect(run(isIn("owner", set), { owner: "a" })).toBe(true);
-    expect(run(isIn("owner", set), { owner: "b" })).toBe(false);
   });
 
   it("an absent or NULL stamp is unpublished", () => {
@@ -217,17 +271,22 @@ describe("evaluate — the other nodes", () => {
 
   it("and / or combine their parts", () => {
     const row = { action: "update", kind: "page" };
-    expect(run(and<Following>(ne("action", "delete"), eq("kind", "page")), row)).toBe(true);
-    expect(run(and<Following>(ne("action", "delete"), eq("kind", "post")), row)).toBe(false);
-    expect(run(or<Following>(eq("action", "delete"), eq("kind", "page")), row)).toBe(true);
+    expect(run(and(ne("action", "delete"), eq("kind", "page")), row)).toBe(true);
+    expect(run(and(ne("action", "delete"), eq("kind", "post")), row)).toBe(false);
+    expect(run(or(eq("action", "delete"), eq("kind", "page")), row)).toBe(true);
   });
 });
 /** Every operator's answer for one row against one comparand, in `gt, gte, lt, lte` order. */
 const answersFor = (row: FilterRow, value: Comparable) =>
   Arr.map([gt, gte, lt, lte], (op) => run(op("c", value), row));
 
-const handBuilt = (value: Comparable): ReadonlyArray<ListFilter<Following>> =>
-  Arr.map(["gt", "gte", "lt", "lte"] as const, (kind) => ({ kind, column: "c", value }));
+const handBuilt = (value: Comparable): ReadonlyArray<ListFilter> =>
+  Arr.map(["gt", "gte", "lt", "lte"] as const, (op) => ({
+    _tag: "Compare",
+    op,
+    field: "c",
+    value,
+  }));
 const answers = (column: ColumnValue, value: Comparable) => answersFor({ c: column }, value);
 
 describe("evaluate — gt / gte / lt / lte against SQL's comparison", () => {
@@ -353,12 +412,12 @@ describe("evaluate — gt / gte / lt / lte against SQL's comparison", () => {
       }),
     ).toEqual(Arr.map(pairs, () => [true, true]));
     // …and a NULL column satisfies neither half, so `or(gt, lte)` drops it as SQL does.
-    expect(run(or<Following>(gt("c", 1), lte("c", 1)), { c: null })).toBe(false);
-    expect(run(or<Following>(gt("c", 1), lte("c", 1)), { c: 7 })).toBe(true);
+    expect(run(or(gt("c", 1), lte("c", 1)), { c: null })).toBe(false);
+    expect(run(or(gt("c", 1), lte("c", 1)), { c: 7 })).toBe(true);
   });
 
   it("a range is the and of two comparisons", () => {
-    const window = and<Following>(gte("at", NOW), lt("at", LATER));
+    const window = and(gte("at", NOW), lt("at", LATER));
     expect(run(window, { at: NOW })).toBe(true);
     expect(run(window, { at: LATER })).toBe(false);
     expect(run(window, { at: null })).toBe(false);
@@ -376,7 +435,7 @@ describe("evaluate — anyOf / noneOf against `= ANY(…)` / `<> ALL(…)`", () 
     { c: null },
     {},
   ];
-  const over = (filter: ListFilter<Following>) => Arr.map(rows, (row) => run(filter, row));
+  const over = (filter: ListFilter) => Arr.map(rows, (row) => run(filter, row));
 
   it("anyOf matches a member of the set by eq's identity, and nothing of another type", () => {
     expect(over(anyOf("c", ["a", "b", 1]))).toEqual([
@@ -425,15 +484,15 @@ describe("evaluate — anyOf / noneOf against `= ANY(…)` / `<> ALL(…)`", () 
 
   it("and / or fold an empty set like never / always", () => {
     const kept = eq("kind", "post");
-    expect(and<Following>(anyOf("c", []), kept)).toBe(never);
-    expect(or<Following>(anyOf("c", []), kept)).toBe(kept);
-    expect(and<Following>(noneOf("c", []), kept)).toBe(kept);
-    expect(or<Following>(noneOf("c", []), kept)).toBe(always);
+    expect(and(anyOf("c", []), kept)).toBe(never);
+    expect(or(anyOf("c", []), kept)).toBe(kept);
+    expect(and(noneOf("c", []), kept)).toBe(kept);
+    expect(or(noneOf("c", []), kept)).toBe(always);
   });
 
-  it("a hand-built empty node reads as SQL does: `= ANY('{}')` is false, `<> ALL('{}')` true even for NULL", () => {
-    const emptyAny: ListFilter<Following> = { kind: "anyOf", column: "c", values: [] };
-    const emptyNone: ListFilter<Following> = { kind: "noneOf", column: "c", values: [] };
+  it("a hand-built empty set holds nothing, so its negation admits every row, NULL included", () => {
+    const emptyAny: ListFilter = { _tag: "In", field: "c", values: [] };
+    const emptyNone: ListFilter = { _tag: "Not", filter: emptyAny };
     expect(over(emptyAny)).toEqual(Arr.map(rows, () => false));
     expect(over(emptyNone)).toEqual(Arr.map(rows, () => true));
   });
@@ -441,15 +500,13 @@ describe("evaluate — anyOf / noneOf against `= ANY(…)` / `<> ALL(…)`", () 
   it(`a set past MAX_SET_VALUES (${MAX_SET_VALUES}) is never, from the constructor and in evaluate`, () => {
     const atCap = Arr.makeBy(MAX_SET_VALUES, (i) => `v${i}`);
     const pastCap = Arr.makeBy(MAX_SET_VALUES + 1, (i) => `v${i}`);
-    expect(anyOf("c", atCap).kind).toBe("anyOf");
-    expect(noneOf("c", atCap).kind).toBe("noneOf");
     expect(run(anyOf("c", atCap), { c: "v0" })).toBe(true);
     expect(run(noneOf("c", atCap), { c: "x" })).toBe(true);
     expect(anyOf("c", pastCap)).toBe(never);
     // Fail closed: dropping some exclusions would widen the result.
     expect(noneOf("c", pastCap)).toBe(never);
-    const handAny: ListFilter<Following> = { kind: "anyOf", column: "c", values: pastCap };
-    const handNone: ListFilter<Following> = { kind: "noneOf", column: "c", values: pastCap };
+    const handAny: ListFilter = { _tag: "In", field: "c", values: pastCap };
+    const handNone: ListFilter = { _tag: "Not", filter: handAny };
     expect(run(handAny, { c: "v0" })).toBe(false);
     expect(run(handNone, { c: "x" })).toBe(false);
   });
@@ -462,12 +519,8 @@ describe("evaluate — anyOf / noneOf against `= ANY(…)` / `<> ALL(…)`", () 
   it("a set holding NaN is never, and a NaN column satisfies neither arm", () => {
     // PostgreSQL's `'NaN' <> ALL('{NaN}')` is false where JavaScript's `NaN !== NaN` is true: fail closed.
     expect([anyOf("c", [1, Number.NaN]), noneOf("c", [1, Number.NaN])]).toEqual([never, never]);
-    const handAny: ListFilter<Following> = { kind: "anyOf", column: "c", values: [1, Number.NaN] };
-    const handNone: ListFilter<Following> = {
-      kind: "noneOf",
-      column: "c",
-      values: [1, Number.NaN],
-    };
+    const handAny: ListFilter = { _tag: "In", field: "c", values: [1, Number.NaN] };
+    const handNone: ListFilter = { _tag: "Not", filter: handAny };
     const nanRows: ReadonlyArray<FilterRow> = [{ c: Number.NaN }, { c: 1 }, { c: 2 }];
     expect(
       Arr.map([handAny, handNone], (filter) => Arr.map(nanRows, (row) => run(filter, row))),
@@ -489,7 +542,7 @@ describe("evaluate — anyOf / noneOf against `= ANY(…)` / `<> ALL(…)`", () 
   });
 
   it("a NULL or absent column fails or(anyOf, noneOf), as in SQL", () => {
-    const filter = or<Following>(anyOf("c", ["a"]), noneOf("c", ["a"]));
+    const filter = or(anyOf("c", ["a"]), noneOf("c", ["a"]));
     expect(run(filter, { c: null })).toBe(false);
     expect(run(filter, {})).toBe(false);
     expect(run(filter, { c: "q" })).toBe(true);
@@ -507,7 +560,7 @@ describe("evaluate — isNull against `col IS NULL`", () => {
   });
 
   it("or(isNull, noneOf) keeps an unset column that a bare noneOf drops", () => {
-    const excluding = or<Following>(isNull("parent"), noneOf("parent", ["a"]));
+    const excluding = or(isNull("parent"), noneOf("parent", ["a"]));
     const rows: ReadonlyArray<FilterRow> = [{ parent: null }, {}, { parent: "a" }, { parent: "b" }];
     expect(Arr.map(rows, (row) => run(noneOf("parent", ["a"]), row))).toEqual([
       false,

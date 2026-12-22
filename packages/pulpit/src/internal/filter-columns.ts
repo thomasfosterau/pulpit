@@ -8,43 +8,39 @@
  *
  * @internal
  */
+import * as Arr from "effect/Array";
 import * as Match from "effect/Match";
-import type { ListFilter } from "../Filter.ts";
+import * as Option from "effect/Option";
+import { isIn, membersWhere, relationshipOf, type ListFilter } from "../Filter.ts";
 
 /**
  * Every column of `filter` rewritten by `rename`; the tree's shape and every
- * comparand are kept. Exhaustive over the node kinds, so a new kind cannot
+ * comparand are kept, and so is an `Exists` node's own filter, whose columns
+ * are its relation's. Exhaustive over the expressions, so a new one cannot
  * slip through with its column unrenamed.
  */
-export const renameColumns = <Following>(
-  filter: ListFilter<Following>,
+export const renameColumns = (
+  filter: ListFilter,
   rename: (column: string) => string,
-): ListFilter<Following> =>
-  Match.value(filter).pipe(
-    Match.discriminatorsExhaustive("kind")({
-      always: (node): ListFilter<Following> => node,
-      never: (node): ListFilter<Following> => node,
-      eq: (node): ListFilter<Following> => ({ ...node, column: rename(node.column) }),
-      ne: (node): ListFilter<Following> => ({ ...node, column: rename(node.column) }),
-      in: (node): ListFilter<Following> => ({ ...node, column: rename(node.column) }),
-      notIn: (node): ListFilter<Following> => ({ ...node, column: rename(node.column) }),
-      gt: (node): ListFilter<Following> => ({ ...node, column: rename(node.column) }),
-      gte: (node): ListFilter<Following> => ({ ...node, column: rename(node.column) }),
-      lt: (node): ListFilter<Following> => ({ ...node, column: rename(node.column) }),
-      lte: (node): ListFilter<Following> => ({ ...node, column: rename(node.column) }),
-      anyOf: (node): ListFilter<Following> => ({ ...node, column: rename(node.column) }),
-      noneOf: (node): ListFilter<Following> => ({ ...node, column: rename(node.column) }),
-      isNull: (node): ListFilter<Following> => ({ ...node, column: rename(node.column) }),
-      published: (node): ListFilter<Following> => ({ ...node, column: rename(node.column) }),
-      notPublished: (node): ListFilter<Following> => ({ ...node, column: rename(node.column) }),
-      locale: (node): ListFilter<Following> => ({ ...node, column: rename(node.column) }),
-      and: (node): ListFilter<Following> => ({
-        kind: "and",
-        filters: node.filters.map((part) => renameColumns(part, rename)),
-      }),
-      or: (node): ListFilter<Following> => ({
-        kind: "or",
-        filters: node.filters.map((part) => renameColumns(part, rename)),
-      }),
+): ListFilter => {
+  const each = (parts: ReadonlyArray<ListFilter>) =>
+    Arr.map(parts, (part) => renameColumns(part, rename));
+  return Match.value(filter).pipe(
+    Match.tagsExhaustive({
+      All: (node): ListFilter => node,
+      Compare: (node): ListFilter => ({ ...node, field: rename(node.field) }),
+      In: (node): ListFilter => ({ ...node, field: rename(node.field) }),
+      Text: (node): ListFilter => ({ ...node, field: rename(node.field) }),
+      Present: (node): ListFilter => ({ ...node, field: rename(node.field) }),
+      Exists: (node): ListFilter =>
+        Option.match(relationshipOf(node.relationship), {
+          onNone: () => node,
+          onSome: ({ column, relation }) =>
+            isIn(rename(column), membersWhere(relation, node.filter)),
+        }),
+      And: (node): ListFilter => ({ ...node, filters: each(node.filters) }),
+      Or: (node): ListFilter => ({ ...node, filters: each(node.filters) }),
+      Not: (node): ListFilter => ({ ...node, filter: renameColumns(node.filter, rename) }),
     }),
   );
+};

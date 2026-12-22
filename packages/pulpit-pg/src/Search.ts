@@ -20,7 +20,7 @@ import type { SearchBranch } from "@thomasfosterau/pulpit/Search";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import type { FilterColumns, FilterSet } from "./Filter.ts";
+import type { FilterColumns, FilterRelations } from "./Filter.ts";
 import type { ClientKey, StoreError } from "./internal/client.ts";
 import type { NodeOwnerTable } from "./internal/owners.ts";
 import * as Rows from "./internal/rows.ts";
@@ -62,7 +62,8 @@ export interface SearchBranchOptions {
  * `./LeafStore`'s `list` renders it over, so the leaf's
  * `searchScopeFilter` scopes the ranking itself. A scope node over a column
  * the view lacks is `false`, so a branch view without a leaf's access
- * columns ranks none of its rows. `limit` is clamped to `[0,
+ * columns ranks none of its rows; `relations` are the sets it may read, as
+ * `makeLeafStores` takes them. `limit` is clamped to `[0,
  * MAX_PAGE_LIMIT]`. `request.headFor` is ignored: a leaf or branch view
  * has no live pointer (a gated leaf's branch is `./Publication`'s
  * `searchBranch`). Applies no other policy, never opens a transaction, and
@@ -108,10 +109,14 @@ export const makeSearchBranch = <I>(
   config: SearchBranchOptions & {
     readonly view: Table.AnyTable;
     readonly owners: NodeOwnerTable;
+    readonly relations?: FilterRelations;
     readonly client: ClientKey<I>;
   },
-): SearchBranch<FilterSet, StoreError, I> => {
-  const rows = Rows.leafRows(config.name, config.view, config.owners, `${config.name}_search_rows`);
+): SearchBranch<StoreError, I> => {
+  const rows = Rows.relating(
+    Rows.leafRows(config.name, config.view, config.owners, `${config.name}_search_rows`),
+    config.relations,
+  );
   return Rows.searchOver(() => rows, config, config.client);
 };
 

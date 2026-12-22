@@ -24,12 +24,7 @@ import {
   type EdgeValues,
 } from "../src/Edges.ts";
 import type { Viewer } from "../src/Subtype.ts";
-import {
-  makeInMemoryEdgeStore,
-  makeInMemoryFollowers,
-  makeInMemoryNodes,
-  type InMemoryFollowing,
-} from "../src/testing.ts";
+import { makeInMemoryEdgeStore, makeInMemoryFollowers, makeInMemoryNodes } from "../src/testing.ts";
 import { gardeneriaPolicy, member, moderator, NOW } from "./fixtures.ts";
 
 const tagOf = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
@@ -215,7 +210,7 @@ describe("edge validity intervals", () => {
   it("throws at declaration for one column named twice, or a store without closeValidity", () => {
     const { ends, store } = offices();
     const declare =
-      (edges: EdgeStore<EdgeRow, InMemoryFollowing, never, never>, columns = validity) =>
+      (edges: EdgeStore<EdgeRow, never, never>, columns = validity) =>
       () =>
         defineEdgeOps({
           type: "links",

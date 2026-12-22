@@ -42,40 +42,35 @@ The version chain derives `createdAt` from the first version and `modifiedAt` fr
 
 ## `./Registry`
 
-The flag vocabulary an application's resource registry is declared in, and the construction-time checks that keep it honest. The tree is the application's; the vocabulary and the checks are the kernel's.
+An application's ontology, with the capability flags and construction-time checks a kernel needs beside it. Each entry is an [effect-domain](https://github.com/thomasfosterau/effect-domain) type, whose supertypes place it in the tree; the types are the application's, the flags and the checks are the kernel's.
 
 ```ts
+import { Type } from "@thomasfosterau/effect-domain";
 import { Resource } from "@thomasfosterau/effect-jsonapi";
 import * as Schema from "effect/Schema";
-import {
-  parent,
-  root,
-  validateRegistry,
-  registryWireTypes,
-  type RegistryEntry,
-} from "@thomasfosterau/pulpit/Registry";
+import { Registry } from "@thomasfosterau/pulpit";
 
 // In an application, the `PostResource` from the `./Content` example above.
 const PostResource = Resource.make("posts", { attributes: { title: Schema.String } });
 
-const REGISTRY = [
-  { key: "node", parent: root },
-  { key: "content", parent: parent("node") },
-  {
-    key: "posts",
-    parent: parent("content"),
-    resource: PostResource,
-    id: PostResource.Id,
-    owned: true,
-    pageable: true,
-  },
-] as const satisfies readonly RegistryEntry[];
+const Node = Type.make("node");
+const Content = Type.make("content", { supertypes: [Node] });
+const Post = Type.make("posts", { supertypes: [Content], fields: { title: Schema.String } });
 
-validateRegistry(REGISTRY); // throws RegistryDeclarationError at import on a malformed tree
-registryWireTypes(REGISTRY, ["content"]).owned; // ["posts"]
+const registry = Registry.make([
+  { type: Node },
+  { type: Content },
+  { type: Post, resource: PostResource, id: PostResource.Id, owned: true, pageable: true },
+]); // throws at import on a malformed tree
+
+registry.ontology; // the effect-domain `Ontology` of all three types
+Registry.branchMembers(registry, Content); // [PostResource], typed as that tuple
+Registry.registryWireTypes(registry, [Content]).owned; // ["posts"]
 ```
 
-**Entry points:** `RegistryEntry`, its `RESOURCE_FLAGS`, and `validateRegistry`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
+A marker level (`node`, `content`) is a type of the ontology like any other, but carries no resource, so no leaf is made for it and no node has it.
+
+**Entry points:** `make`, `RegistryEntry` and its `RESOURCE_FLAGS`, and the derivations `flaggedMembers`, `branchMembers` and `registryWireTypes`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
 
 ## `./Documents`
 
@@ -115,41 +110,37 @@ The document type is a parameter: its schema and validation are the application'
 
 ## `./Filter`
 
-The kernel's read predicates as data: a store renders a `ListFilter` to SQL, and `evaluate` runs it against an in-memory row, so a list filter and its row predicate can be proven to agree.
+The kernel's read predicates as data. A `ListFilter` is an expression of [effect-ext](https://github.com/thomasfosterau/effect-ext)'s `Query`: a store renders it to SQL, and `evaluate` runs it against an in-memory row, so a list filter and its row predicate can be proven to agree.
 
 | Export | What it is |
 | --- | --- |
-| `ListFilter<Following>` | The predicate tree. `Following` is whatever the follower seam hands the `in` node: a subquery for SQL, a set in memory. |
-| `always`, `never` | No predicate; a predicate no row satisfies (fail closed). |
-| `eq`, `ne`, `isIn` | `col = v`, `col <> v`, `col IN (<seam subquery>)`: the follower seam's followed accounts, or an edge family's members (`EdgeOps.memberFilter`). |
-| `isNotIn` | `(col IS NULL OR col NOT IN (<seam subquery>))`: the exact complement of `isIn` over the same seam set, a `NULL` column included; an edge family's non-members (`EdgeOps.nonMemberFilter`). |
+| `ListFilter` | The predicate tree: `Query.Expr`. |
+| `always`, `never`, `isAlways`, `isNever` | No predicate; a predicate no row satisfies (fail closed); and their tests. |
+| `eq`, `ne` | `col = v`, `col <> v`. A `NULL` column satisfies neither. |
 | `gt`, `gte`, `lt`, `lte`, `Comparable` | `col > v`, `col >= v`, `col < v`, `col <= v`, over a `Comparable` (`string`, `number` or `Date`). |
-| `anyOf`, `noneOf`, `MAX_SET_VALUES` | `col = ANY(values)`, `col <> ALL(values)` over a literal set of `Scalar`s; an empty `anyOf` is `never`, an empty `noneOf` is `always`, and a set of more than `MAX_SET_VALUES` (1000) values, duplicates counted, is `never` (`SEC-INPUT-003`). |
-| `isNull` | `col IS NULL`: the one node a `NULL` column satisfies on its own, so `or(isNull(col), noneOf(col, values))` is an exclusion that keeps an unset column. |
-| `published`, `notPublished` | Stamped and arrived; its exact complement (unstamped, or stamped in the future). |
-| `locale(locales)`, `LOCALE_COLUMN` | The locale arm: a localised view's rows in one of `locales`. Empty, or more than `MAX_SET_VALUES`, is `never`. |
+| `anyOf`, `noneOf`, `MAX_SET_VALUES` | `col IN (values)`, `col NOT IN (values)` over a literal set of `Scalar`s, neither satisfied by a `NULL` column. An empty `anyOf` is `never`, an empty `noneOf` is `always`, and a set of more than `MAX_SET_VALUES` (1000) values, duplicates counted, is `never` (`SEC-INPUT-003`). |
+| `isNull` | `col IS NULL`, so `or(isNull(col), noneOf(col, values))` is an exclusion that keeps an unset column. |
+| `now`, `published`, `notPublished` | The query's clock as a comparand; stamped and arrived; its exact complement (unstamped, or stamped in the future). |
+| `MemberSet`, `memberValues`, `membersWhere`, `noMembers` | A set of ids a seam hands a filter (whom a viewer follows, an edge family's members): literal values, or the rows of a named relation under a filter over its own columns. |
+| `isIn`, `isNotIn` | Membership of a `MemberSet`, and its exact complement, a `NULL` column included. |
+| `relationshipOf` | The column and relation an `Exists` names, for a renderer. |
+| `locale(locales)`, `LOCALE_COLUMN` | A localised view's rows in one of `locales`. Empty, or more than `MAX_SET_VALUES`, is `never`. |
 | `and`, `or` | Combinators that drop identity parts, short-circuit on the absorbing part, and return a single part bare. |
-| `evaluate(filter, row, context)` | The in-memory reading, against `context.now` and `context.contains`. |
+| `evaluate(filter, row, context)` | The in-memory reading, against `context.now` and, when given, the view's `columns` and the `relations` it may read. |
 
-A SQL renderer must honour this contract:
+A SQL renderer must honour this contract. A predicate is two-valued: a `NULL` column satisfies no leaf node, so it satisfies every negated one.
 
-| Node | SQL |
-| --- | --- |
-| `always` | no predicate (no `WHERE` term) |
-| `never` | a predicate no row satisfies |
-| `eq` / `ne` | `col = $v` / `col <> $v`: a `NULL` column satisfies neither, so `evaluate` drops a row whose column is `null` or absent from both |
-| `in` | `col IN (<seam subquery>)`: the subquery a seam hands over (the follower seam's `following`, or `EdgeStore.members`), never a materialised array. A `NULL` column satisfies none, so `evaluate` drops a row whose column is `null` or absent without asking `context.contains` |
-| `notIn` | `(col IS NULL OR col NOT IN (<seam subquery>))`, over the same subquery `in` takes, so `in` and `notIn` partition every row. A `NULL` column satisfies it, and `evaluate` keeps a row whose column is `null` or absent without asking `context.contains`. The subquery must never yield a `NULL`: `NOT IN` over a set holding one is `NULL` for every row |
-| `gt` / `gte` / `lt` / `lte` | `col > $v` / `col >= $v` / `col < $v` / `col <= $v`. A string compares with `COLLATE "C"` (code-point order; `evaluate` does not use JavaScript's UTF-16 `<`), a `Date` as a timestamp, a number numerically, `Infinity` and `-Infinity` each equal to itself. A `NULL` column satisfies none |
-| `anyOf` | `col = ANY($values)`: a bound array, each value tested as `eq` tests it. A `NULL` column satisfies none. The array never holds a `NULL` element |
-| `noneOf` | `col <> ALL($values)`, each value tested as `ne` tests it. A `NULL` column satisfies none (`NULL <> ALL(…)` is `NULL`), so `noneOf` is not the complement of `anyOf` over a nullable column. Over no values it is true for every row, `NULL` included, which the constructor folds to `always`. The array never holds a `NULL` element: `2 <> ALL('{1,NULL}')` is `NULL`, so one would drop every row |
-| `isNull` | `col IS NULL`; `evaluate` reads a column that is `null` or absent as satisfying it |
-| `published` | `(col IS NOT NULL AND col <= now())`: the database's clock, one per query |
-| `notPublished` | `(col IS NULL OR col > now())`, parenthesised so it cannot bind to a surrounding `AND` |
-| `locale` | `col = ANY($locales)` over the view's `locale` column, as `anyOf`; a row with a `NULL` locale satisfies none, and on a view with no locale level it renders as `never` |
-| `and` / `or` | `AND` / `OR` over the parts |
+| Node | SQL | Under a `Not` |
+| --- | --- | --- |
+| `All` | no predicate (no `WHERE` term) | `false` |
+| `Compare` | `col <op> $v`. A string is ordered with `COLLATE "C"` (code-point order; `evaluate` does not use JavaScript's UTF-16 `<`), a `Date` as a timestamp, a number numerically with `Infinity` and `-Infinity` each equal to itself, and `now` as `now()`, one per query | `(col IS NULL OR col <opposite op> $v)` |
+| `In` | `col IN ($values)`, each value tested as `eq` tests it; no values is `false` | `(col IS NULL OR col NOT IN ($values))`; no values is `true` |
+| `Text` | a case-sensitive `contains`, `startsWith` or `endsWith` of a text column, no pattern characters | `(col IS NULL OR NOT …)` |
+| `Present` | `col IS NOT NULL` | `col IS NULL` |
+| `Exists` | `col IN (SELECT key FROM relation WHERE …)`, a subquery, never a materialised array | `(col IS NULL OR col NOT IN (SELECT …))`. The subquery must never yield a `NULL`: `NOT IN` over a set holding one is `NULL` for every row |
+| `And` / `Or` | `AND` / `OR` over the parts; no parts is `true` / `false` | `OR` / `AND` over the negated parts |
 
-An `anyOf` / `noneOf` node with more than `MAX_SET_VALUES` values (duplicates counted) renders as `never`, and `evaluate` reads it so. The constructors already return `never` for one, so only a hand-built node reaches a renderer that way. A cap that dropped some of a `noneOf`'s values would widen the result, so the arm fails closed instead.
+**Failing closed.** A node the renderer can't answer admits no row, under a `Not` as much as outside one: a column the view lacks, a relation the store was not given, a `NaN` or invalid `Date` comparand (a renderer must never bind `NaN`), and a literal set of more than `MAX_SET_VALUES` values. The constructors already return `never` for the last two, so only a hand-built node reaches a renderer that way. A cap that dropped some of a `noneOf`'s values would widen the result, so the node fails closed instead. Inside a negated `Exists` such a node widens the set, which excludes more rows, not fewer.
 
 Some inputs are outside the contract: SQL and `evaluate` can't be made to agree on them, so `evaluate` fails closed.
 
