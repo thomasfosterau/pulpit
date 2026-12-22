@@ -39,6 +39,8 @@ import {
 import * as Table from "@thomasfosterau/effect-orm/Table";
 import { columnOf, VersionTreeError } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import type { ListFilter } from "@thomasfosterau/pulpit/Filter";
+import type { TagBranch } from "@thomasfosterau/pulpit/Tags";
+import { countsOver, type TagTables } from "./internal/tags.ts";
 import type { SearchBranch } from "@thomasfosterau/pulpit/Search";
 import type { PublicationFact, PublicationStore } from "@thomasfosterau/pulpit/Publication";
 import type { LeafRow, LeafStore, LiveView } from "@thomasfosterau/pulpit/Subtype";
@@ -96,6 +98,14 @@ export interface PublishGated<E, I> {
    * unpublished text and an owner's finds their own.
    */
   readonly searchBranch: (options: SearchBranchOptions) => SearchBranch<E, I>;
+  /**
+   * The leaf's `TagBranch` over the tag tables, counting the rows `live.list`
+   * reads for a request's `headFor`, so a reader's count never covers an
+   * unpublished node.
+   *
+   * @since 0.6.0
+   */
+  readonly tagBranch: (tables: TagTables) => TagBranch<E, I>;
 }
 
 /**
@@ -361,6 +371,8 @@ export const makePublications = <Leaf extends string, I>(config: {
     // A search ranks nodes, so it reads the shared rows a live list would.
     const searchBranch = (options: SearchBranchOptions) =>
       searchOver((request) => chosen(request.headFor), options, client);
+    const tagBranch = (tagTables: TagTables) =>
+      countsOver((request) => chosen(request.headFor), tagTables, client);
 
     return Option.match(keyed, {
       onNone: () => ({
@@ -377,6 +389,7 @@ export const makePublications = <Leaf extends string, I>(config: {
         },
         leaves: storeOver(leaf, sharedHeads, headKeys, owners, client),
         searchBranch,
+        tagBranch,
       }),
       onSome: ({ pair, keys }) => {
         const chosenKeyed = chosenOver(pair, `${leaf}_chosen_keyed`);
@@ -399,6 +412,7 @@ export const makePublications = <Leaf extends string, I>(config: {
             client,
           ),
           searchBranch,
+          tagBranch,
         };
       },
     });

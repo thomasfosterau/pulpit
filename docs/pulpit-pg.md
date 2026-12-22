@@ -20,6 +20,7 @@ Each module's state, and what comes next:
 - **Landed:** the `ExternalIdStore` ([`./ExternalIds`](#externalids)), checked against the kernel's in-memory store on PostgreSQL.
 - **Landed:** the `CollectionStore` ([`./Collections`](#collections)), checked against the kernel's in-memory store on PostgreSQL.
 - **Landed:** the `ReactionStore` ([`./Reactions`](#reactions)), checked against the kernel's in-memory store on PostgreSQL.
+- **Landed:** the `TagStore` and `TagBranch` ([`./Tags`](#tags)), checked against the kernel's in-memory store on PostgreSQL.
 - **Landed:** the `SocialStore` ([`./Social`](#social)), checked against the kernel's in-memory store on PostgreSQL, a block racing a follow in two transactions.
 - **Landed:** the `MembershipStore` and `GroupOwnerStore` ([`./Memberships`](#memberships)), checked against the kernel's in-memory stores on PostgreSQL.
 - **Landed:** the erasure seams, `PurgeStore` and `AccountErasureStore` ([`./Erasure`](#erasure)), checked against the kernel's in-memory stores on PostgreSQL, the purge as the whole chain or nothing and the redaction marker.
@@ -429,6 +430,17 @@ The kernel's `ReactionStore` ([seams.md → `ReactionStore`](seams.md#reactionst
   - A node id that is no canonical UUID names no node: `upsert` writes nothing and answers none, `delete` answers `false`, and `tally` leaves it out. A limit below one reads and deletes nothing.
 
 The database suite runs the same calls through this store and the kernel's `makeInMemoryReactionStore` and checks every answer and the stored rows agree. It also checks the malformed-id handling, and that purging a node or deleting an account cascades.
+
+## `./Tags`
+
+The kernel's `TagStore` and `TagBranch` ([seams.md → `TagStore`](seams.md#tagstoree-r-and-tagbranche-r-the-tag-tables)).
+
+- **`makeTagTables({ schema, identity, name? })`** (`tag` by default) builds `tag` (`id`, a unique `key`, `name`), `tag_alias` (`key`, `tag_id`) and `tag_node` (`node_id`, `tag_id`). `node_id` references the identity row, and every reference cascades. Keys collate as `"C"`.
+- **`makeTagStore({ tables, client })`** binds the store, plus `relations`: give them to the leaf stores and publications whose lists you narrow with `tagged`. `rename` and `merge` lock the tags they change `FOR UPDATE` and are several statements, so run them in a transaction.
+- **`makeTagBranch({ name, view, owners, relations?, tables, client })`** counts over a leaf view. A publish-gated leaf's branch is `./Publication`'s `tagBranch(tables)`, over the rows its lists read.
+- A node or tag id that is no canonical UUID names none.
+
+The database suite runs the same scripts through this store and the kernel's `makeInMemoryTagStore`, and each branch against `makeInMemoryTagBranch` under several scopes.
 
 ## `./Social`
 

@@ -226,6 +226,15 @@ export default defineConfig({
           "effecttsgo/unstable-api-usage": "off",
         },
       },
+      // The export writes YAML front matter and a zip with Effect's own
+      // encoders, which the pinned Effect marks unstable and experimental.
+      // Neither is in a public type, so a change to one stays in the file.
+      {
+        files: ["packages/pulpit/src/Export.ts"],
+        rules: {
+          "effecttsgo/unstable-api-usage": "off",
+        },
+      },
       // The typed leaf's database suite provides its ports to each operation
       // over the fixture's client, so each commits in a transaction of its own.
       {

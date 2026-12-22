@@ -1,6 +1,6 @@
 # Structure and routing
 
-Relations between nodes (`./Edges`, taxonomies included), routable paths and aliases (`./Paths`), the page recipe (`./Pages`), ordered collections (`./Collections`), link lists (`./Links`) and the UGC relation patterns over them (`./Relations`).
+Relations between nodes (`./Edges`, taxonomies included), routable paths and aliases (`./Paths`), the page recipe (`./Pages`), ordered collections (`./Collections`), link lists (`./Links`), the UGC relation patterns over them (`./Relations`) and free-form tags (`./Tags`).
 
 ## `./Edges`
 
@@ -300,3 +300,34 @@ const byline = defineCollection({ type: "post-authors", parent: posts, members: 
 - **Bylines are credit only**. They are an ordered collection (`./Collections`) of the accounts' profile nodes, read through the profile leaf's own gate and written through the post's write gate. A credited co-author gets no write right: the post's `requireWriter` reads the owner record, never the byline, so a co-author's `update` is `Forbidden`, and so is their edit of the byline.
 
 **Entry points:** `defineReshares`, `ReshareDefinition`, `ReshareOps`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
+
+## `./Tags`
+
+Free-form tags: one vocabulary shared by every kind of node, with a page per tag. A taxonomy whose terms have their own content and history is a reference leaf plus an edge family (`./Edges`); a tag is only a name.
+
+```ts
+import { defineTags } from "@thomasfosterau/pulpit/Tags";
+
+const tags = defineTags({
+  leaves: {
+    posts: { ops: postOps, leaf: postDefinition, branch: postTagBranch },
+    notes: { ops: noteOps, leaf: noteDefinition, branch: noteTagBranch },
+  },
+  tags: tagStore,
+  viewer,
+  policy,
+});
+
+tags.set("posts", postId, ["Native Plants", "Soil"]); // creates the tags that don't exist
+const { tag, count } = yield* tags.get("native-plants"); // the tag page
+postOps.list({ where: tags.tagged(tag.id), … }); // one list per kind the page shows
+```
+
+- **A tag has an `id`, a `key` and a `name`.** `tagKey(name)` is the key every spelling shares: Unicode-compatible, lower case, spaces as `-`, a leading `#` dropped. Punctuation stays, so `C`, `C++` and `C#` are three tags. The first name used is the one shown until a rename.
+- **A tagging is a fact beside the node**, not part of a version: `set` writes no version and runs no write hook, and a restore leaves the tags alone. `set` goes through the leaf's own write gate (`authorize`) and replaces the node's whole set, at most `MAX_TAGS_PER_NODE`.
+- **Renaming and merging never rewrite a node** (`TAG-002`). Taggings and `tagged` filters join by tag id. The old key stays as an alias: `get` with it answers the surviving tag, so a page redirects when `tag.key` differs from the key asked for, and typing it again reaches the survivor. `rename` to a key another tag holds, or held, fails `TagTaken`; merge them instead. Renaming, merging and deleting need the corpus-write rung.
+- **A tag is as visible as its nodes** (`TAG-001`). `list` and `get` count only the nodes the viewer can read, and a tag used on none of them is absent, as if it had never been made. Each leaf's `TagBranch` applies the leaf's read scope in the statement that counts, so a private draft changes no count. The corpus-write rung also gets tags nobody uses.
+- **`suggest({ prefix, limit })`** answers an editor's autocomplete, by key. It needs a signed-in viewer; the corpus-write rung is offered every tag, anyone else the ones they can see.
+- **Cost.** `list` reads every visible tag, one grouped statement per leaf, then sorts and pages in memory. That suits a personal or team vocabulary of thousands of tags; cache the answer for anonymous readers on a larger one.
+
+**Entry points:** `defineTags`, `TagsDefinition`, `TagOps`, `TaggedLeaf`, `tagKey`, and the `TagStore` and `TagBranch` seams ([seams.md](seams.md#tagstoree-r-and-tagbranche-r-the-tag-tables)). Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).

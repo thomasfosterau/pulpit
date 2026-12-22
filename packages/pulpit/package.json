@@ -65,9 +65,11 @@
     "./Comments": "./src/Comments.ts",
     "./Purge": "./src/Purge.ts",
     "./Erasure": "./src/Erasure.ts",
+    "./Export": "./src/Export.ts",
     "./Search": "./src/Search.ts",
     "./Budgets": "./src/Budgets.ts",
     "./Reactions": "./src/Reactions.ts",
+    "./Tags": "./src/Tags.ts",
     "./Social": "./src/Social.ts",
     "./Audience": "./src/Audience.ts",
     "./Discovery": "./src/Discovery.ts",
@@ -204,6 +206,10 @@
         "types": "./dist/Erasure.d.ts",
         "default": "./dist/Erasure.js"
       },
+      "./Export": {
+        "types": "./dist/Export.d.ts",
+        "default": "./dist/Export.js"
+      },
       "./Search": {
         "types": "./dist/Search.d.ts",
         "default": "./dist/Search.js"
@@ -215,6 +221,10 @@
       "./Reactions": {
         "types": "./dist/Reactions.d.ts",
         "default": "./dist/Reactions.js"
+      },
+      "./Tags": {
+        "types": "./dist/Tags.d.ts",
+        "default": "./dist/Tags.js"
       },
       "./Social": {
         "types": "./dist/Social.d.ts",

@@ -48,6 +48,7 @@
     "./Proposals": "./src/Proposals.ts",
     "./Publication": "./src/Publication.ts",
     "./Reactions": "./src/Reactions.ts",
+    "./Tags": "./src/Tags.ts",
     "./Reports": "./src/Reports.ts",
     "./Memberships": "./src/Memberships.ts",
     "./Paths": "./src/Paths.ts",
@@ -112,6 +113,10 @@
       "./Reactions": {
         "types": "./dist/Reactions.d.ts",
         "default": "./dist/Reactions.js"
+      },
+      "./Tags": {
+        "types": "./dist/Tags.d.ts",
+        "default": "./dist/Tags.js"
       },
       "./Reports": {
         "types": "./dist/Reports.d.ts",

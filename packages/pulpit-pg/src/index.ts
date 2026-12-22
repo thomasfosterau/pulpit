@@ -21,7 +21,8 @@
  * `ExternalIdStore` over an external-identifier table (`ExternalIds`,
  * `./ExternalIds`), the `CollectionStore` over one membership table per
  * ordered family (`Collections`, `./Collections`), the `ReactionStore`
- * over a reaction table (`Reactions`, `./Reactions`), the `ReportStore`
+ * over a reaction table (`Reactions`, `./Reactions`), the `TagStore` and
+ * `TagBranch` over the tag tables (`Tags`, `./Tags`), the `ReportStore`
  * over a member report table (`Reports`, `./Reports`), the `WriteCountStore`
  * over a family's own rows (`Budgets`, `./Budgets`), the
  * `SocialStore` over a relationship table (`Social`, `./Social`), the
@@ -62,6 +63,7 @@ export * as Collections from "./Collections.ts";
 
 /** The kernel's `ReactionStore`: one account's reaction to one node per row. */
 export * as Reactions from "./Reactions.ts";
+export * as Tags from "./Tags.ts";
 
 /** The kernel's `ReportStore`: member reports against a tree's nodes, the moderation queue. */
 export * as Reports from "./Reports.ts";
