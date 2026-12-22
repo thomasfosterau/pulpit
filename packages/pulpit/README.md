@@ -7,10 +7,10 @@ The kernel of a general-purpose Effect headless CMS: versioned content of any sh
 ## Install
 
 ```bash
-pnpm add @thomasfosterau/pulpit effect @thomasfosterau/effect-jsonapi @thomasfosterau/effect-auth @thomasfosterau/effect-l10n
+pnpm add @thomasfosterau/pulpit effect @thomasfosterau/effect-jsonapi @thomasfosterau/effect-auth @thomasfosterau/effect-domain @thomasfosterau/effect-l10n
 ```
 
-`effect` (`^4.2.0`), `@thomasfosterau/effect-jsonapi` (`>=0.20.0`), `@thomasfosterau/effect-auth` (`>=0.3.0`) and `@thomasfosterau/effect-l10n` (`>=0.1.1`) are required peer dependencies. Node.js 22 or newer is required.
+`effect` (`^4.2.0`), `@thomasfosterau/effect-jsonapi` (`>=0.20.0`), `@thomasfosterau/effect-auth` (`>=0.3.0`), `@thomasfosterau/effect-domain` (`^0.2.0`) and `@thomasfosterau/effect-l10n` (`>=0.1.1`) are required peer dependencies. Node.js 22 or newer is required.
 
 ## Example
 
@@ -42,7 +42,7 @@ Every module is a namespace on the root export (`import { Content, Registry } fr
 
 | Subpath | Contents |
 | --- | --- |
-| `.` | Every module below as a namespace (`Content`, `Editorial`, `Registry`, `VersionChain`, `Filter`, `Subtype`, `Publication`, `Documents`, `Edges`, `Proposals`, `Blobs`, `Paths`, `Pages`, `Moderation`, `WorkingCopy`, `Comments`, `Purge`, `Search`, `Budgets`, `Reactions`, `Cache`, `Collections`, `Links`, `Social`, `Discovery`, `ReferenceImport`, `Notifications`). |
+| `.` | Every module below as a namespace (`Content`, `Editorial`, `Registry`, `VersionChain`, `Leaf`, `Filter`, `Subtype`, `Publication`, `Documents`, `Edges`, `Proposals`, `Blobs`, `Paths`, `Pages`, `Moderation`, `WorkingCopy`, `Comments`, `Purge`, `Search`, `Budgets`, `Reactions`, `Cache`, `Collections`, `Links`, `Social`, `Discovery`, `ReferenceImport`, `Notifications`). |
 | **Content model** |  |
 | [`./Content`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/content-model.md#content) | The Content-axis field spreads (`visibility`, `draft`, timestamps, the tombstone), `ownerRef`, the base `content` resource. |
 | [`./Editorial`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/content-model.md#editorial) | Per-leaf status, confidence and importance vocabularies, their versioned resource fields and validation, and their Discovery metadata projection. |
@@ -52,6 +52,7 @@ Every module is a namespace on the root export (`import { Content, Registry } fr
 | [`./Subtype`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/read-model.md#subtype) | `LeafAccess`, the read scope and viewer predicates, the write gates, `defineSubtype`, `subtypeHandlers`, and the lifecycle hook seam (before / after every write). |
 | **History and review** |  |
 | [`./VersionChain`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/history-and-review.md#version-chain) | The append-only node/version chain: the operation-level `VersionChain` port, the before-append hook layer over it (`defineVersionChain`), raw newest-first version enumeration with change notes and derived dates, and the field-level version compare (`diffStates`, `compare`). |
+| [`./Leaf`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/history-and-review.md#leaf) | A leaf as an effect-domain `Type`: the create, edit, archive and restore commands on the application's aggregate, and its `VersionChain` over any effect-domain backend. |
 | [`./WorkingCopy`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/history-and-review.md#working-copy) | An editor's autosave buffer outside the version chain (`WorkingCopyStore`), committed as one ordinary version (`defineWorkingCopy`). |
 | [`./Proposals`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/history-and-review.md#proposals) | `defineProposals`, suggested edits over a `ProposalStore` seam: a contributor's patch against a base version, its two-tier stale / conflict classification, and accept (through the target's own update, recording `proposedBy`), reject and withdraw. |
 | [`./Moderation`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/history-and-review.md#moderation) | The moderation workflow: the transition rules as a before hook, the decision, the review-queue filter, threshold grading and member reports over a `ReportStore` seam. |

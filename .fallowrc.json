@@ -5,6 +5,7 @@
     "packages/pulpit/src/Content.ts",
     "packages/pulpit/src/Registry.ts",
     "packages/pulpit/src/VersionChain.ts",
+    "packages/pulpit/src/Leaf.ts",
     "packages/pulpit/src/Subtype.ts",
     "packages/pulpit/src/Publication.ts",
     "packages/pulpit/src/Cache.ts",

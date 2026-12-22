@@ -34,6 +34,13 @@ export * as Registry from "./Registry.ts";
  */
 export * as VersionChain from "./VersionChain.ts";
 
+/**
+ * A leaf as an effect-domain type: the commands it accepts on the
+ * application's aggregate (`make`), and its version chain over that
+ * aggregate's repository and history (`chain`).
+ */
+export * as Leaf from "./Leaf.ts";
+
 /** The list-filter vocabulary the read predicates render into, and its in-memory evaluator. */
 export * as Filter from "./Filter.ts";
 

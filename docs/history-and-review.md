@@ -1,6 +1,6 @@
 # History and review
 
-The append-only version chain and its compare (`./VersionChain`), an editor's autosave buffer (`./WorkingCopy`), suggested edits (`./Proposals`) and the moderation workflow (`./Moderation`).
+The append-only version chain and its compare (`./VersionChain`), leaves declared as effect-domain types (`./Leaf`), an editor's autosave buffer (`./WorkingCopy`), suggested edits (`./Proposals`) and the moderation workflow (`./Moderation`).
 
 ## `./VersionChain`
 
@@ -35,6 +35,50 @@ These are the port's invariants, which every implementation holds and `./testing
 **Comparing versions.** `diffStates(from, to)` is the field-level change set between two states: one entry per column that is `added`, `removed` or `changed`, each with its `before` and `after` values. Unchanged columns are omitted, so equal states diff to `{}`. A `null` is a value, so a column cleared to `null` is `changed`, and only a column with no key is absent (`added` / `removed`). Values compare structurally with Effect's `Equal.equals`: JSON objects and arrays by content (ignoring key order), a `Date` by its instant, and a `bigint` by value. A content-addressed document is held as its hash (`documentRef`), so it compares by hash, and a textual diff of the document is the UI's job. `compare(id, from, to)` makes two `getVersion` reads and returns both snapshots with `changes: diffStates(from.state, to.state)`. It fails `VersionNotFound` for either version, checking `from` first. A tombstone is the version's `action`, never an attribute: a version compared with the tombstone after it has no changes, and `to.action === "delete"` says the node was deleted there. The chain's `compare`, like its `getVersion`, applies no gate; `./Subtype`'s `compare` is the gated one (see [`./Subtype`](read-model.md#subtype)).
 
 **Entry points:** `defineVersionChain`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
+
+## `./Leaf`
+
+A leaf declared as a `Type` of an [effect-domain](https://github.com/thomasfosterau/effect-domain) ontology, and its version chain over that library's repository and history.
+
+```ts
+import {
+  Aggregate,
+  Archive,
+  Audit,
+  FieldRole,
+  Ontology,
+  Type,
+} from "@thomasfosterau/effect-domain";
+import * as Schema from "effect/Schema";
+import * as Leaf from "@thomasfosterau/pulpit/Leaf";
+import { makeInMemoryLeafChain } from "@thomasfosterau/pulpit/testing";
+
+const Content = Type.make("content", {
+  fields: { title: Schema.NonEmptyString, ...Audit.fields, ...Archive.fields },
+});
+const Comment = Type.make("comments", {
+  supertypes: [Content],
+  fields: { body: Schema.String, target: FieldRole.writeOnce(Schema.String) },
+});
+const Contents = Aggregate.forRoot(Content, {
+  partition: Aggregate.partition(Ontology.make([Content, Comment]), { roots: [Content] }),
+  id: Schema.String,
+  events: [],
+});
+
+const comments = Leaf.make(Contents, Comment);
+const chain = makeInMemoryLeafChain(comments); // or Leaf.chain(comments, { log }) over a real backend
+```
+
+**The type is the leaf's columns.** The chain's `state` is the type's fields as they encode, less the ones effect-domain manages (the audit and archive stamps). A `writeOnce` field is a permanent column, given to `create` as `stable`. A write the type does not accept (an undeclared column, a value its schema rejects, a changed permanent column) fails `InvalidContent` and writes nothing, and a past version the type no longer accepts can't be restored: `restoreVersion` fails `VersionNotFound`.
+
+**Each write is one command.** `create` is `Create`, `update` is `Edit`, `delete` is effect-domain's `Archive`, and a restore is `RestoreEdit`, which restores and edits in one version. A tombstone is an archived instance, recorded as a `delete`. Make each leaf of an aggregate from the same base: they share its repository, and a node of one reads as missing to another's chain.
+
+**What the backend adds.** effect-domain reads one instance's history at a time and never deletes, so `chain` takes a `Log` for the cross-node `versions` and for `purge`. Every operation is one transaction, and joins the caller's when one is open.
+
+A leaf made here has no locale level yet; writing one fails `InvalidContent`.
+
+**Entry points:** `make`, `chain`. `./testing`'s `makeInMemoryLeafChain` is a leaf's chain in memory.
 
 ## `./WorkingCopy`
 

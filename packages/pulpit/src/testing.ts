@@ -48,19 +48,31 @@
  * @since 0.1.0
  */
 
+import {
+  type Aggregate,
+  Errors,
+  Outbox,
+  type Repository,
+  Transaction,
+} from "@thomasfosterau/effect-domain";
+import * as DomainTesting from "@thomasfosterau/effect-domain/Testing";
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Eq from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import { columnLeaf } from "./internal/column-leaf.ts";
+import * as Leaf from "./Leaf.ts";
 import { sha256Hex, type BlobHead, type BlobStore } from "./Blobs.ts";
 import type { Contribution, ContributionReview, ContributionStore } from "./Contributions.ts";
 import type { BudgetCounter, BudgetRequest, WriteCountStore } from "./Budgets.ts";
@@ -135,31 +147,22 @@ import type {
   ResourceCacheSeam,
 } from "./Subtype.ts";
 import {
-  applyLocalePatch,
-  applyPatch,
-  BrokenChain,
   localesOf,
   MAX_HISTORY_LIMIT,
-  NodeAlreadyExists,
   NodeNotFound,
   StaleVersion,
   VersionConflict,
   VersionNotFound,
-  type ChainPatch,
   type ChainState,
   type ColumnValue,
-  type LocalePatch,
   type LocaleStates,
   type Precondition,
-  type UpdateInput,
-  type VersionAction,
   type VersionChange,
   type VersionChangesRequest,
   type VersionChain,
   type VersionChainEntry,
   type VersionCursor,
   type VersionRow,
-  type VersionSnapshot,
 } from "./VersionChain.ts";
 
 // ── The clock and the follower set ────────────────────────────────────
@@ -343,7 +346,7 @@ export const makeInMemoryFollowers = (
  *
  * @since 0.2.0
  */
-export interface InMemoryVersionChain extends VersionChain<never, never> {
+export interface InMemoryVersionChain<out E = never> extends VersionChain<E, never> {
   /** The leaf's wire type, which every error the chain raises names. */
   readonly type: string;
   /** Every row ever appended, in append order — what the append-only assertions read. */
@@ -353,20 +356,6 @@ export interface InMemoryVersionChain extends VersionChain<never, never> {
   /** Simulate a concurrent writer: the next append for `id` finds its version taken. */
   readonly raceNextAppend: (id: string) => void;
 }
-
-/** What a write stores: the shared state and, when it carries any locale, the locale level. */
-type Written = Pick<VersionSnapshot, "state" | "locales">;
-
-/** The state a write stores: `patch` over `base`, and the locale patch over its locale level. */
-const nextContent = (
-  base: Pick<VersionSnapshot, "state" | "locales">,
-  patch: ChainPatch,
-  locales: LocalePatch,
-): Written => {
-  const state = applyPatch(base.state, patch);
-  const level = applyLocalePatch(localesOf(base), locales);
-  return R.isEmptyRecord(level) ? { state } : { state, locales: level };
-};
 
 const versionKey = (id: string, version: bigint) => `${id}@${version}`;
 
@@ -423,13 +412,11 @@ const afterVersion = (row: VersionRow, cursor: VersionCursor): boolean => {
 };
 
 /**
- * An in-memory {@link VersionChain} for leaf `type`: the port's
- * contract (docs/seams.md → `VersionChain`) over an append log, holding
- * every invariant `./VersionChain`'s module doc states, as
- * `versionChainConformance` checks. The log's `(id, version)` pair is
- * unique, as the database tables' primary key is: an append at a taken pair
- * fails `VersionConflict`, which is what makes the expected-version check
- * atomic. An id it is not given is minted sequentially, UUID-shaped.
+ * An in-memory {@link VersionChain} for leaf `type`: `./Leaf`'s chain over an
+ * effect-domain aggregate whose state is any set of columns, on
+ * effect-domain's own in-memory backend, holding every invariant
+ * `./VersionChain`'s module doc states, as `versionChainConformance` checks.
+ * An id it is not given is minted sequentially, UUID-shaped.
  *
  * `dropState` simulates a partial chain (a level with no row at a version),
  * which a real database reaches through a missing leaf row, and
@@ -439,10 +426,50 @@ const afterVersion = (row: VersionRow, cursor: VersionCursor): boolean => {
  * @since 0.2.0
  */
 export const makeInMemoryVersionChain = (type: string): InMemoryVersionChain => {
+  const chain = makeInMemoryLeafChain(columnLeaf(type));
+  return {
+    ...chain,
+    create: (input) => refusing(chain.create(input)),
+    update: (input) => refusing(chain.update(input)),
+    restore: (input) => refusing(chain.restore(input)),
+    delete: (id, actorId, precondition) => refusing(chain.delete(id, actorId, precondition)),
+    restoreVersion: (id, version, actorId, precondition) =>
+      refusing(chain.restoreVersion(id, version, actorId, precondition)),
+    getVersion: (id, version) => refusing(chain.getVersion(id, version)),
+    history: (id, limit) => refusing(chain.history(id, limit)),
+    head: (id) => refusing(chain.head(id)),
+    versions: (request) => refusing(chain.versions(request)),
+    purge: (id) => refusing(chain.purge(id)),
+  };
+};
+
+/** A leaf of any columns rejects none, so its `InvalidContent` is a defect. */
+const refusing = <A, E>(effect: Effect.Effect<A, E | Leaf.InvalidContent>) =>
+  Effect.catchIf(effect, Schema.is(Leaf.InvalidContent), Effect.die);
+
+/**
+ * An in-memory chain of a leaf the application declared with `Leaf.make`,
+ * as {@link makeInMemoryVersionChain} is of one it has not: the same backend
+ * and simulations, with the type's own rules enforced.
+ *
+ * @since 0.5.0
+ */
+export const makeInMemoryLeafChain = <
+  Name extends string,
+  State,
+  Event extends Aggregate.Tagged,
+  C extends Aggregate.Tagged,
+  E,
+>(
+  leaf: Leaf.Leaf<Name, State, Event, C, E>,
+): InMemoryVersionChain<Exclude<Leaf.ChainFailure<E>, Errors.TransientFailure>> => {
+  const { aggregate, type } = leaf;
   let log: ReadonlyArray<VersionRow> = [];
   let dropped = HashSet.empty<string>();
   let raced = HashSet.empty<string>();
+  let purged = HashMap.empty<string, string>();
   let minted = 0;
+  let purgeCount = 0;
   const rowsOf = (id: string) => log.filter((row) => row.id === id);
 
   /** Whether the next append for `id` is raced, consuming the race. */
@@ -452,206 +479,154 @@ export const makeInMemoryVersionChain = (type: string): InMemoryVersionChain => 
     return wasRaced;
   };
 
-  const head = (id: string) => Effect.sync(() => Option.map(Arr.last(rowsOf(id)), entryOf));
+  /** The backend never deletes, so an id used again after a purge is stored under a new key. */
+  const keyOf = (id: string) => Option.getOrElse(HashMap.get(purged, id), () => id);
 
-  /** The full state at `(id, version)`, or none when it cannot be reconstructed. */
-  const snapshot = (id: string, version: bigint) =>
-    Effect.sync(() =>
-      HashSet.has(dropped, versionKey(id, version))
-        ? Option.none<VersionSnapshot>()
-        : Option.map(
-            Arr.findFirst(rowsOf(id), (candidate) => candidate.version === version),
-            (row): VersionSnapshot =>
-              row.locales === undefined
-                ? { ...entryOf(row), state: row.state }
-                : { ...entryOf(row), state: row.state, locales: row.locales },
-          ),
-    );
+  const unreadable = (id: string, version: bigint) =>
+    HashSet.has(dropped, versionKey(id, version))
+      ? Effect.fail(
+          new Errors.StoredStateInvalid({
+            aggregate: type,
+            id,
+            message: "The state was dropped",
+            cause: undefined,
+          }),
+        )
+      : Effect.void;
 
-  /** Append one row; a taken `(id, version)` (or a raced append) is `VersionConflict`. */
-  const append = (row: VersionRow) =>
-    Effect.suspend(() => {
-      if (takeRace(row.id) || rowsOf(row.id).some((taken) => taken.version === row.version)) {
-        return Effect.fail(new VersionConflict({ id: row.id, version: row.version }));
-      }
-      log = [...log, row];
-      return Effect.void;
+  const rowOf = (
+    { id, change }: Repository.Save<string, State>,
+    { state, locales, stable }: Leaf.Content,
+    version: bigint,
+  ): VersionRow => ({
+    id,
+    type,
+    version,
+    ...Leaf.changeOf(change),
+    state,
+    ...(!R.isEmptyRecord(locales) && { locales }),
+    ...(version === 0n && !R.isEmptyRecord(stable) && { stable }),
+    actorId: change.actor,
+    proposedBy: change.details.proposedBy,
+  });
+
+  // oxlint-disable-next-line effect/effect-run-in-body -- the fake is built synchronously, as a test makes one at module scope, and its backend's layers do no I/O
+  const services = Effect.runSync(
+    Effect.gen(function* () {
+      const backend = yield* DomainTesting.MemoryBackend;
+      const repository = yield* aggregate.Repository;
+      const history = yield* aggregate.History;
+      yield* backend.register(
+        Effect.sync(() => {
+          const saved = log;
+          return Effect.sync(() => {
+            log = saved;
+          });
+        }),
+      );
+      return Context.empty().pipe(
+        Context.add(Transaction.Transaction, yield* Transaction.Transaction),
+        Context.add(Outbox.Outbox, yield* Outbox.Outbox),
+        Context.add(aggregate.Repository, {
+          load: (id) =>
+            Effect.tap(
+              repository.load(keyOf(id)),
+              Option.match({
+                onNone: () => Effect.void,
+                onSome: ({ version }) => unreadable(id, version),
+              }),
+            ),
+          save: (write) =>
+            takeRace(write.id)
+              ? Effect.fail(new Errors.VersionConflict({ aggregate: type, id: write.id }))
+              : Effect.tap(repository.save({ ...write, id: keyOf(write.id) }), (version) =>
+                  Effect.sync(() => {
+                    log = [
+                      ...log,
+                      ...Arr.map(Arr.fromOption(leaf.contentOf(write.state)), (content) =>
+                        rowOf(write, content, version),
+                      ),
+                    ];
+                  }),
+                ),
+        }),
+        Context.add(aggregate.History, {
+          entries: (id, window) => history.entries(keyOf(id), window),
+          at: (id, version) =>
+            Effect.andThen(unreadable(id, version), history.at(keyOf(id), version)),
+        }),
+      );
+    }).pipe(
+      Effect.provide(
+        DomainTesting.repository(aggregate).pipe(Layer.provideMerge(DomainTesting.layer)),
+      ),
+    ),
+  );
+
+  const versions = (request: VersionChangesRequest) =>
+    Effect.sync(() => {
+      const limit = Number.isFinite(request.limit)
+        ? Math.max(1, Math.min(Math.trunc(request.limit), MAX_HISTORY_LIMIT))
+        : MAX_HISTORY_LIMIT;
+      const matching = Arr.sort(
+        Arr.filter(
+          log,
+          (row) =>
+            (request.id === undefined || row.id === request.id) &&
+            (request.version === undefined || row.version === request.version) &&
+            (request.excludeMinor !== true || !row.minor) &&
+            (request.after === undefined || afterVersion(row, request.after)),
+        ),
+        compareVersions,
+      );
+      const page = matching.slice(0, limit + 1);
+      return {
+        rows: page.slice(0, limit).map((row) => changeOf(row, rowsOf(row.id))),
+        more: Arr.length(page) > limit,
+      };
     });
 
-  /** The head and its full state. A head without a state is a broken chain: a defect. */
-  const current = Effect.fnUntraced(function* (id: string) {
-    const entry = yield* head(id);
-    if (Option.isNone(entry)) return Option.none<VersionSnapshot>();
-    const state = yield* snapshot(id, entry.value.version);
-    if (Option.isNone(state)) {
-      return yield* Effect.die(new BrokenChain({ type, id, version: entry.value.version }));
-    }
-    return state;
-  });
-
-  /**
-   * Append at `previous + 1`, after checking the precondition against that
-   * same `previous`: the check and the append's version come from one read,
-   * so a writer that lands in between takes `previous + 1` first and this
-   * append fails the log's key.
-   */
-  const appendNext = Effect.fnUntraced(function* (
-    id: string,
-    previous: VersionChainEntry,
-    action: VersionAction,
-    content: Written,
-    actorId: Option.Option<string>,
-    precondition: Precondition,
-    proposedBy: Option.Option<string> = Option.none(),
-  ) {
-    const expected = precondition.expectedVersion;
-    if (expected !== undefined && expected !== previous.version) {
-      return yield* new StaleVersion({ type, id, expected, current: previous.version });
-    }
-    const version = previous.version + 1n;
-    const timestamp = yield* nowDate;
-    yield* append({
-      id,
-      type,
-      version,
-      action,
-      timestamp,
-      ...content,
-      actorId,
-      proposedBy,
-      changeNote: Option.fromUndefinedOr(precondition.changeNote),
-      minor: precondition.minor ?? false,
+  const purge = (id: string) =>
+    Effect.sync(() => {
+      if (Arr.isReadonlyArrayEmpty(rowsOf(id))) return;
+      log = log.filter((row) => row.id !== id);
+      purged = HashMap.set(
+        purged,
+        id,
+        `ffffffff-ffff-4fff-8fff-${String((purgeCount += 1)).padStart(12, "0")}`,
+      );
     });
-    return { id, version };
+
+  const chain = Leaf.chain(leaf, {
+    log: { versions, purge },
+    mint: Effect.sync(() => {
+      minted += 1;
+      return `00000000-0000-4000-8000-${String(minted).padStart(12, "0")}`;
+    }),
   });
 
-  const merge = Effect.fnUntraced(function* (input: UpdateInput, allowDeleted: boolean) {
-    const prior = yield* current(input.id);
-    if (Option.isNone(prior) || (prior.value.action === "delete" && !allowDeleted)) {
-      return yield* new NodeNotFound({ type, id: input.id });
-    }
-    return yield* appendNext(
-      input.id,
-      prior.value,
-      "update",
-      nextContent(prior.value, input.patch, input.locales ?? {}),
-      input.actorId,
-      input,
-      input.proposedBy,
+  /** An operation over this chain's own backend, which is never transiently unavailable. */
+  const run = <A, E2>(
+    effect: Effect.Effect<A, E2 | Errors.TransientFailure, Leaf.ChainServices<Name>>,
+  ) =>
+    effect.pipe(
+      Effect.catchIf(Schema.is(Errors.TransientFailure), Effect.die),
+      Effect.provideContext(services),
     );
-  });
 
   return {
     type,
-    create: (input) =>
-      Effect.gen(function* () {
-        const id = Option.isSome(input.id)
-          ? input.id.value
-          : yield* Effect.sync(() => {
-              minted += 1;
-              return `00000000-0000-4000-8000-${String(minted).padStart(12, "0")}`;
-            });
-        if (Option.isSome(yield* head(id))) return yield* new NodeAlreadyExists({ type, id });
-        const timestamp = yield* nowDate;
-        yield* append({
-          id,
-          type,
-          version: 0n,
-          action: "create",
-          timestamp,
-          ...nextContent({ state: {} }, input.state, input.locales ?? {}),
-          ...(input.stable === undefined ? undefined : { stable: input.stable }),
-          actorId: input.actorId,
-          proposedBy: Option.none(),
-          changeNote: Option.fromUndefinedOr(input.changeNote),
-          minor: input.minor ?? false,
-        }).pipe(
-          // A racing create that took the id between the check above and
-          // this append surfaces as the version-0 collision.
-          Effect.mapError((error) =>
-            error.version === 0n ? new NodeAlreadyExists({ type, id }) : error,
-          ),
-        );
-        return { id, version: 0n };
-      }),
-    update: (input) => merge(input, false),
-    restore: (input) => merge(input, true),
-    delete: (id, actorId, precondition = {}) =>
-      Effect.gen(function* () {
-        const prior = yield* current(id);
-        if (Option.isNone(prior)) return yield* new NodeNotFound({ type, id });
-        if (prior.value.action === "delete") {
-          return { id, version: prior.value.version, alreadyDeleted: true };
-        }
-        const written = yield* appendNext(
-          id,
-          prior.value,
-          "delete",
-          nextContent(prior.value, {}, {}),
-          actorId,
-          precondition,
-        );
-        return { ...written, alreadyDeleted: false };
-      }),
-    restoreVersion: (id, version, actorId, precondition = {}) =>
-      Effect.gen(function* () {
-        // Read the whole historical state FIRST, so an unreconstructable
-        // version fails before the chain is touched at all.
-        const restored = yield* snapshot(id, version);
-        if (Option.isNone(restored)) return yield* new VersionNotFound({ type, id, version });
-        const entry = yield* head(id);
-        if (Option.isNone(entry)) return yield* new VersionNotFound({ type, id, version });
-        // `update`, not a fourth action: a restore is an ordinary edit whose
-        // content came from history; every locale is restored together with
-        // the shared columns, over nothing.
-        return yield* appendNext(
-          id,
-          entry.value,
-          "update",
-          nextContent({ state: {} }, restored.value.state, localesOf(restored.value)),
-          actorId,
-          precondition,
-        );
-      }),
-    getVersion: (id, version) =>
-      Effect.flatMap(snapshot(id, version), (found) =>
-        Effect.fromOption(found, () => new VersionNotFound({ type, id, version })),
-      ),
-    history: (id, limit = MAX_HISTORY_LIMIT) =>
-      Effect.suspend(() => {
-        const bounded = Math.max(1, Math.min(Math.trunc(limit), MAX_HISTORY_LIMIT));
-        return Arr.match(rowsOf(id).slice(0, bounded).map(entryOf), {
-          onEmpty: () => Effect.fail(new NodeNotFound({ type, id })),
-          onNonEmpty: (entries) => Effect.succeed<ReadonlyArray<VersionChainEntry>>(entries),
-        });
-      }),
-    head,
-    versions: (request: VersionChangesRequest) =>
-      Effect.sync(() => {
-        const limit = Number.isFinite(request.limit)
-          ? Math.max(1, Math.min(Math.trunc(request.limit), MAX_HISTORY_LIMIT))
-          : MAX_HISTORY_LIMIT;
-        const matching = Arr.sort(
-          Arr.filter(
-            log,
-            (row) =>
-              (request.id === undefined || row.id === request.id) &&
-              (request.version === undefined || row.version === request.version) &&
-              (request.excludeMinor !== true || !row.minor) &&
-              (request.after === undefined || afterVersion(row, request.after)),
-          ),
-          compareVersions,
-        );
-        const page = matching.slice(0, limit + 1);
-        return {
-          rows: page.slice(0, limit).map((row) => changeOf(row, rowsOf(row.id))),
-          more: Arr.length(page) > limit,
-        };
-      }),
-    purge: (id) =>
-      Effect.sync(() => {
-        log = log.filter((row) => row.id !== id);
-      }),
+    create: (input) => run(chain.create(input)),
+    update: (input) => run(chain.update(input)),
+    restore: (input) => run(chain.restore(input)),
+    delete: (id, actorId, precondition) => run(chain.delete(id, actorId, precondition)),
+    restoreVersion: (id, version, actorId, precondition) =>
+      run(chain.restoreVersion(id, version, actorId, precondition)),
+    getVersion: (id, version) => run(chain.getVersion(id, version)),
+    history: (id, limit) => run(chain.history(id, limit)),
+    head: (id) => run(chain.head(id)),
+    versions,
+    purge,
     rows: () => log,
     dropState: (id, version) => {
       dropped = HashSet.add(dropped, versionKey(id, version));

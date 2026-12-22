@@ -59,7 +59,8 @@
  * the discipline over the tables; in the kernel's tests it is
  * `./testing`'s `makeInMemoryVersionChain`, and `./testing`'s
  * `versionChainConformance` is the suite both must pass, so they cannot
- * drift. This module keeps what is the kernel's: the vocabulary, the tagged
+ * drift. `./Leaf`'s `chain` is one over any effect-domain backend, for a leaf
+ * declared as a type. This module keeps what is the kernel's: the vocabulary, the tagged
  * errors, the tri-state patch and the field-level compare, and
  * {@link defineVersionChain}, which runs a leaf's before-append hooks
  * (`./Subtype`'s lifecycle hooks) over the port. Authorisation is not this
@@ -388,8 +389,8 @@ export class BrokenChain extends Schema.TaggedError<
  * One leaf's version chain: the operation-level port the kernel writes and
  * reads every node of that leaf through. `E` is the
  * implementation's own failure (a SQL store's query error); `R` its
- * requirements (a SQL store's database client — no operation opens a
- * transaction itself: the boundary belongs to the caller).
+ * requirements (a SQL store's database client). An operation commits on its
+ * own or joins the caller's transaction, whose boundary is the caller's.
  *
  * The operations and their error channels are effect-orm-domain `VersionChain`'s
  * `LeafChain` (`create`, `update`, `restore`, `delete`, `restoreVersion`,

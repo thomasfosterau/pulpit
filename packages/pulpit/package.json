@@ -39,6 +39,7 @@
     "./Editorial": "./src/Editorial.ts",
     "./Registry": "./src/Registry.ts",
     "./VersionChain": "./src/VersionChain.ts",
+    "./Leaf": "./src/Leaf.ts",
     "./Filter": "./src/Filter.ts",
     "./Subtype": "./src/Subtype.ts",
     "./Publication": "./src/Publication.ts",
@@ -91,6 +92,10 @@
       "./VersionChain": {
         "types": "./dist/VersionChain.d.ts",
         "default": "./dist/VersionChain.js"
+      },
+      "./Leaf": {
+        "types": "./dist/Leaf.d.ts",
+        "default": "./dist/Leaf.js"
       },
       "./Filter": {
         "types": "./dist/Filter.d.ts",
@@ -220,6 +225,7 @@
     "@effect/language-service": "catalog:",
     "@effect/vitest": "catalog:",
     "@thomasfosterau/effect-auth": "catalog:",
+    "@thomasfosterau/effect-domain": "catalog:",
     "@thomasfosterau/effect-jsonapi": "catalog:",
     "@thomasfosterau/effect-l10n": "catalog:",
     "@types/node": "catalog:",
@@ -229,6 +235,7 @@
   },
   "peerDependencies": {
     "@thomasfosterau/effect-auth": "catalog:peers",
+    "@thomasfosterau/effect-domain": "catalog:peers",
     "@thomasfosterau/effect-jsonapi": "catalog:peers",
     "@thomasfosterau/effect-l10n": "catalog:peers",
     "effect": "catalog:peers"
