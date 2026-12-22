@@ -96,6 +96,14 @@ import {
   makeReactionTable,
   type ReactionTable,
 } from "@thomasfosterau/pulpit-pg/Reactions";
+import type { TagBranch, TagStore } from "@thomasfosterau/pulpit/Tags";
+import {
+  makeTagBranch,
+  makeTagStore,
+  makeTagTables,
+  type PgTagStore,
+  type TagTables,
+} from "@thomasfosterau/pulpit-pg/Tags";
 import type { ReportStore } from "@thomasfosterau/pulpit/Moderation";
 import {
   makeReportStore,
@@ -167,6 +175,7 @@ export type _Root = Assert<
     | "Erasure"
     | "Collections"
     | "Reactions"
+    | "Tags"
     | "Reports"
     | "Budgets"
     | "Memberships"
@@ -316,6 +325,7 @@ export type _PublishGated = Assert<
       readonly live: LiveView<LeafRow, StoreError, Db>;
       readonly leaves: LeafStore<LeafRow, StoreError, Db>;
       readonly searchBranch: (options: SearchBranchOptions) => SearchBranch<StoreError, Db>;
+      readonly tagBranch: (tables: TagTables) => TagBranch<StoreError, Db>;
     }
   >
 >;
@@ -467,6 +477,23 @@ const reactionStore = makeReactionStore({ table: reactionTable, client: Db });
 
 export type _ReactionTable = Assert<Equals<typeof reactionTable, ReactionTable>>;
 export type _ReactionStore = Assert<Equals<typeof reactionStore, ReactionStore<StoreError, Db>>>;
+
+// ── ./tags ───────────────────────────────────────────────────────────────
+
+const tagTables = makeTagTables({ schema, identity: tables.root.identity }).tables;
+const tagStore = makeTagStore({ tables: tagTables, client: Db });
+const tagBranch = makeTagBranch({
+  name: "posts",
+  view: treeViews.leaves.post,
+  owners,
+  tables: tagTables,
+  client: Db,
+});
+
+export type _TagTables = Assert<Equals<typeof tagTables, TagTables>>;
+export type _TagStore = Assert<Equals<typeof tagStore, PgTagStore<Db>>>;
+export type _TagStoreSeam = Assert<Satisfies<typeof tagStore, TagStore<StoreError, Db>>>;
+export type _TagBranch = Assert<Equals<typeof tagBranch, TagBranch<StoreError, Db>>>;
 
 // ── ./reports ────────────────────────────────────────────────────────────
 

@@ -332,6 +332,18 @@ Filled by the application over its own search views and embedding tables; no lib
 
 Filled by the application over its own reaction table (gardeneria's `social.reactions`): `node_id` (a foreign key to `core.node`, `ON DELETE CASCADE`), `account_id` (`ON DELETE CASCADE`), `kind` (`text`), `reacted_at` (`timestamptz NOT NULL DEFAULT now()`), with primary key `(node_id, account_id)` and an index on `(account_id, reacted_at DESC)`. `upsert` is `INSERT … ON CONFLICT (node_id, account_id) DO UPDATE SET kind = EXCLUDED.kind, reacted_at = EXCLUDED.reacted_at` returning the replaced kind (read in the same statement through a CTE); `delete` is `DELETE … RETURNING`; `tally(nodeIds)` is one `SELECT node_id, kind, count(*) … WHERE node_id = ANY($ids) GROUP BY node_id, kind`; `byAccount` is `WHERE account_id = $id ORDER BY reacted_at DESC, node_id LIMIT … OFFSET …`; `eraseAccount(accountId, limit)` deletes at most `limit` of the account's rows (`DELETE … WHERE (node_id, account_id) IN (SELECT … WHERE account_id = $id LIMIT $limit)`) and returns how many. It applies no policy and never opens a transaction.
 
+## `TagStore<E, R>` and `TagBranch<E, R>`: the tag tables
+
+Filled by the application over three tables of its own, or by `@thomasfosterau/pulpit-pg`'s `./Tags`: the tags (`id`, a unique `key`, `name`), the aliases (`key` as the primary key, `tag_id`) and the taggings (primary key `(node_id, tag_id)`, indexed on `tag_id`). Every reference is `ON DELETE CASCADE`. A key is a tag's or an alias's, never both. Every write runs in the caller's transaction.
+
+- `byKey(key)` answers the tag with that key, or the one it is an alias of. `ensure(names)` answers the same for each name, in order, and inserts the rest `ON CONFLICT (key) DO NOTHING`, reading back a row a concurrent writer inserted. A tag that exists keeps its stored name.
+- `replace(nodeId, tagIds)` leaves exactly those taggings and skips an id that names no tag. `ofNodes(ids)` is one read, by key within a node. `list` is one page of tags whose key starts with a literal prefix, in code point order (`COLLATE "C"`).
+- `rename(tag)` answers `taken`, writing nothing, when the new key is another tag's or an alias of one. Otherwise the old key becomes an alias, and an alias of the tag's own with the new key is dropped.
+- `merge(from, into)` copies `from`'s taggings that `into` lacks, repoints its aliases, deletes it, and leaves its key as an alias of `into`. It answers false, writing nothing, when either is missing or they are the same.
+- `tagged(tagId)` is a `ListFilter` over a relation named for the taggings, which the leaf's store must be given.
+
+A `TagBranch`'s `count({ scope, headFor, tagId, prefix })` is one grouped statement per leaf. It must render `scope` into the same statement that counts (`TAG-001`), over the rows a [`SearchBranch`](#searchbranche-r-and-embeddingstoree-r-search-and-embeddings) matches for `headFor`.
+
 ## `VersionedKv<E, R>`: the cache's key-value store
 
 Filled by the application, for `./Cache`'s `makeResourceCache`. Each entry is `{ version, value }`, where `value` is the resource's JSON encoding or none for an eviction, and `version` is the rank the cache orders by (`2·version`, plus one for an eviction); the store compares it as a plain number.
@@ -461,6 +473,8 @@ deepStrictEqual(Effect.runSync(program).name, "Ferns");
 | `scopeCheckedBranch(branch, { rows, now })` | Wraps any branch; fails `SearchScopeLeak` on a hit whose row the scope doesn't admit or `rows` lacks. |  |
 | `makeInMemoryEmbeddingStore()`, `InMemoryEmbeddingStore` | [`EmbeddingStore`](#searchbranche-r-and-embeddingstoree-r-search-and-embeddings), a queue in insertion order (idempotent `enqueue`; a hash with a vector is never queued again), then the hashes whose vector is from another model. | `queued()`, `vectors()`, `models()`, `seed(hash, vector, model)`. |
 | `makeInMemoryReactionStore()`, `InMemoryReactionStore` | [`ReactionStore`](#reactionstoree-r-the-reaction-table), keyed `(nodeId, accountId)`: `upsert` replaces, `tally` groups by node and kind, `byAccount` is newest first. | `rows()`. |
+| `makeInMemoryTagStore()`, `InMemoryTagStore` | [`TagStore`](#tagstoree-r-and-tagbranche-r-the-tag-tables), with unique keys, aliases, and taggings unique per node and tag. | `taggings()`; `relations`, for a leaf store its `tagged` filter narrows. |
+| `makeInMemoryTagBranch({ tags, rows, now, relations? })` | [`TagBranch`](#tagstoree-r-and-tagbranche-r-the-tag-tables), counting the taggings of the rows the scope admits. |  |
 | `makeInMemoryVersionedKv()`, `InMemoryVersionedKv` | [`VersionedKv`](#versionedkve-r-the-caches-key-value-store), comparing and writing in one step; an entry past its TTL reads as absent (the Effect `Clock`, so `TestClock` steers expiry). | `peek(key)`, `poke(key, entry)` (a corrupt value). |
 | `makeInMemoryCollectionStore()`, `InMemoryCollectionStore` | [`CollectionStore`](#collectionstoree-r-the-membership-table), each parent's entries replaced whole and read back by position, then member id. | `rows()`. |
 | `makeInMemorySocialStore()`, `InMemorySocialStore` | [`SocialStore`](#socialstoree-r-the-relationship-table), keyed `(kind, from, to)`; `followingOf` reads approved follows only and, with `silencedBy`, holds literal values. | `rows()`. |

@@ -31,6 +31,7 @@ import {
   Moderation,
   Search,
   Reactions,
+  Tags,
   Cache,
   Collections,
   Links,
@@ -311,6 +312,13 @@ import {
   type ReactionOps,
   type Tally,
 } from "@thomasfosterau/pulpit/Reactions";
+import {
+  defineTags,
+  type InvalidTags,
+  type Tag,
+  type TagOps,
+  type TagsDefinition,
+} from "@thomasfosterau/pulpit/Tags";
 import {
   type CacheEvictionFailed,
   makeResourceCache,
@@ -1541,6 +1549,23 @@ export type _ProposalSubmitBudget = Assert<
   WriteRejected extends Effect.Error<ReturnType<ProposalOps<StoreFailure, Transaction>["submit"]>>
     ? true
     : false
+>;
+
+// ── tags ────────────────────────────────────────────────────
+
+export type _TagsBarrel = Assert<Equals<typeof Tags.defineTags, typeof defineTags>>;
+export type _TagKinds = Assert<
+  Equals<keyof TagsDefinition<"posts" | "notes", never, never>["leaves"], "posts" | "notes">
+>;
+export type _SetTags = Assert<
+  Equals<
+    ReturnType<TagOps<"posts", StoreFailure, Transaction>["set"]>,
+    Effect.Effect<
+      ReadonlyArray<Tag>,
+      InvalidTags | Unauthorized | Forbidden | NodeNotFound | StoreFailure,
+      Transaction
+    >
+  >
 >;
 
 // ── reactions ───────────────────────────────────────────────

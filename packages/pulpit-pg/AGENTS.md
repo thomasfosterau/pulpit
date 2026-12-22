@@ -1,6 +1,6 @@
 # packages/pulpit-pg — `@thomasfosterau/pulpit-pg`
 
-The kernel's tree-bound seams over the tables and views `@thomasfosterau/effect-orm-domain`'s `VersionTree` derives from an application's tree, on PostgreSQL: the `VersionChain` port, leaf, publication, document, path, search, proposal, edge, embedding, external-id, collection, reaction, report, social, membership and erasure stores, and the `ListFilter` → SQL renderer. `src/internal/` holds the erased database client, the store-table group, the owner table, the node-id check and the shared row source.
+The kernel's tree-bound seams over the tables and views `@thomasfosterau/effect-orm-domain`'s `VersionTree` derives from an application's tree, on PostgreSQL: the `VersionChain` port, leaf, publication, document, path, search, proposal, edge, embedding, external-id, collection, reaction, tag, report, social, membership and erasure stores, and the `ListFilter` → SQL renderer. `src/internal/` holds the erased database client, the store-table group, the owner table, the node-id check and the shared row source.
 
 ## Boundary
 

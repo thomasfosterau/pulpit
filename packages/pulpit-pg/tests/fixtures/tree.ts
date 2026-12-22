@@ -23,6 +23,7 @@ import { makeMembershipTable } from "@thomasfosterau/pulpit-pg/Memberships";
 import { makePathTable } from "@thomasfosterau/pulpit-pg/Paths";
 import { makeProposalTable } from "@thomasfosterau/pulpit-pg/Proposals";
 import { makeReactionTable } from "@thomasfosterau/pulpit-pg/Reactions";
+import { makeTagTables } from "@thomasfosterau/pulpit-pg/Tags";
 import { makeReportTable } from "@thomasfosterau/pulpit-pg/Reports";
 import { makeRelationshipTable } from "@thomasfosterau/pulpit-pg/Social";
 import { tableRelation, type FilterRelations } from "@thomasfosterau/pulpit-pg/Filter";
@@ -153,6 +154,10 @@ const reactionsFamily = makeReactionTable({
 });
 export const reactions = reactionsFamily.table;
 
+/** The tag tables, over the identity table. */
+const tagsFamily = makeTagTables({ schema, identity: tables.root.identity });
+export const tagTables = tagsFamily.tables;
+
 /** The member report table, over the identity table. */
 const reportsFamily = makeReportTable({ schema, identity: tables.root.identity });
 export const reports = reportsFamily.table;
@@ -246,6 +251,7 @@ export const fixtureDatabase = Database.make(
   groups,
   membershipsFamily,
   reactionsFamily,
+  tagsFamily,
   reportsFamily,
   budgetWrites,
   embeddings.group,

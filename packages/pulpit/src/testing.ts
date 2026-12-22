@@ -95,8 +95,11 @@ import {
   type EndpointView,
 } from "./Edges.ts";
 import {
+  eq,
   evaluate,
+  isIn,
   LOCALE_COLUMN,
+  membersWhere,
   memberValues,
   type EvaluationContext,
   type FilterRow,
@@ -116,6 +119,7 @@ import {
   type SearchBranch,
 } from "./Search.ts";
 import type { ReactionRow, ReactionStore } from "./Reactions.ts";
+import type { Tag, TagBranch, TagStore } from "./Tags.ts";
 import type { KvEntry, ResourceCacheSeam, VersionedKv } from "./Cache.ts";
 import type { CollectionEntry, CollectionStore } from "./Collections.ts";
 import type {
@@ -3349,6 +3353,162 @@ export const makeInMemoryReactionStore = (): InMemoryReactionStore => {
     rows: () => rows,
   };
 };
+
+// ── Tags ─────────────────────────────────────────────────
+
+/**
+ * {@link makeInMemoryTagStore}'s fake: the seam, the relation its `tagged`
+ * filter reads and a test hook.
+ *
+ * @since 0.6.0
+ */
+export interface InMemoryTagStore extends TagStore<never, never> {
+  /** What {@link makeInMemoryLeafStore} takes as `relations` to answer `tagged`. */
+  readonly relations: NonNullable<EvaluationContext["relations"]>;
+  /** Every stored tagging. */
+  readonly taggings: () => ReadonlyArray<{ readonly nodeId: string; readonly tag: Tag }>;
+}
+
+const tagsByKey = (tags: ReadonlyArray<Tag>): ReadonlyArray<Tag> =>
+  Arr.sort(
+    tags,
+    Order.mapInput(byCodePoint, (tag: Tag) => tag.key),
+  );
+
+/**
+ * An in-memory {@link TagStore}: tags by id, aliases by key and taggings
+ * unique per node and tag, as the real tables are. Tag ids are UUIDs counted
+ * from one.
+ *
+ * @since 0.6.0
+ */
+export const makeInMemoryTagStore = (): InMemoryTagStore => {
+  let minted = 0;
+  let tags: ReadonlyArray<Tag> = [];
+  let aliases = HashMap.empty<string, string>();
+  let taggings: ReadonlyArray<{ readonly nodeId: string; readonly tagId: string }> = [];
+  const find = (id: string) => Arr.findFirst(tags, (tag) => tag.id === id);
+  const resolve = (key: string): Option.Option<Tag> =>
+    Option.orElse(
+      Arr.findFirst(tags, (tag) => tag.key === key),
+      () => Option.flatMap(HashMap.get(aliases, key), find),
+    );
+  const create = ({ key, name }: Pick<Tag, "key" | "name">): Tag => {
+    minted += 1;
+    const tag = { id: `00000000-0000-4000-a000-${String(minted).padStart(12, "0")}`, key, name };
+    tags = [...tags, tag];
+    return tag;
+  };
+  const drop = (id: string) => {
+    tags = Arr.filter(tags, (tag) => tag.id !== id);
+    taggings = Arr.filter(taggings, (tagging) => tagging.tagId !== id);
+    aliases = HashMap.filter(aliases, (tagId) => tagId !== id);
+  };
+  const joined = () =>
+    Arr.flatMap(tagsByKey(tags), (tag) =>
+      Arr.map(
+        Arr.filter(taggings, ({ tagId }) => tagId === tag.id),
+        ({ nodeId }) => ({ nodeId, tag }),
+      ),
+    );
+  return {
+    byKey: (key) => Effect.sync(() => resolve(key)),
+    byId: (id) => Effect.sync(() => find(id)),
+    ensure: (names) =>
+      Effect.sync(() =>
+        Arr.map(names, (name) => Option.getOrElse(resolve(name.key), () => create(name))),
+      ),
+    replace: (nodeId, tagIds) =>
+      Effect.sync(() => {
+        taggings = [
+          ...Arr.filter(taggings, (tagging) => tagging.nodeId !== nodeId),
+          ...Arr.map(
+            Arr.filter(Arr.dedupe(tagIds), (id) => Option.isSome(find(id))),
+            (tagId) => ({ nodeId, tagId }),
+          ),
+        ];
+      }),
+    ofNodes: (nodeIds) =>
+      Effect.sync(() => Arr.filter(joined(), ({ nodeId }) => Arr.contains(nodeIds, nodeId))),
+    list: ({ prefix, limit, offset }) =>
+      Effect.sync(() =>
+        tagsByKey(Arr.filter(tags, (tag) => tag.key.startsWith(prefix))).slice(
+          offset,
+          offset + limit,
+        ),
+      ),
+    rename: (next) =>
+      Effect.sync(() => {
+        const held = find(next.id);
+        if (Option.isNone(held)) return "missing" as const;
+        if (Option.exists(resolve(next.key), (tag) => tag.id !== next.id)) return "taken" as const;
+        tags = Arr.map(tags, (tag) => (tag.id === next.id ? next : tag));
+        aliases = HashMap.remove(HashMap.set(aliases, held.value.key, next.id), next.key);
+        return "renamed" as const;
+      }),
+    merge: (from, into) =>
+      Effect.sync(() => {
+        const source = find(from);
+        if (from === into || Option.isNone(source) || Option.isNone(find(into))) return false;
+        const carrying = Arr.filter(taggings, ({ tagId }) => tagId === into);
+        const moved = Arr.filter(
+          taggings,
+          ({ nodeId, tagId }) =>
+            tagId === from && !Arr.some(carrying, (tagging) => tagging.nodeId === nodeId),
+        );
+        taggings = [...taggings, ...Arr.map(moved, ({ nodeId }) => ({ nodeId, tagId: into }))];
+        aliases = HashMap.map(aliases, (tagId) => (tagId === from ? into : tagId));
+        drop(from);
+        aliases = HashMap.set(aliases, source.value.key, into);
+        return true;
+      }),
+    delete: (id) =>
+      Effect.sync(() => {
+        const existed = Option.isSome(find(id));
+        drop(id);
+        return existed;
+      }),
+    tagged: (tagId) => isIn("id", membersWhere("tagging", eq("tagId", tagId))),
+    relations: { tagging: { key: "nodeId", rows: () => taggings } },
+    taggings: joined,
+  };
+};
+
+/**
+ * An in-memory {@link TagBranch} over `rows`, the rows a leaf's list would
+ * read for the request's `headFor` (which an ungated leaf ignores): each
+ * tag's nodes among the rows the scope admits.
+ *
+ * @since 0.6.0
+ */
+export const makeInMemoryTagBranch = (options: {
+  readonly tags: Pick<InMemoryTagStore, "taggings">;
+  readonly rows: (headFor: ListFilter) => ReadonlyArray<FilterRow & { readonly id: string }>;
+  readonly now: Date;
+  readonly relations?: NonNullable<EvaluationContext["relations"]>;
+}): TagBranch<never, never> => ({
+  count: ({ scope, headFor, tagId, prefix }) =>
+    Effect.sync(() => {
+      const { now, relations = {} } = options;
+      const shown = HashSet.fromIterable(
+        Arr.map(
+          Arr.filter(options.rows(headFor), (row) => evaluate(scope, row, { now, relations })),
+          (row) => row.id,
+        ),
+      );
+      const counted = Arr.filter(
+        options.tags.taggings(),
+        ({ nodeId, tag }) =>
+          HashSet.has(shown, nodeId) &&
+          tag.key.startsWith(prefix) &&
+          Option.getOrElse(tagId, () => tag.id) === tag.id,
+      );
+      return Arr.map(R.values(Arr.groupBy(counted, ({ tag }) => tag.id)), (group) => ({
+        tag: Arr.headNonEmpty(group).tag,
+        count: group.length,
+      }));
+    }),
+});
 
 // ── The versioned KV ─────────────────────────────────────
 

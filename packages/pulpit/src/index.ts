@@ -193,6 +193,12 @@ export * as Budgets from "./Budgets.ts";
 export * as Reactions from "./Reactions.ts";
 
 /**
+ * Tags: free-form labels shared by nodes of any kind, with per-viewer counts,
+ * suggestions, renames and merges (`defineTags` over a `TagStore`).
+ */
+export * as Tags from "./Tags.ts";
+
+/**
  * The reference resource cache: the `ResourceCacheSeam`, with a
  * read-through `get`, over a minimal versioned key-value seam
  * (`makeResourceCache` over a `VersionedKv`).
