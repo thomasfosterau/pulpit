@@ -1,5 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
+  "supportEntry": ["alchemy.run.ts"],
   "entry": [
     "packages/pulpit/src/index.ts",
     "packages/pulpit/src/Content.ts",

@@ -31,3 +31,6 @@ dist/
 # Generated API documentation (`vp run -r docgen`). Regenerated; never committed.
 packages/*/docs/
 .vitest/
+
+# Alchemy's local cache (alchemy.run.ts).
+.alchemy/
