@@ -12,6 +12,7 @@
 import * as Encoded from "@thomasfosterau/effect-media/Encoded";
 import * as Image from "@thomasfosterau/effect-media/Image";
 import type { ImageBackend } from "@thomasfosterau/effect-media/ImageBackend";
+import { Limits } from "@thomasfosterau/effect-media/Limits";
 import { UnsupportedFormat } from "@thomasfosterau/effect-media/MediaError";
 import * as MediaType from "@thomasfosterau/effect-media/MediaType";
 import * as Transform from "@thomasfosterau/effect-media/Transform";
@@ -24,6 +25,10 @@ import {
 } from "@thomasfosterau/pulpit/Media";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { editPipeline, ImageEdits } from "./Edits.ts";
+
+const decodeEdits = Schema.decodeUnknownEffect(ImageEdits);
 
 /**
  * What {@link imageRenditions} reads and how it encodes.
@@ -54,7 +59,8 @@ export const imageSize = ({ bytes, mediaType }: RenditionImage): Option.Option<R
 
 /**
  * The kernel's `RenditionTransform` over effect-media: reads the original
- * from the blob store, turns it upright, scales it down to the width (an
+ * from the blob store, turns it upright, applies the use's `ImageEdits` and
+ * the crop to the policy's ratio, scales it down to the width (an
  * image already narrower keeps its size) and encodes it. The result holds
  * the rendition's bytes and media type, and none of the original's metadata.
  *
@@ -100,6 +106,8 @@ export const imageRenditions = <E, R>(
     contentHash,
     width,
     format,
+    ratio,
+    edits = {},
   }: Parameters<RenditionTransform<Encoded.EncodedImage, E, R>["render"]>[0]) {
     const target = Option.flatMap(MediaType.parse(format), MediaType.toImageFormat);
     if (Option.isNone(target)) {
@@ -111,11 +119,19 @@ export const imageRenditions = <E, R>(
     }
     const original = yield* options.blobs.get(blobKey(contentHash));
     if (Option.isNone(original)) return yield* new RenditionNotFound({ contentHash });
-    const rendition = yield* Image.process(
-      original.value,
-      [Transform.autoOrient(), Transform.resize({ width, withoutEnlargement: true })],
-      { ...encoding, format: target.value },
+    const { raster, orientation } = yield* Image.decode(original.value);
+    // Edits are fractions of the upright image, whose size only its header and orientation give.
+    const upright = yield* Effect.fromResult(
+      Transform.plan(raster, [Transform.autoOrient()], orientation, yield* Limits),
     );
+    // Written through `ImageEdits`, so a stored value that doesn't decode is a defect.
+    const pipeline = editPipeline(upright, yield* Effect.orDie(decodeEdits(edits)), ratio);
+    const edited = yield* Image.transform(
+      raster,
+      [Transform.autoOrient(), ...pipeline, Transform.resize({ width, withoutEnlargement: true })],
+      orientation,
+    );
+    const rendition = yield* Image.encode(edited, { ...encoding, format: target.value });
     return { rendition, size: imageSize(rendition) };
   });
 

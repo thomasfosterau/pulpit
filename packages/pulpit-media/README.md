@@ -56,8 +56,9 @@ Every module is a namespace on the root export (`import { Uploads } from "@thoma
 
 | Subpath | Contents |
 | --- | --- |
-| `.` | Every module below as a namespace (`Uploads`, `Renditions`). |
+| `.` | Every module below as a namespace (`Uploads`, `Edits`, `Renditions`). |
 | [`./Uploads`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-media.md#uploads) | `imageExtractor`, the `MetadataExtractor` over an upload's bytes, `identifyMediaType` for the type a file is stored under, and `withoutLocation`, file writes that remove the location from them. |
+| [`./Edits`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-media.md#edits) | `ImageEdits`, the schema of a crop, turn and focal point stored where an image is used, and `editedSize`. |
 | [`./Renditions`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-media.md#renditions) | `imageRenditions`, the `RenditionTransform` over an effect-media backend, and `imageSize`, which reads a rendition's size for the kernel's cache. |
 
 ## License

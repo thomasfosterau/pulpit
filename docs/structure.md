@@ -184,12 +184,14 @@ const items = defineCollection({
 
 items.append(listId, itemId);
 items.move(listId, itemId, 0);
-items.list(listId, { limit: 50, offset: 0 }); // { rows: [{ memberId, index, resource }], total }
+items.setData(listId, itemId, Option.some({ note: "Start here" }));
+items.list(listId, { limit: 50, offset: 0 }); // { rows: [{ memberId, index, resource, data }], total }
 ```
 
 - **Both models, one store**. A family picks its model:
   - **`mutable`** (the default) keeps the order beside the chain, like an edge: a write changes the store and nothing else.
   - **`versioned`** also appends a parent version through the parent leaf's own `update` on every write. The version records the whole order (the member ids, in order) in a declared parent column, so `VERSION-CHAIN-001` covers it and history shows each reorder. After the parent's `restoreVersion`, `resync(parentId)` replaces the store's order with the one the restored version records, keeping only the members the writer can read, as `append` does (the column is writable through the parent's own `update`). The column names every member, the ones a reader of the parent can't read included, so wrap the parent leaf's `toResource` with `hideRecordedOrder(column, toResource)` to keep it out of the parent's resource (`EDGE-001`). The parent's history still shows it, behind the write gate.
+- **Data about a membership.** `setData(parentId, memberId, data)` records a JSON object about a member's place in this collection, such as a photo's crop in one album, and `Option.none()` clears it. `list` returns it on each row and `dataOf` reads one member's. Moving the member keeps it, removing the member drops it, and the same node in another collection has its own. A versioned family records it in the order column (`{ id, data }` for a member that has some), so a restored version brings it back. The kernel doesn't read it: decode a client's before storing it.
 - **The gates.**
   - A read passes the parent's read gate: a hidden parent is `NodeNotFound`, never `Forbidden` (`SEC-AUTH-ENUM-001`).
   - Each member is read through the member leaf's own `getMany`. A member the viewer can't read is omitted from the page and from its total, as `EDGE-001` omits an edge with a hidden end, and `index` counts only the members shown.

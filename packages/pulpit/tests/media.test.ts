@@ -52,6 +52,7 @@ import {
 import { always, and, gte, lt, type ListFilter } from "../src/Filter.ts";
 import { ownedAccess } from "../src/Access.ts";
 import { defineSubtype, type LeafRow } from "../src/Subtype.ts";
+import { NodeNotFound } from "../src/VersionChain.ts";
 import type { Viewer } from "../src/Viewer.ts";
 import {
   makeInMemoryBlobStore,
@@ -541,6 +542,104 @@ const emptiedWidths = (): RenditionPolicy => {
   return { widths, formats: ["image/jpeg"] };
 };
 
+/** One image, used by an open page and a hidden one, each with a crop of its own. */
+const usedImages = (original: number) => {
+  const contentHash = "b".repeat(64);
+  const image = { type: "images", id: "i-1" };
+  const rendered: Array<unknown> = [];
+  const ops = defineRenditions({
+    policy: {
+      widths: [320, 640],
+      formats: ["image/jpeg"],
+      ratios: { wide: { width: 16, height: 9 } },
+    },
+    references: makeInMemoryMediaReferences(),
+    leaves: [
+      {
+        ops: {
+          type: "images",
+          getMany: (ids) =>
+            Effect.succeed(
+              ids.includes(image.id) ? HashMap.make([image.id, contentHash]) : HashMap.empty(),
+            ),
+        },
+        fileOf: (hash) => Option.some({ contentHash: hash, bytesPending: false, width: original }),
+      },
+    ],
+    uses: [
+      {
+        type: "pages",
+        editsOf: ({ id, slot }) =>
+          id === "open"
+            ? Effect.succeed(slot === "hero" ? Option.some({ rotate: 90 }) : Option.none())
+            : Effect.fail(new NodeNotFound({ type: "pages", id })),
+      },
+    ],
+    transform: {
+      render: ({ contentHash: _hash, format: _format, ...rest }) =>
+        Effect.sync(() => {
+          rendered.push(rest);
+          return { rendition: "", size: Option.none() };
+        }),
+    },
+  });
+  return { ops, contentHash, image, rendered };
+};
+
+describe("an image's uses", () => {
+  it.effect("renders a use's own edits and ratio, uncapped by the original's width", () =>
+    Effect.gen(function* () {
+      const { ops, contentHash, image, rendered } = usedImages(300);
+      const page = { type: "pages", id: "open", image };
+      const at = { contentHash, width: 640 };
+      yield* ops.serve({ ...at, use: { ...page, slot: "hero" } });
+      yield* ops.serve({ ...at, use: page, ratio: "wide" });
+      yield* ops.serve({ ...at, node: image });
+      expect(rendered).toEqual([
+        { width: 640, edits: { rotate: 90 } },
+        { width: 320, ratio: { width: 16, height: 9 } },
+        { width: 320 },
+      ]);
+    }),
+  );
+
+  it.effect("a use or ratio it can't find is not found, though the image is readable", () =>
+    Effect.gen(function* () {
+      const { ops, contentHash, image, rendered } = usedImages(300);
+      const at = { contentHash, width: 640, node: image };
+      const page = { type: "pages", id: "open", image };
+      yield* Effect.forEach(
+        [
+          { ...at, use: { ...page, id: "hidden" } },
+          { ...at, use: { ...page, type: "albums" } },
+          { ...at, use: { ...page, image: { ...image, id: "i-2" } } },
+          { ...at, ratio: "square" },
+          { ...at, ratio: "toString" },
+        ],
+        (request) =>
+          Effect.map(tagOf(ops.serve(request)), (tag) =>
+            expect(tag).toEqual(Option.some("RenditionNotFound")),
+          ),
+        { concurrency: 1 },
+      );
+      expect(rendered).toEqual([]);
+    }),
+  );
+
+  it("throws MediaDeclarationError for a type of use declared twice", () => {
+    const uses = { type: "pages", editsOf: () => Effect.succeedNone };
+    expect(() =>
+      defineRenditions({
+        policy: { widths: [320], formats: ["image/jpeg"] },
+        references: makeInMemoryMediaReferences(),
+        leaves: [],
+        uses: [uses, uses],
+        transform: { render: () => Effect.succeed({ rendition: "", size: Option.none() }) },
+      }),
+    ).toThrow(MediaDeclarationError);
+  });
+});
+
 describe("defineRenditions", () => {
   it.effect(
     "serves a public image's rendition at the bucket and negotiated format, to anyone",
@@ -711,6 +810,10 @@ describe("defineRenditions", () => {
       policy: { widths: [320], formats: ["image/jpeg", "image/jpeg"] },
     },
     { label: "an empty format", policy: { widths: [320], formats: [""] } },
+    {
+      label: "a ratio with no height",
+      policy: { widths: [320], formats: ["image/jpeg"], ratios: { flat: { width: 1, height: 0 } } },
+    },
   ];
   it.each(invalid)("throws MediaDeclarationError for $label", ({ policy }) => {
     expect(() =>
@@ -768,6 +871,22 @@ describe("cachedRenditions", () => {
       yield* cached({}).render({ ...request, format: "image/jpeg" });
       yield* cached({ version: "v2" }).render(request);
       expect(rendered).toHaveLength(4);
+    }),
+  );
+
+  it.effect("keeps each ratio and each set of edits apart, and finds one again after an undo", () =>
+    Effect.gen(function* () {
+      const { blobs, contentHash, rendered, cached } = yield* cache();
+      const request = { contentHash, width: 640, format: "image/webp" };
+      const { render } = cached({});
+      yield* render(request);
+      yield* render({ ...request, ratio: { width: 1, height: 1 } });
+      yield* render({ ...request, edits: { rotate: 90 } });
+      yield* render({ ...request, edits: { rotate: 180 } });
+      yield* render({ ...request, edits: { rotate: 90 } });
+      expect(rendered).toHaveLength(4);
+      yield* eraseBytes(blobs, contentHash);
+      expect(HashMap.size(blobs.objects())).toBe(0);
     }),
   );
 
@@ -909,6 +1028,41 @@ describe("defineAlbum", () => {
         [hidden, "images"],
       ]);
       expect(yield* listed(albumId, stranger)).toEqual([[shown, "images"]]);
+    }),
+  );
+
+  it.effect("serves an item with the edits the album made to it, to whoever can read both", () =>
+    Effect.gen(function* () {
+      const { lists, images, album, create, as } = albums();
+      const albumId = yield* create(lists.ops, "public");
+      const photoId = yield* create(images.ops, "public");
+      yield* as(owner, album.append(albumId, photoId));
+      const contentHash = "c".repeat(64);
+      const renders = defineRenditions({
+        policy: { widths: [320], formats: ["image/jpeg"] },
+        references: makeInMemoryMediaReferences(),
+        leaves: [
+          { ops: images.ops, fileOf: () => Option.some({ contentHash, bytesPending: false }) },
+        ],
+        uses: [{ type: "albums", editsOf: ({ id, image }) => album.dataOf(id, image.id) }],
+        transform: {
+          render: ({ edits }) => Effect.succeed({ rendition: edits, size: Option.none() }),
+        },
+      });
+      const image = { type: "images", id: photoId };
+      const served = () =>
+        Effect.map(
+          as(
+            anonymous,
+            renders.serve({ contentHash, width: 320, use: { type: "albums", id: albumId, image } }),
+          ),
+          ({ rendition }) => rendition,
+        );
+      expect(yield* served()).toBeUndefined();
+      yield* as(owner, album.setData(albumId, photoId, Option.some({ rotate: 90 })));
+      expect(yield* served()).toEqual({ rotate: 90 });
+      yield* as(owner, album.setData(albumId, photoId, Option.none()));
+      expect(yield* served()).toBeUndefined();
     }),
   );
 

@@ -16,7 +16,7 @@
  *   an edge. A write changes the store and nothing else.
  * - **`versioned`**: every write also appends a parent version through the
  *   parent leaf's own `update`, recording the whole order (the member ids,
- *   in order) in a declared parent column, so `VERSION-CHAIN-001` covers it
+ *   in order, with any `data`) in a declared parent column, so `VERSION-CHAIN-001` covers it
  *   and history shows each reorder. After the parent's `restoreVersion`,
  *   {@link CollectionOps.resync} replaces the store's order with the one
  *   the restored version records, keeping only the members the writer can
@@ -60,6 +60,7 @@ import type { LeafRow, SubtypeOps } from "./Subtype.ts";
 import type { Forbidden, Unauthorized } from "./Viewer.ts";
 import {
   NodeNotFound,
+  type ColumnValue,
   type StaleVersion,
   type VersionChain,
   type VersionConflict,
@@ -120,13 +121,17 @@ export class CollectionFull extends Schema.TaggedError<
 // ── The seam ──────────────────────────────────────────────────────────
 
 /**
- * One member's place in a collection.
+ * One member's place in a collection, and what the family keeps about it
+ * there: a photo's crop in this album, say. `data` is about this membership,
+ * not the member, so the same node in another collection has its own.
  *
  * @since 0.1.0
  */
 export interface CollectionEntry {
   readonly memberId: string;
   readonly position: number;
+  /** A JSON object the kernel stores and returns without reading it. */
+  readonly data: Option.Option<Schema.JsonObject>;
 }
 
 /**
@@ -146,7 +151,7 @@ export interface CollectionStore<E, R> {
     parentId: string,
     limit: number,
   ) => Effect.Effect<ReadonlyArray<CollectionEntry>, E, R>;
-  /** Replace the parent's whole order with `entries` (positions `0…n-1`), in one statement. */
+  /** Replace the parent's whole order with `entries` (positions `0…n-1`), each one's `data` included, in one statement. */
   readonly replace: (
     parentId: string,
     entries: ReadonlyArray<CollectionEntry>,
@@ -166,8 +171,8 @@ export type CollectionMode<E, R> =
   | {
       readonly kind: "versioned";
       /**
-       * The parent column recording the order: the member ids, in order (a
-       * `jsonb` array). Keep it out of the parent's resource with
+       * The parent column recording the order: a `jsonb` array of the member
+       * ids, in order, one with `data` as `{ id, data }`. Keep it out of the parent's resource with
        * {@link hideRecordedOrder} (`EDGE-001`).
        */
       readonly column: string;
@@ -203,6 +208,8 @@ export interface CollectionMember<Member> {
   readonly memberId: string;
   readonly index: number;
   readonly resource: Member;
+  /** What {@link CollectionOps.setData} last recorded for the member here. */
+  readonly data: Option.Option<Schema.JsonObject>;
 }
 
 type WriteFailure =
@@ -254,6 +261,29 @@ export interface CollectionOps<Member, E, R> {
     memberId: string,
   ) => Effect.Effect<void, WriteFailure | NotMember | E, R>;
   /**
+   * Record `data` about `memberId`'s place in this collection, or clear it
+   * with none; the member itself is untouched. On a versioned family this
+   * appends a parent version, so an earlier value can be restored. Fails the
+   * parent's write gate and {@link NotMember}.
+   *
+   * The kernel doesn't read `data`: decode a client's with a schema first,
+   * which also bounds its size.
+   */
+  readonly setData: (
+    parentId: string,
+    memberId: string,
+    data: Option.Option<Schema.JsonObject>,
+  ) => Effect.Effect<void, WriteFailure | NotMember | E, R>;
+  /**
+   * The `data` recorded for `memberId`, behind the gates `list` applies: a
+   * parent or member the viewer can't read, and one that isn't in the
+   * collection, are each `NodeNotFound` (`SEC-AUTH-ENUM-001`).
+   */
+  readonly dataOf: (
+    parentId: string,
+    memberId: string,
+  ) => Effect.Effect<Option.Option<Schema.JsonObject>, NodeNotFound | E, R>;
+  /**
    * A versioned family's store order replaced by the order the parent's
    * head records (after the parent's `restoreVersion`), behind the parent's
    * write gate, keeping only the members the writer can read (as `append`
@@ -294,9 +324,36 @@ export const hideRecordedOrder =
     return toResource({ ...rest, id: row.id, version: row.version, action: row.action }, ...args);
   };
 
+/** A member and its `data`, its position being where it stands in the array. */
+type Placed = Omit<CollectionEntry, "position">;
+
 /** The order with positions `0…n-1`. */
-const renumber = (ids: ReadonlyArray<string>): ReadonlyArray<CollectionEntry> =>
-  Arr.map(ids, (memberId, position) => ({ memberId, position }));
+const renumber = (order: ReadonlyArray<Placed>): ReadonlyArray<CollectionEntry> =>
+  Arr.map(order, ({ memberId, data }, position) => ({ memberId, position, data }));
+
+const isAt = (memberId: string) => (entry: Placed) => entry.memberId === memberId;
+
+/** An entry as a versioned family's column records it: the bare id, or the id with its `data`. */
+const recordOf = ({ memberId, data }: Placed): Schema.Json =>
+  Option.match(data, {
+    onNone: () => memberId,
+    onSome: (value) => ({ id: memberId, data: value }),
+  });
+
+const decodeRecord = Schema.decodeUnknownOption(
+  Schema.Union([Schema.String, Schema.Struct({ id: Schema.String, data: Schema.JsonObject })]),
+);
+
+/** Read back an order {@link recordOf} wrote, skipping anything else the column was given. */
+const placedOf = (column: ReadonlyArray<ColumnValue>): ReadonlyArray<Placed> =>
+  Arr.dedupeWith(
+    Arr.map(Arr.getSomes(Arr.map(column, (value) => decodeRecord(value))), (record): Placed =>
+      P.isString(record)
+        ? { memberId: record, data: Option.none() }
+        : { memberId: record.id, data: Option.some(record.data) },
+    ),
+    (left, right) => left.memberId === right.memberId,
+  );
 
 /**
  * Bind one family's collection operations. Every operation is traced as
@@ -311,16 +368,24 @@ export const defineCollection = <Parent, Member, E, R>(
   const { type, parent, members, store } = definition;
   const mode: CollectionMode<E, R> = definition.mode ?? { kind: "mutable" };
 
-  /** The whole order, as ids (one bounded read). */
+  /** The whole order (one bounded read). */
   const orderOf = (parentId: string) => readOrder(store, parentId);
 
   /** Write the new order to the store and, on a versioned family, to the parent's chain. */
-  const commit = Effect.fnUntraced(function* (parentId: string, ids: ReadonlyArray<string>) {
-    yield* store.replace(parentId, renumber(ids));
+  const commit = Effect.fnUntraced(function* (parentId: string, order: ReadonlyArray<Placed>) {
+    yield* store.replace(parentId, renumber(order));
     if (mode.kind === "versioned") {
-      yield* parent.update({ id: parentId, patch: { [mode.column]: [...ids] } });
+      yield* parent.update({ id: parentId, patch: { [mode.column]: Arr.map(order, recordOf) } });
     }
   });
+
+  /** The members of `order` the viewer can read, by id. */
+  const readableOf = (order: ReadonlyArray<Placed>) => {
+    const ids = Arr.map(order, (entry) => entry.memberId);
+    return Arr.isReadonlyArrayNonEmpty(ids)
+      ? members.getMany(ids)
+      : Effect.succeed(HashMap.empty<string, Member>());
+  };
 
   const list = Effect.fn(`${type}.list`)(function* (
     parentId: string,
@@ -331,18 +396,27 @@ export const defineCollection = <Parent, Member, E, R>(
     return yield* membersPage(store, members.getMany, parentId, request);
   });
 
+  /** A member's entry and the order it is in, behind the parent's write gate. */
+  const placeOf = Effect.fnUntraced(function* (parentId: string, memberId: string) {
+    yield* parent.authorize(parentId);
+    const order = yield* orderOf(parentId);
+    const entry = Arr.findFirst(order, isAt(memberId));
+    if (Option.isNone(entry)) return yield* new NotMember({ parentId, memberId });
+    return { order, entry: entry.value };
+  });
+
   const append = Effect.fn(`${type}.append`)(function* (parentId: string, memberId: string) {
     yield* parent.authorize(parentId);
     const readable = yield* members.getMany([memberId]);
     if (!HashMap.has(readable, memberId)) {
       return yield* new NodeNotFound({ type, id: memberId });
     }
-    const ids = yield* orderOf(parentId);
-    if (ids.includes(memberId)) return yield* new AlreadyMember({ parentId, memberId });
-    if (ids.length >= MAX_COLLECTION_SIZE) {
+    const order = yield* orderOf(parentId);
+    if (Arr.some(order, isAt(memberId))) return yield* new AlreadyMember({ parentId, memberId });
+    if (order.length >= MAX_COLLECTION_SIZE) {
       return yield* new CollectionFull({ parentId, max: MAX_COLLECTION_SIZE });
     }
-    return yield* commit(parentId, [...ids, memberId]);
+    return yield* commit(parentId, [...order, { memberId, data: Option.none() }]);
   });
 
   const move = Effect.fn(`${type}.move`)(function* (
@@ -350,22 +424,40 @@ export const defineCollection = <Parent, Member, E, R>(
     memberId: string,
     index: number,
   ) {
-    yield* parent.authorize(parentId);
-    const ids = yield* orderOf(parentId);
-    if (!ids.includes(memberId)) return yield* new NotMember({ parentId, memberId });
-    const rest = Arr.filter(ids, (id) => id !== memberId);
+    const { order, entry: moved } = yield* placeOf(parentId, memberId);
+    const rest = Arr.filter(order, (entry) => entry.memberId !== memberId);
     const at = Math.max(0, Math.min(Number.isFinite(index) ? Math.trunc(index) : 0, rest.length));
-    return yield* commit(parentId, [...rest.slice(0, at), memberId, ...rest.slice(at)]);
+    return yield* commit(parentId, [...rest.slice(0, at), moved, ...rest.slice(at)]);
   });
 
   const remove = Effect.fn(`${type}.remove`)(function* (parentId: string, memberId: string) {
-    yield* parent.authorize(parentId);
-    const ids = yield* orderOf(parentId);
-    if (!ids.includes(memberId)) return yield* new NotMember({ parentId, memberId });
+    const { order } = yield* placeOf(parentId, memberId);
     return yield* commit(
       parentId,
-      Arr.filter(ids, (id) => id !== memberId),
+      Arr.filter(order, (entry) => entry.memberId !== memberId),
     );
+  });
+
+  const setData = Effect.fn(`${type}.setData`)(function* (
+    parentId: string,
+    memberId: string,
+    data: Option.Option<Schema.JsonObject>,
+  ) {
+    const { order } = yield* placeOf(parentId, memberId);
+    return yield* commit(
+      parentId,
+      Arr.map(order, (entry) => (entry.memberId === memberId ? { memberId, data } : entry)),
+    );
+  });
+
+  const dataOf = Effect.fn(`${type}.dataOf`)(function* (parentId: string, memberId: string) {
+    yield* parent.get(parentId);
+    const entry = Arr.findFirst(yield* orderOf(parentId), isAt(memberId));
+    const readable = yield* readableOf(Option.toArray(entry));
+    if (Option.isNone(entry) || !HashMap.has(readable, memberId)) {
+      return yield* new NodeNotFound({ type, id: memberId });
+    }
+    return entry.value.data;
   });
 
   const resync = Effect.fn(`${type}.resync`)(function* (parentId: string) {
@@ -376,17 +468,18 @@ export const defineCollection = <Parent, Member, E, R>(
     const snapshot = yield* snapshotOf(mode.chain, parentId, head.value.version);
     const recorded = Option.flatMap(snapshot, (version) => {
       const value = version.state[mode.column] ?? null;
-      return Arr.isArray<unknown>(value) ? Option.some(value) : Option.none();
+      return Arr.isArray<ColumnValue>(value) ? Option.some(value) : Option.none();
     });
     if (Option.isNone(recorded)) return;
-    const ids = Arr.take(Arr.dedupe(Arr.filter(recorded.value, P.isString)), MAX_COLLECTION_SIZE);
+    const order = Arr.take(placedOf(recorded.value), MAX_COLLECTION_SIZE);
     // Gate parity with `append`: the column is writable through the parent's
     // own `update`, so keep only the members the writer can read.
-    const readable = Arr.isReadonlyArrayNonEmpty(ids)
-      ? yield* members.getMany(ids)
-      : HashMap.empty<string, Member>();
-    yield* store.replace(parentId, renumber(Arr.filter(ids, (id) => HashMap.has(readable, id))));
+    const readable = yield* readableOf(order);
+    yield* store.replace(
+      parentId,
+      renumber(Arr.filter(order, (entry) => HashMap.has(readable, entry.memberId))),
+    );
   });
 
-  return { list, append, move, remove, resync };
+  return { list, append, move, remove, setData, dataOf, resync };
 };

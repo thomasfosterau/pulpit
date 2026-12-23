@@ -39,6 +39,8 @@
  *   over `./Collections`), its members drawn only from the declared media
  *   leaves: anything else is not a member it can find (`NodeNotFound`), and
  *   a member the viewer can't read is omitted from the read.
+ * - **Edits belong to a use, not to the image** ({@link MediaUses}): a page
+ *   or an album entry stores its own crop, and the original never changes.
  *
  * The module guide: https://github.com/thomasfosterau/pulpit/blob/trunk/docs/media.md#media.
  *
@@ -59,6 +61,7 @@ import {
   blobKey,
   ContentHash,
   renditionPrefix,
+  sha256Hex,
   type FileWrite,
   type FileWriteOps,
   type ListableBlobStore,
@@ -69,7 +72,12 @@ import { defineCollection, type CollectionDefinition, type CollectionOps } from 
 import { qOf } from "./internal/qvalue.ts";
 import { MAX_PAGE_LIMIT } from "./Filter.ts";
 import type { SubtypeOps } from "./Subtype.ts";
-import type { ChainPatch, ChainState, ColumnValue } from "./VersionChain.ts";
+import {
+  NodeNotFound,
+  type ChainPatch,
+  type ChainState,
+  type ColumnValue,
+} from "./VersionChain.ts";
 
 // ── Vocabulary ────────────────────────────────────────────────────────
 
@@ -462,13 +470,16 @@ export const defineMediaUploads = <FE, XE, R>(definition: {
  * A family's rendition policy: the widths it renders (pixels, strictly
  * ascending) and the formats it serves (media types, in its order of
  * preference, the last being the baseline every client takes, such as
- * `image/jpeg`).
+ * `image/jpeg`). `ratios` names the aspect ratios a layout can ask an image
+ * to be cropped to, such as `{ square: { width: 1, height: 1 } }`: whole
+ * numbers, of which only the ratio counts.
  *
  * @since 0.2.0
  */
 export interface RenditionPolicy {
   readonly widths: Arr.NonEmptyReadonlyArray<number>;
   readonly formats: Arr.NonEmptyReadonlyArray<string>;
+  readonly ratios?: Readonly<Record<string, RenditionSize>>;
 }
 
 /**
@@ -489,6 +500,12 @@ const checkPolicy = (policy: RenditionPolicy): RenditionPolicy => {
   }
   if (Arr.dedupe(formats).length !== formats.length || !Arr.every(formats, Str.isNonEmpty)) {
     throw new MediaDeclarationError({ message: "rendition formats must be distinct media types" });
+  }
+  const sides = Arr.flatMap(R.values(policy.ratios ?? {}), ({ width, height }) => [width, height]);
+  if (!Arr.every(sides, (side) => Number.isInteger(side) && side > 0)) {
+    throw new MediaDeclarationError({
+      message: "rendition ratios must have positive integer sides",
+    });
   }
   return policy;
 };
@@ -687,6 +704,10 @@ export interface Rendered<A> {
  * URL, a response, bytes) and its size. It applies no policy; it is called only once the gate
  * has passed.
  *
+ * Given `edits`, it applies them to the upright original first; given a
+ * `ratio`, it then crops to that aspect ratio. One that can't must fail
+ * rather than serve the image without them.
+ *
  * @since 0.2.0
  */
 export interface RenditionTransform<A, E, R> {
@@ -694,7 +715,40 @@ export interface RenditionTransform<A, E, R> {
     readonly contentHash: ContentHash;
     readonly width: number;
     readonly format: string;
+    readonly ratio?: RenditionSize;
+    /** As the use stores them: decode them with the schema they were written with. */
+    readonly edits?: Schema.JsonObject;
   }) => Effect.Effect<Rendered<A>, E, R>;
+}
+
+/**
+ * One place an image is used: the node that uses it (a page, an album), which
+ * of that node's images it is when it has several (`slot`), and the media
+ * node the image is.
+ *
+ * @since 0.6.0
+ */
+export interface ImageUse extends NodeRef {
+  readonly slot?: string;
+  readonly image: NodeRef;
+}
+
+/**
+ * Where one type of node keeps the edits it makes to the images it uses: a
+ * column of its own, or an album's `dataOf`. The edits belong to the use, so
+ * the same image elsewhere is unchanged.
+ *
+ * `editsOf` reads the using node through its own gate and fails
+ * `NodeNotFound` when the viewer can't read it, or when it doesn't use
+ * `use.image`. None is a use with no edits.
+ *
+ * @since 0.6.0
+ */
+export interface MediaUses<E, R> {
+  readonly type: string;
+  readonly editsOf: (
+    use: ImageUse,
+  ) => Effect.Effect<Option.Option<Schema.JsonObject>, NodeNotFound | E, R>;
 }
 
 /**
@@ -723,6 +777,18 @@ export interface RenditionRequest extends FoundOn {
   readonly width: number;
   /** The request's `Accept` header; omitted, no header. */
   readonly accept?: string;
+  /** The name of one of the policy's ratios, to crop to; one it doesn't declare is not found. */
+  readonly ratio?: string;
+  /**
+   * Where the image is used, to serve it with that use's edits. The gate is
+   * then `use.image` alone, and `node` isn't read. The edits are always read
+   * from the use, never taken from a request, so a client can't have
+   * arbitrary ones rendered.
+   *
+   * The same request answers differently once the edits change, so put
+   * something that changes with them in the image's URL.
+   */
+  readonly use?: ImageUse;
 }
 
 /**
@@ -752,6 +818,15 @@ export interface RenditionOps<A, E, R, TE = E, TR = R> {
 
 const isContentHash = Schema.is(ContentHash);
 
+/** Check that no two of `types` are the same, throwing {@link MediaDeclarationError} for `what`. */
+const checkDistinct = (types: ReadonlyArray<string>, what: string): void => {
+  if (Arr.dedupe(types).length !== types.length) {
+    throw new MediaDeclarationError({ message: `${what} twice` });
+  }
+};
+
+const isNodeNotFound = Schema.is(NodeNotFound);
+
 /** The most index pages one request reads: the bound on its work. */
 const MAX_REFERENCE_PAGES = 10;
 
@@ -759,7 +834,11 @@ const MAX_REFERENCE_PAGES = 10;
  * Bind a media family's renditions: the bucket and format policy (checked
  * when declared, {@link MediaDeclarationError}), the gate over the
  * reference index and each media leaf's own read, and the application's
- * transform. A ref to a leaf type not in `leaves` never opens the gate.
+ * transform. A ref to a leaf type not in `leaves` never opens the gate, and a
+ * use of a type not in `uses` is not found.
+ *
+ * Edits don't hide anything: a reader of the image can ask for it without
+ * them, so what a crop leaves out is not secret.
  *
  * A rendition served to a signed-in viewer may be one an anonymous reader
  * can't have: put it in a shared cache only when the anonymous gate passes
@@ -772,9 +851,14 @@ export const defineRenditions = <Resource, A, E, R, TE = E, TR = R>(definition: 
   readonly references: MediaReferences<E, R>;
   readonly leaves: ReadonlyArray<MediaLeaf<Resource, E, R>>;
   readonly transform: RenditionTransform<A, TE, TR>;
+  readonly uses?: ReadonlyArray<MediaUses<E, R>>;
 }): RenditionOps<A, E, R, TE, TR> => {
   const policy = checkPolicy(definition.policy);
-  const { references, leaves, transform } = definition;
+  const { references, leaves, transform, uses = [] } = definition;
+  checkDistinct(
+    Arr.map(uses, (source) => source.type),
+    "renditions declare a use",
+  );
 
   /** The file a node of `refs` the viewer can read points these bytes at, confirmed. */
   const opens = Effect.fnUntraced(function* (
@@ -829,12 +913,37 @@ export const defineRenditions = <Resource, A, E, R, TE = E, TR = R>(definition: 
     return isContentHash(contentHash) && Option.isSome(yield* gate(contentHash, found ?? {}));
   });
 
+  /** The use's edits, once its image has opened the gate; outer none when either isn't found. */
+  const usedAs = Effect.fnUntraced(function* (contentHash: ContentHash, use: ImageUse) {
+    const file = yield* opens(contentHash, [use.image]);
+    const source = Arr.findFirst(uses, ({ type }) => type === use.type);
+    if (Option.isNone(file) || Option.isNone(source)) return Option.none();
+    const edits = yield* source.value.editsOf(use).pipe(
+      Effect.asSome,
+      Effect.catchIf(isNodeNotFound, () => Effect.succeedNone),
+    );
+    return Option.map(edits, (found) => ({ file: file.value, edits: found }));
+  });
+
   const serve = Effect.fn("renditions.serve")(function* (request: RenditionRequest) {
-    const { contentHash } = request;
-    if (!isContentHash(contentHash)) return yield* new RenditionNotFound({ contentHash });
-    const file = yield* gate(contentHash, request);
-    if (Option.isNone(file)) return yield* new RenditionNotFound({ contentHash });
-    const original = Option.filter(Option.fromNullishOr(file.value.width), (width) => width > 0);
+    const { contentHash, use } = request;
+    const missing = new RenditionNotFound({ contentHash });
+    if (!isContentHash(contentHash)) return yield* missing;
+    const ratio = Option.flatMap(Option.fromUndefinedOr(request.ratio), (name) =>
+      R.get(policy.ratios ?? {}, name),
+    );
+    if (request.ratio !== undefined && Option.isNone(ratio)) return yield* missing;
+    const found =
+      use === undefined
+        ? Option.map(yield* gate(contentHash, request), (file) => ({ file, edits: Option.none() }))
+        : yield* usedAs(contentHash, use);
+    if (Option.isNone(found)) return yield* missing;
+    const { file, edits } = found.value;
+    // A turned image can be wider than its original, so only an unedited one is capped by it.
+    const original = Option.filter(
+      Option.fromNullishOr(file.width),
+      (width) => width > 0 && Option.isNone(edits),
+    );
     const width = Math.min(
       renditionWidth(policy.widths, request.width),
       Option.match(original, {
@@ -843,7 +952,13 @@ export const defineRenditions = <Resource, A, E, R, TE = E, TR = R>(definition: 
       }),
     );
     const format = renditionFormat(policy.formats, request.accept);
-    const rendered = yield* transform.render({ contentHash, width, format });
+    const rendered = yield* transform.render({
+      contentHash,
+      width,
+      format,
+      ...(Option.isSome(ratio) && { ratio: ratio.value }),
+      ...(Option.isSome(edits) && { edits: edits.value }),
+    });
     return { ...rendered, format };
   });
 
@@ -882,14 +997,19 @@ export interface RenditionCacheDefinition<A extends RenditionImage, E, R, EB, RB
   readonly sizeOf: (image: RenditionImage) => Option.Option<RenditionSize>;
 }
 
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.JsonObject));
+const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
+
 /**
  * A `RenditionTransform` that keeps what it renders in the byte store, so
- * the original is decoded once per width and format. It sits behind
+ * the original is decoded once per width, format, ratio and edits. It sits behind
  * {@link defineRenditions}' gate, which still runs on every request.
  *
  * A purge given the same store deletes a hash's renditions with it. A store
  * failure never fails the request: the rendition is made again. Throws
  * {@link MediaDeclarationError} for a `version` that can't be part of a key.
+ * Renditions of edits since changed stay until the hash is purged, so undoing
+ * a change finds them again.
  *
  * @since 0.5.0
  */
@@ -923,8 +1043,18 @@ export const cachedRenditions = <A extends RenditionImage, E, R, EB, RB>(
   const render = Effect.fn("renditions.cached")(function* (
     request: Parameters<RenditionTransform<A, E, R>["render"]>[0],
   ) {
-    const { contentHash, width, format } = request;
-    const name = `${version}/${width}.${format.replaceAll(/[^\w.-]/g, "-")}`;
+    const { contentHash, width, format, ratio, edits } = request;
+    const variant = Arr.join(
+      [
+        String(width),
+        ...(ratio === undefined ? [] : [`${ratio.width}x${ratio.height}`]),
+        ...(edits === undefined
+          ? []
+          : [yield* sha256Hex(utf8(yield* Effect.orDie(encodeJson(edits))))]),
+      ],
+      "-",
+    );
+    const name = `${version}/${variant}.${format.replaceAll(/[^\w.-]/g, "-")}`;
     const key = `${renditionPrefix(contentHash)}${name}`;
     const cached = yield* orElse(blobs.get(key), Option.none());
     if (Option.isSome(cached)) {
@@ -982,9 +1112,7 @@ export const defineAlbum = <Parent, Item, E, R>(
 ): CollectionOps<MediaItem<Item>, E, R> => {
   const { media, ...collection } = definition;
   const types = Arr.map(media, (leaf) => leaf.type);
-  if (Arr.dedupe(types).length !== types.length) {
-    throw new MediaDeclarationError({ message: `album ${definition.type} declares a leaf twice` });
-  }
+  checkDistinct(types, `album ${definition.type} declares a leaf`);
   const getMany = (ids: ReadonlyArray<string>) =>
     Effect.map(
       Effect.all(

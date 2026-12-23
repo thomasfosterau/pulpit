@@ -274,7 +274,8 @@ export interface ShareLinkOps<Kinds extends Record<string, unknown>, E, R> {
   >;
   /**
    * One page of the members of the collection a token opens, in order, with
-   * the total of those shown. A node that is no collection has none.
+   * the total of those shown. A node that is no collection has none. Each
+   * member's `data` is shown whatever the link `shows`.
    */
   readonly members: (
     token: string,
@@ -284,6 +285,18 @@ export interface ShareLinkOps<Kinds extends Record<string, unknown>, E, R> {
     ShareLinkNotFound | E,
     R
   >;
+  /**
+   * `./Collections`' `dataOf`, read through a link: what the collection
+   * `parentId` records about a member. A link that doesn't open or opens
+   * another node, and a member it doesn't show, are each `NodeNotFound`. It is
+   * the `editsOf` of an album in `./Media`'s `defineRenditions`, so a shared
+   * album's images are served as the album shows them.
+   */
+  readonly dataOf: (
+    token: string,
+    parentId: string,
+    memberId: string,
+  ) => Effect.Effect<Option.Option<Schema.JsonObject>, NodeNotFound | E, R>;
   /**
    * One leaf's batch read, narrowed to what the link shows: its node and that
    * node's members. Give it to `./Media`'s `defineRenditions` in place of the
@@ -522,14 +535,13 @@ export const defineShareLinks = <Kinds extends Record<string, unknown>, E, R>(
     return { type: kind, resource, shows: link.shows, expiresAt: link.expiresAt };
   });
 
-  const members = Effect.fn("shareLinks.members")(function* (
-    token: string,
-    request: { readonly limit: number; readonly offset: number },
-  ) {
-    const { link, sharer, collection } = yield* opened(token);
-    if (Option.isNone(collection)) return { rows: [], total: 0 };
-    const { store, members: kinds } = collection.value;
-    const getMany = (ids: ReadonlyArray<string>) =>
+  /** A collection's members, of any of its kinds, read as the link's sharer. */
+  const membersOf =
+    (
+      { link, sharer }: Pick<Effect.Success<ReturnType<typeof opened>>, "link" | "sharer">,
+      kinds: ReadonlyArray<Kind>,
+    ) =>
+    (ids: ReadonlyArray<string>) =>
       Effect.map(
         Effect.forEach(
           kinds,
@@ -543,7 +555,34 @@ export const defineShareLinks = <Kinds extends Record<string, unknown>, E, R>(
         (found) =>
           Arr.reduce(found, HashMap.empty<string, Node>(), (all, next) => HashMap.union(all, next)),
       );
-    return yield* membersPage(store, getMany, link.targetId, request);
+
+  const members = Effect.fn("shareLinks.members")(function* (
+    token: string,
+    request: { readonly limit: number; readonly offset: number },
+  ) {
+    const access = yield* opened(token);
+    if (Option.isNone(access.collection)) return { rows: [], total: 0 };
+    const { store, members: kinds } = access.collection.value;
+    return yield* membersPage(store, membersOf(access, kinds), access.link.targetId, request);
+  });
+
+  const dataOf = Effect.fn("shareLinks.dataOf")(function* (
+    token: string,
+    parentId: string,
+    memberId: string,
+  ) {
+    const missing = new NodeNotFound({ type: "share-link", id: memberId });
+    const access = yield* Effect.catchIf(opened(token), isUnopened, () => Effect.fail(missing));
+    const { link, collection } = access;
+    if (link.targetId !== parentId || Option.isNone(collection)) return yield* missing;
+    const { store, members: kinds } = collection.value;
+    const entry = Arr.findFirst(
+      yield* orderOf(store, parentId),
+      (candidate) => candidate.memberId === memberId,
+    );
+    if (Option.isNone(entry)) return yield* missing;
+    const shown = yield* membersOf(access, kinds)([memberId]);
+    return HashMap.has(shown, memberId) ? entry.value.data : yield* missing;
   });
 
   /** Those of `ids` the link reaches: its own node, and that node's members of `kind`. */
@@ -557,7 +596,7 @@ export const defineShareLinks = <Kinds extends Record<string, unknown>, E, R>(
       Option.isSome(collection) && Arr.contains(collection.value.members, kind)
         ? yield* orderOf(collection.value.store, link.targetId)
         : [];
-    return Arr.intersection(Arr.dedupe(ids), [...own, ...held]);
+    return Arr.intersection(Arr.dedupe(ids), [...own, ...Arr.map(held, (entry) => entry.memberId)]);
   });
 
   const through = <K extends Kind>(
@@ -581,5 +620,5 @@ export const defineShareLinks = <Kinds extends Record<string, unknown>, E, R>(
     }),
   });
 
-  return { create, list, setExpiry, revoke, open, members, through };
+  return { create, list, setExpiry, revoke, open, members, dataOf, through };
 };

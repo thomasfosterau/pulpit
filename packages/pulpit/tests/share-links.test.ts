@@ -387,6 +387,54 @@ describe("images through a link", () => {
     }),
   );
 
+  it.effect("serves an image as the shared album edits it, and answers for no other member", () =>
+    Effect.gen(function* () {
+      const { album, photos, links, create, shared } = setup();
+      const { albumId, first, second, token } = yield* shared();
+      yield* album.setData(albumId, first, Option.some({ rotate: 90 })).pipe(as(member));
+      const theirs = yield* create(photos, otherMember, { visibility: "public" });
+      yield* album.append(albumId, theirs).pipe(as(member));
+      yield* photos.ops
+        .update({ id: theirs, patch: { visibility: "private" } })
+        .pipe(as(otherMember));
+      const renditions = defineRenditions({
+        policy: { widths: [320], formats: ["image/webp"] },
+        references: { referencing: () => Effect.succeed([]) },
+        leaves: [
+          {
+            ops: links.through(token, "photos"),
+            fileOf: ({ hash }) => Option.some({ contentHash: hash, bytesPending: false }),
+          },
+        ],
+        uses: [{ type: "albums", editsOf: ({ id, image }) => links.dataOf(token, id, image.id) }],
+        transform: {
+          render: ({ edits }) => Effect.succeed({ rendition: edits, size: Option.none() }),
+        },
+      });
+      const image = { type: "photos", id: first };
+      const use = { type: "albums", id: albumId, image };
+      const served = yield* renditions
+        .serve({ contentHash: HASH, width: 320, use })
+        .pipe(anonymous);
+      expect(served.rendition).toEqual({ rotate: 90 });
+      expect(yield* links.dataOf(token, albumId, second).pipe(anonymous)).toEqual(Option.none());
+      yield* Effect.forEach(
+        [
+          links.dataOf("no-such-token", albumId, first),
+          links.dataOf(token, "another-album", first),
+          links.dataOf(token, albumId, "nope"),
+          // In the album, but its sharer can't read it now.
+          links.dataOf(token, albumId, theirs),
+        ],
+        (read) =>
+          Effect.map(failure(read), (tag) => {
+            expect(tag).toBe("NodeNotFound");
+          }),
+        { concurrency: 1 },
+      ).pipe(anonymous);
+    }),
+  );
+
   it.effect("serves originals only from a link that shows them", () =>
     Effect.gen(function* () {
       const original = Effect.fnUntraced(function* (shows: ShareScope) {

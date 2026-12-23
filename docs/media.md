@@ -148,11 +148,47 @@ const program = Effect.gen(function* () {
 
   2. **The width** is `renditionWidth(widths, requested)`: the smallest declared width at or above the request, capped at the largest, and the smallest for a non-positive or missing width. Only declared widths are ever rendered, so a client can't fill a cache with arbitrary sizes. When `fileOf` gives the original's `width`, buckets wider than the original are served as the first that already fits it.
   3. **The format** is `renditionFormat(formats, accept)`: the family's format the `Accept` header weights highest (each by its most specific matching range; ties go to the family's order), the first format with no header, and the last (the baseline, such as `image/jpeg`) when the header accepts none, rather than a 406 an `<img>` can't act on. Vary the response on `Accept`.
-  4. **The transform** (`RenditionTransform.render({ contentHash, width, format })`) is called only once the gate has passed. It returns `{ rendition, size }`, and `serve` passes on that `size`: the rendition's real width and height, or none when the transform can't tell.
-  5. **The cache** (`cachedRenditions`) wraps a transform and keeps what it renders in the byte store, under `renditions/<hash>/<version>/`. The gate still runs on every request. A purge given the same store deletes a hash's renditions with the original, and a rendition still being made when its original is erased is not kept. Change `version` whenever the transform would produce something different; renditions under the old one stay until their original is purged. It needs a store with `list`.
+  4. **The transform** (`RenditionTransform.render({ contentHash, width, format, ratio?, edits? })`) is called only once the gate has passed. It returns `{ rendition, size }`, and `serve` passes on that `size`: the rendition's real width and height, or none when the transform can't tell.
+  5. **The cache** (`cachedRenditions`) wraps a transform and keeps what it renders in the byte store, under `renditions/<hash>/<version>/`. The gate still runs on every request. A purge given the same store deletes a hash's renditions with the original, and a rendition still being made when its original is erased is not kept. Change `version` whenever the transform would produce something different; renditions under the old one stay until their original is purged, as do those of edits since changed. It needs a store with `list`.
 
-  A policy with no widths or formats, widths that aren't strictly ascending positive integers, or a repeated or empty format throws `MediaDeclarationError` when declared. A rendition served to a signed-in viewer may be one an anonymous reader can't have: let a shared cache hold it only when the anonymous gate passes too (`CACHE-AUTH-005`).
+  A policy with no widths or formats, widths that aren't strictly ascending positive integers, a repeated or empty format, or a ratio whose sides aren't positive integers throws `MediaDeclarationError` when declared. A rendition served to a signed-in viewer may be one an anonymous reader can't have: let a shared cache hold it only when the anonymous gate passes too (`CACHE-AUTH-005`).
+
+- **Edits, for each place an image is used.** A page can crop an image, or an album turn one, without changing it anywhere else and without new bytes. The edits are a JSON object the using node stores; the kernel doesn't read them. [`ImageEdits`](pulpit-media.md#edits) is the schema `@thomasfosterau/pulpit-media` applies.
+
+  ```ts
+  const renditions = defineRenditions({
+    policy: { widths, formats, ratios: { square: { width: 1, height: 1 } } },
+    // …
+    uses: [
+      {
+        type: "pages", // a page keeps them in a column of its own
+        editsOf: (use) =>
+          Effect.flatMap(pageOps.get(use.id), (page) =>
+            page.coverId === use.image.id
+              ? Effect.succeed(Option.fromNullOr(page.coverEdits))
+              : Effect.fail(new NodeNotFound({ type: "pages", id: use.id })),
+          ),
+      },
+      { type: "albums", editsOf: (use) => album.dataOf(use.id, use.image.id) },
+    ],
+  });
+  album.setData(albumId, imageId, Option.some({ rotate: 90 })); // Option.none() clears it
+  renditions.serve({
+    contentHash,
+    width: 500,
+    ratio: "square",
+    use: { type: "albums", id: albumId, image },
+  });
+  ```
+
+  - **Undo is the using node's history.** A page column is part of each page version. An album's edits are too in the `versioned` model: `restoreVersion`, then `resync`. A `mutable` album keeps only the latest.
+  - **The gate is both nodes.** `use.image` must open the bytes and the using node must be readable. Otherwise, and for an undeclared type of use, the answer is `RenditionNotFound`.
+  - **Edits hide nothing.** Whoever can read the image can ask for it whole. Upload a cropped file to keep something out of view.
+  - **They come from the store, never from the request**, so a client can't fill the cache with crops of its own. Decode an editor's input before storing it.
+  - **Change the image's URL when they change**, with the page's version or a hash of the edits in it, or caches keep the old picture.
+  - **A ratio** crops to one of the policy's `ratios`, by name, after the edits. It works without a use too.
+  - **The recorded `width` and `height` stay the original's.** `editedSize` gives the size where it is used.
 
 - **Albums.** `defineAlbum({ type, parent, media, store, mode? })` is `./Collections`' `defineCollection` with its members drawn from the declared media leaves: each id is looked up through every media leaf's own `getMany`, and a member reads as `{ type, resource }`. A node of any other leaf is one the album can't find (`append` fails `NodeNotFound`, confirming nothing), and a member the viewer can't read is omitted from `list` and its total. Declaring a leaf twice throws `MediaDeclarationError`.
 
-**Entry points:** `mediaResourceFields`, `defineMediaUploads`, `defineRenditions`, `cachedRenditions` and `defineAlbum`, with the `MetadataExtractor`, `RenditionTransform` and `MediaReferences` seams ([Seams](seams.md#seams)). Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
+**Entry points:** `mediaResourceFields`, `defineMediaUploads`, `defineRenditions`, `cachedRenditions` and `defineAlbum`, with the `MetadataExtractor`, `RenditionTransform`, `MediaReferences` and `MediaUses` seams ([Seams](seams.md#seams)). Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).

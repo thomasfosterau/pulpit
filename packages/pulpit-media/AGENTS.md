@@ -1,6 +1,6 @@
 # packages/pulpit-media — `@thomasfosterau/pulpit-media`
 
-The kernel's media seams over effect-media: `./Uploads` (the metadata extractor and the location-free file writes) and `./Renditions` (the rendition transform).
+The kernel's media seams over effect-media: `./Uploads` (the metadata extractor and the location-free file writes) `./Edits` (the schema of a use's crop, turn and focal point) and `./Renditions` (the rendition transform).
 
 ## Boundary
 
