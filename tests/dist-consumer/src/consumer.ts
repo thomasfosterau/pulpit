@@ -1909,6 +1909,8 @@ export type _MediaFields = Assert<
     | "height"
     | "durationSeconds"
     | "exif"
+    | "capturedAt"
+    | "capturedOffset"
   >
 >;
 

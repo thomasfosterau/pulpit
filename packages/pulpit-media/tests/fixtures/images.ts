@@ -115,6 +115,8 @@ export const imageLeaf = () => {
         "height",
         "durationSeconds",
         "exif",
+        "capturedAt",
+        "capturedOffset",
       ],
       now: DateTime.toDate(DateTime.makeUnsafe("2026-12-21T00:00:00.000Z")),
     }),
