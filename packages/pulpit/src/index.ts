@@ -186,6 +186,13 @@ export * as Export from "./Export.ts";
 export * as Search from "./Search.ts";
 
 /**
+ * Image search: finding an image by what it shows, with a model and vectors
+ * of its own, fused with the text results as one more branch
+ * (`imageSearchBranch`, `sweepImageEmbeddings`).
+ */
+export * as ImageSearch from "./ImageSearch.ts";
+
+/**
  * Write budgets: a declared ceiling on an account's writes in a rolling
  * window, spent inside the write as a before hook or by a plain-row family,
  * over a `BudgetCounter` seam (`bindBudget`, `budgetHook`).

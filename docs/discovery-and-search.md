@@ -1,6 +1,6 @@
 # Discovery and search
 
-Hybrid search and the embedding pipeline (`./Search`), and the discovery feed and sitemap enumeration (`./Discovery`). The searchable projection, the read scope a search runs under and hit hydration (also `./Search`) are described with the reads they mirror: see [Read model → Search](read-model.md#subtype).
+Hybrid search and the embedding pipeline (`./Search`), finding images by what they show (`./ImageSearch`), and the discovery feed and sitemap enumeration (`./Discovery`). The searchable projection, the read scope a search runs under and hit hydration (also `./Search`) are described with the reads they mirror: see [Read model → Search](read-model.md#subtype).
 
 ## `./Search`
 
@@ -37,6 +37,55 @@ deepStrictEqual(
 `/ask`-style retrieval stays application code over these reads.
 
 **Entry points:** `hybridSearch` (branches fused by `fuseRankings`, reordered by a `RerankerSeam`), and the embedding pipeline's `enqueueEmbeddings`, `embedPending` and `sweepEmbeddings`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
+
+## `./ImageSearch`
+
+Finding an image by what it shows, alt text or not. A model that places images and text in one space (CLIP, SigLIP, a multimodal embedding API) embeds each image once; a search embeds its words with the same model and ranks the nearest images. The text embeddings above are untouched: images have their own model and their own vectors, and join a search as one more branch.
+
+```ts
+import { hybridSearch } from "@thomasfosterau/pulpit/Search";
+import {
+  imageSearchBranch,
+  renditionImages,
+  sweepImageEmbeddings,
+  withImageEmbeddings,
+} from "@thomasfosterau/pulpit/ImageSearch";
+
+const embedder = { model, embedImages, embedQuery }; // the app's model: an ImageEmbedder
+
+// On a schedule: at most 20 batches of 16 images.
+const sweep = sweepImageEmbeddings(
+  {
+    embeddings, // an ImageEmbeddingStore, such as pulpit-pg's
+    embedder,
+    image: renditionImages({
+      transform, // the RenditionTransform the site serves with
+      width: 384,
+      format: "image/jpeg",
+      unusable: (error) => error._tag === "DecodeError" || error._tag === "ResourceLimitExceeded",
+    }),
+    batchSize: 16,
+  },
+  20,
+);
+
+const search = hybridSearch({
+  branches: [text, imageSearchBranch({ embedder, ranking, minSimilarity: 0.25 })],
+});
+
+const purge = definePurge({ store: withImageEmbeddings(purgeStore, embeddings) /* , … */ });
+```
+
+- **One model for both halves.** An `ImageEmbedder` holds `embedImages` and `embedQuery` beside the `EmbeddingModel` they share, and only that model's vectors are ranked. After a model change every image is pending again, and is missing from image search until the sweep reaches it.
+- **Keyed by content hash.** An image on several nodes, or carried through many versions, is embedded once, and new bytes are a new hash.
+- **No queue.** The store reads which images need a vector from the file versions, once their bytes are confirmed. So uploads need no hook, and the sweep that picks up a new photo also covers the library from before image search. An image is searchable after the next sweep, not at once.
+- **A small rendition, not the original.** `renditionImages` shows the model what a `RenditionTransform` renders, and a whole batch is in memory at once, so keep `width` near the model's own input and `batchSize` modest. `unusable` says which failures are about the file: those images are discarded for that model, so one broken file can't stop the sweep. Any other failure stops the batch, and the next sweep retries it. To retry a discarded image, `erase` its hash.
+- **A floor.** Some image is always the nearest, so without `minSimilarity` every search would return images. The right value depends on the model, so measure it on real searches. Lower the branch's `weight` if images crowd out text.
+- **Hidden stays hidden.** The ranking applies the leaf's `scope` and `headFor` in the statement that ranks, as every branch does (`SEC-AUTH-ENUM-001`), and the hits still go through `hydrateSearchHits`.
+- **Search now waits on a model.** `embedQuery` runs once per search, and its failure fails the whole search. To keep text results when the model is down, catch the branch's error and answer no hits.
+- **Erasure.** A vector is derived from the picture. `withImageEmbeddings` wraps the `PurgeStore`, for `./Purge` and `./Erasure` alike, so an image's vector goes in the purge's own transaction once no version carries it.
+
+**Entry points:** `imageSearchBranch`, `sweepImageEmbeddings` (`embedPendingImages` for one batch), `renditionImages` and `withImageEmbeddings`, over the [`ImageEmbeddingStore` and `ImageRanking`](seams.md#imageembeddingstoree-r-and-imagerankinge-r-image-search) seams.
 
 ## `./Discovery`
 

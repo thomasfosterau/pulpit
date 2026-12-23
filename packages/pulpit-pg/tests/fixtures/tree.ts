@@ -29,6 +29,7 @@ import { makeShareLinkTable } from "@thomasfosterau/pulpit-pg/ShareLinks";
 import { makeRelationshipTable } from "@thomasfosterau/pulpit-pg/Social";
 import { tableRelation, type FilterRelations } from "@thomasfosterau/pulpit-pg/Filter";
 import * as Schema from "effect/Schema";
+import * as Photos from "./photos.ts";
 import * as Typed from "./typed.ts";
 
 /** A `timestamp with time zone` decoded as a `Date`, as the kernel reads one. */
@@ -247,6 +248,7 @@ export const fixtureDatabase = Database.make(
   Extensions.pgcrypto,
   VersionTree.group(tables, views),
   Typed.group,
+  Photos.group,
   VersionTree.group(plainTables, plainViews),
   plainOwnersFamily,
   pathsFamily,

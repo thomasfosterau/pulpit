@@ -17,6 +17,7 @@ Each module's state, and what comes next:
 - **Landed:** the `ProposalStore` ([`./Proposals`](#proposals)), checked against the kernel's in-memory store on PostgreSQL, its lock against a second transaction.
 - **Landed:** the `EdgeStore` ([`./Edges`](#edges)), checked against the kernel's in-memory store on PostgreSQL, `members` through a leaf store's list and `countAt`'s lock against a second transaction.
 - **Landed:** the `EmbeddingStore` ([`./Embeddings`](#embeddings)), checked against the kernel's in-memory store on PostgreSQL with `double precision[]` vectors; pgvector's form is pinned by unit tests.
+- **Landed:** the `ImageEmbeddingStore` and `ImageRanking` ([`./ImageEmbeddings`](#imageembeddings)), checked against the kernel's in-memory fakes on PostgreSQL with `double precision[]` vectors; pgvector's form is pinned by unit tests.
 - **Landed:** the `ExternalIdStore` ([`./ExternalIds`](#externalids)), checked against the kernel's in-memory store on PostgreSQL.
 - **Landed:** the `CollectionStore` ([`./Collections`](#collections)), checked against the kernel's in-memory store on PostgreSQL.
 - **Landed:** the `ReactionStore` ([`./Reactions`](#reactions)), checked against the kernel's in-memory store on PostgreSQL.
@@ -393,6 +394,48 @@ The database suite runs the same calls through this store and the kernel's `make
 
 **Entry points:** `makeEmbeddingTables`, `makeEmbeddingStore`, `modelMatches`, `makeModelIndex`, `EmbeddingTables`, `VectorKind`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
 
+## `./ImageEmbeddings`
+
+The kernel's `ImageEmbeddingStore` and `ImageRanking` ([seams.md](seams.md#imageembeddingstoree-r-and-imagerankinge-r-image-search)), for [image search](discovery-and-search.md#imagesearch).
+
+```ts
+const table = makeImageEmbeddingTable({
+  schema,
+  name: "image_embedding",
+  vector: { kind: "pgvector" },
+});
+// Declare `table.group` in `Database.make`, with `Pgvector.extension`.
+const version = tables.levels.photo.version;
+const embeddings = makeImageEmbeddingStore({
+  table,
+  images: [
+    {
+      table: version,
+      contentHash: version.contentHash,
+      bytesPending: version.bytesPending,
+      mediaKind: version.mediaKind, // optional: only versions it calls `image`
+    },
+  ],
+  client: Db,
+});
+const ranking = makeImageRanking({
+  table,
+  branch: (rank) => publications.photo.searchBranch({ name: "image", rank }),
+  // or, for a leaf with no live pointer: makeSearchBranch({ view, owners, name: "image", rank, client: Db })
+});
+```
+
+- **`makeImageEmbeddingTable({ schema, name, vector })`** builds one table keyed by `hash`: `embedding` (`NULL` for a discarded image), `model`, `provider`, `dimensions`, `input_type` and `embedded_at`. `vector` picks the column as it does for [`./Embeddings`](#embeddings). There is no foreign key, because a content hash is no table's key: wrap the purge store in the kernel's `withImageEmbeddings`, and give `makePurgeStore` its `blobs`, or a purge leaves the vectors.
+- **`makeImageEmbeddingStore({ table, images, client })`** names every version table whose images are searched. A file leaf whose columns are split over two levels of the tree gives the level with `contentHash` and `bytesPending`, and leaves `mediaKind` out if it is on the other: files that are no image are then offered once and discarded.
+  - **`pending(limit, model)`** is one read over those tables with no row from `model`. A text that is no content hash is passed over.
+  - **`write` and `discard`** are one upsert, for the hashes a version still carries. They lock those versions `FOR KEY SHARE`, so a purge at the same time waits and then erases the row, or has already left nothing to write for. Index `content_hash`: this and `MediaReferences` both look it up.
+- **`makeImageRanking({ table, branch, column? })`** scores each row in scope by its image's cosine similarity, through whichever branch the leaf already searches with, so the scope, the owner and the live rows are read one way. `column` is the view's content hash, `contentHash` by default; a view without it ranks nothing.
+- **The ranking is exact.** It compares the query with every image in scope and uses no approximate index, because an index that picks its candidates before the scope is applied can miss images the viewer may see. The time grows with the number of images in scope.
+
+The database suite checks both against the kernel's fakes, with the purge and the gated leaf. On a server it also checks that a purge waits for a write in flight. Its vectors are `double precision[]`; pgvector's SQL is pinned by a unit test.
+
+**Entry points:** `makeImageEmbeddingTable`, `makeImageEmbeddingStore`, `makeImageRanking`, `ImageColumns`.
+
 ## `./Collections`
 
 The kernel's `CollectionStore` ([seams.md → `CollectionStore`](seams.md#collectionstoree-r-the-membership-table)): the positioned members of an ordered family (a list's items, a bibliography's entries, a timeline's events, a website's pages), one membership table per family.
@@ -515,6 +558,7 @@ Every `DELETE` the module issues, with its bound:
 | --- | --- | --- |
 | `PurgeStore.eraseNode(id)` | `DELETE FROM <dependent> WHERE <dependent.id> = $id::uuid`, once per declared dependent | one node's key (a canonical UUID; otherwise none runs) |
 | `PurgeStore.deleteUnreferencedDocuments(hashes)` | `DELETE FROM <documents> WHERE hash IN (decode($h, 'hex'), …) AND NOT EXISTS (SELECT 1 FROM <reference> WHERE <column> = encode(hash, 'hex')) [AND …] RETURNING encode(hash, 'hex')`, once per document table | the given hashes (`definePurge` passes the purged node's own), each only while none of the declared reference columns (at least one, by construction) still carries it |
+| `ImageEmbeddingStore.erase(hashes)` ([`./ImageEmbeddings`](#imageembeddings)) | `DELETE FROM <image vectors> WHERE hash IN (decode($h, 'hex'), …)` | the given hashes (`withImageEmbeddings` passes only those no version still carries) |
 | `AccountErasureStore.setOwner({ id, ownerId: none })` | `DELETE FROM node_owner WHERE node_id = $id` | one node's key |
 
 The database suite runs the same purges through this store and the kernel's `makeInMemoryPurgeStore` over the same chains, and the same queries through `makeInMemoryAccountErasureStore`, and checks every answer agrees. Beyond the fakes, it checks that a failure after `VersionChain.purge` rolls back the owner row, every version and the documents. It also pins the redaction marker: a version by `redactedAs` with no `proposedBy` clears a node, one carrying a `proposedBy` does not, and a tombstoned head never needs redacting.

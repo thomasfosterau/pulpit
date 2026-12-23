@@ -91,7 +91,7 @@ export const truncate = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ readonly name: string }>`
     SELECT format('%I.%I', schemaname, tablename) AS name FROM pg_tables
-    WHERE schemaname IN ('pulpit_test', 'pulpit_plain', 'pulpit_typed')`;
+    WHERE schemaname IN ('pulpit_test', 'pulpit_plain', 'pulpit_typed', 'pulpit_photos')`;
   yield* sql.unsafe(`TRUNCATE ${rows.map((row) => row.name).join(", ")} CASCADE`);
 }).pipe(Effect.orDie);
 

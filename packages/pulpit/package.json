@@ -67,6 +67,7 @@
     "./Erasure": "./src/Erasure.ts",
     "./Export": "./src/Export.ts",
     "./Search": "./src/Search.ts",
+    "./ImageSearch": "./src/ImageSearch.ts",
     "./Budgets": "./src/Budgets.ts",
     "./Reactions": "./src/Reactions.ts",
     "./Tags": "./src/Tags.ts",
@@ -214,6 +215,10 @@
       "./Search": {
         "types": "./dist/Search.d.ts",
         "default": "./dist/Search.js"
+      },
+      "./ImageSearch": {
+        "types": "./dist/ImageSearch.d.ts",
+        "default": "./dist/ImageSearch.js"
       },
       "./Budgets": {
         "types": "./dist/Budgets.d.ts",

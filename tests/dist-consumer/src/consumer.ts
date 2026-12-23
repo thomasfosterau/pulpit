@@ -334,6 +334,13 @@ import {
   type TagsDefinition,
 } from "@thomasfosterau/pulpit/Tags";
 import {
+  imageSearchBranch,
+  sweepImageEmbeddings,
+  type ImageEmbedder,
+  type ImageRanking,
+  type InvalidQueryEmbedding,
+} from "@thomasfosterau/pulpit/ImageSearch";
+import {
   type CacheEvictionFailed,
   makeResourceCache,
   type ResourceCache,
@@ -1519,6 +1526,34 @@ export type _HybridSearch = Assert<
 export type _EmbedPending = Assert<
   Equals<
     ReturnType<typeof embedPending<string, StoreFailure, Transaction>>,
+    Effect.Effect<
+      EmbeddingBatch,
+      StoreFailure | EmbeddingMismatch | EmbeddingDimensionMismatch | InvalidEmbedding,
+      Transaction
+    >
+  >
+>;
+
+// ── image search ─────────────────────────────────────────────────────────
+
+declare const imageEmbedder: ImageEmbedder<StoreFailure, Transaction>;
+declare const imageRanking: ImageRanking<StoreFailure, Transaction>;
+declare const textBranch: SearchBranch<StoreFailure, Transaction>;
+const imageBranch = imageSearchBranch({
+  embedder: imageEmbedder,
+  ranking: imageRanking,
+  minSimilarity: 0.25,
+});
+export const searchWithImages = hybridSearch({ branches: [textBranch, imageBranch] });
+export type _SearchWithImages = Assert<
+  Equals<
+    ReturnType<typeof searchWithImages>,
+    Effect.Effect<ReadonlyArray<FusedHit>, StoreFailure | InvalidQueryEmbedding, Transaction>
+  >
+>;
+export type _SweepImageEmbeddings = Assert<
+  Equals<
+    ReturnType<typeof sweepImageEmbeddings<StoreFailure, Transaction>>,
     Effect.Effect<
       EmbeddingBatch,
       StoreFailure | EmbeddingMismatch | EmbeddingDimensionMismatch | InvalidEmbedding,
