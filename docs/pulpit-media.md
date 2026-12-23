@@ -56,7 +56,7 @@ const serve = renditions.serve({ contentHash, width: 500, accept }).pipe(
 - **The kind comes from the bytes.** A file that only claims to be an image is `other`. Audio and video effect-media can't identify keep the kind the client claimed.
 - **`identifyMediaType` does the same for the stored `mediaType`**: give it to `defineFileWrites` as `identify`. Bytes it doesn't know are stored as `application/octet-stream`, and an SVG gets no `fileUrl` by default. Without it every file is stored as `application/octet-stream`.
 - **`width` and `height` are the displayed size**, turned by the EXIF orientation, or by the rotation an AVIF or HEIF file carries, as an `<img>`'s attributes need. BMP, JPEG XL, SVG and TIFF give none.
-- **`exif`** is the capture time (with its offset when the camera wrote one), the camera, the lens, the orientation and the location. `defineMediaUploads` drops the location unless `keepLocation` is set.
+- **`exif`** is the capture time (with its offset when the camera wrote one), the camera, the lens, the orientation and the location. `defineMediaUploads` drops the location unless `keepLocation` is set, and records the capture time in columns of its own, `capturedAt` and `capturedOffset`, for [sorting and filtering](media.md#media).
 
 `withoutLocation(files)` removes the location from the bytes themselves, before they are hashed and stored: the EXIF GPS directory, and the XMP and IPTC location. It doesn't re-encode the image, and it keeps the rest of the metadata, since the orientation is needed to show the photo upright.
 

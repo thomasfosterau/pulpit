@@ -38,14 +38,18 @@ import {
   defineRenditions,
   MediaDeclarationError,
   MediaExif,
+  CapturedAt,
+  CapturedOffset,
   mediaColumns,
   mediaResourceFields,
   renditionFormat,
   renditionWidth,
+  type ExtractedMediaField,
   type FoundOn,
   type MediaMetadata,
   type RenditionPolicy,
 } from "../src/Media.ts";
+import { always, and, gte, lt, type ListFilter } from "../src/Filter.ts";
 import { ownedAccess } from "../src/Access.ts";
 import { defineSubtype, type LeafRow } from "../src/Subtype.ts";
 import type { Viewer } from "../src/Viewer.ts";
@@ -97,6 +101,8 @@ const MEDIA_COLUMNS = [
   "height",
   "durationSeconds",
   "exif",
+  "capturedAt",
+  "capturedOffset",
 ] as const;
 
 /** One owned media leaf per type, sharing a switchable viewer. */
@@ -143,6 +149,8 @@ describe("mediaResourceFields", () => {
       "height",
       "durationSeconds",
       "exif",
+      "capturedAt",
+      "capturedOffset",
     ]);
   });
 
@@ -175,6 +183,8 @@ describe("mediaColumns", () => {
       height: 3000,
       durationSeconds: null,
       exif: { cameraModel: "X100V", orientation: 1 },
+      capturedAt: null,
+      capturedOffset: null,
     });
     expect(mediaColumns(photo, { keepLocation: true })["exif"]).toEqual({
       cameraModel: "X100V",
@@ -201,6 +211,8 @@ describe("mediaColumns", () => {
       height: null,
       durationSeconds: 184.5,
       exif: null,
+      capturedAt: null,
+      capturedOffset: null,
     });
   });
 
@@ -210,6 +222,30 @@ describe("mediaColumns", () => {
       { keepLocation: true },
     );
     expect(columns["exif"]).toEqual({ location: { latitude: 1, longitude: 2 } });
+  });
+});
+
+describe("the capture time's columns", () => {
+  it.each([
+    { recorded: "2026-05-01T14:30:00", at: "2026-05-01T14:30:00", offset: null },
+    { recorded: "2026-05-01T14:30:00.25+10:00", at: "2026-05-01T14:30:00.25", offset: "+10:00" },
+    { recorded: "2026-05-01T14:30:00Z", at: "2026-05-01T14:30:00", offset: "+00:00" },
+    { recorded: "2026:05:01 14:30:00", at: null, offset: null },
+  ])("$recorded → $at, $offset", ({ recorded, at, offset }) => {
+    const exif = Option.some({ capturedAt: recorded });
+    const columns = mediaColumns({ ...photo, exif }, { keepLocation: false });
+    expect(columns).toMatchObject({
+      capturedAt: at,
+      capturedOffset: offset,
+      exif: { capturedAt: recorded },
+    });
+    expect(decodes(Schema.NullOr(CapturedAt), at)).toBe(true);
+    expect(decodes(Schema.NullOr(CapturedOffset), offset)).toBe(true);
+  });
+
+  it("a writer's correction is a local time, its offset apart", () => {
+    expect(decodes(CapturedAt, "2026-05-01T14:30:00+10:00")).toBe(false);
+    expect(decodes(CapturedAt, "2026-05-01")).toBe(false);
   });
 });
 
@@ -235,6 +271,25 @@ const uploads = (options: { readonly keepLocation?: true } = {}) => {
     options.keepLocation === true ? { ...declaration, keepLocation: true } : declaration,
   );
   return { images, media, blobs, extracted, as };
+};
+
+/** Uploads whose EXIF capture time is the file's name. */
+const takenAt = (fields?: ReadonlyArray<ExtractedMediaField>) => {
+  const { leaf } = setup();
+  const images = leaf("images");
+  const media = defineMediaUploads({
+    files: defineFileWrites({
+      leaf: images.ops,
+      blobs: makeInMemoryBlobStore(),
+      transact: (effect) => effect,
+    }),
+    extractor: {
+      extract: ({ filename }) =>
+        Effect.succeed({ ...photo, exif: Option.some({ capturedAt: filename }) }),
+    },
+    ...(fields !== undefined && { fields }),
+  });
+  return { images, media };
 };
 
 describe("defineMediaUploads", () => {
@@ -294,6 +349,82 @@ describe("defineMediaUploads", () => {
         mediaKind: "image",
       });
       expect(replaced.contentHash).toBe(yield* sha256Hex(bytesOf("two")));
+    }),
+  );
+
+  it.effect("lists photos in capture order and by date, those without a time last", () =>
+    Effect.gen(function* () {
+      const { images, media } = takenAt();
+      const add = (name: string) =>
+        media.create({
+          id: Option.none(),
+          state: { visibility: "public", caption: name },
+          upload: { ...upload(name), filename: name },
+        });
+      yield* Effect.forEach(
+        ["2026-06-01T00:00:00", "unknown", "2026-05-31T23:59:59.5-08:00", "2026-05-31T23:59:59"],
+        add,
+        { concurrency: 1 },
+      );
+      const list = (where: ListFilter = always) =>
+        Effect.map(
+          images.ops.list({
+            limit: 10,
+            offset: 0,
+            orderBy: [{ column: "capturedAt", direction: "asc" }],
+            includeDeleted: false,
+            where,
+          }),
+          ({ rows }) => rows.map((row) => row["caption"]),
+        );
+      expect(yield* list()).toEqual([
+        "2026-05-31T23:59:59",
+        "2026-05-31T23:59:59.5-08:00",
+        "2026-06-01T00:00:00",
+        "unknown",
+      ]);
+      expect(
+        yield* list(and(gte("capturedAt", "2026-05-01"), lt("capturedAt", "2026-06-01"))),
+      ).toEqual(["2026-05-31T23:59:59", "2026-05-31T23:59:59.5-08:00"]);
+    }),
+  );
+
+  it.effect("a capture time the writer gives stands over the file's, offset and all", () =>
+    Effect.gen(function* () {
+      const { images, media } = takenAt();
+      const scan = { ...upload("scan"), filename: "2026-05-01T14:30:00+10:00" };
+      const { id } = yield* media.create({
+        id: Option.none(),
+        state: { visibility: "public", capturedAt: "1974-08-09T12:00:00" },
+        upload: scan,
+      });
+      expect(yield* images.ops.get(id)).toMatchObject({
+        capturedAt: "1974-08-09T12:00:00",
+        capturedOffset: null,
+        exif: { capturedAt: "2026-05-01T14:30:00+10:00" },
+      });
+      // New bytes are a new photo: its own time is recorded unless the patch gives one.
+      yield* media.replace({ id, upload: scan });
+      expect(yield* images.ops.get(id)).toMatchObject({
+        capturedAt: "2026-05-01T14:30:00",
+        capturedOffset: "+10:00",
+      });
+    }),
+  );
+
+  it.effect("records only the fields the leaf stores", () =>
+    Effect.gen(function* () {
+      const { images, media } = takenAt(["width", "height"]);
+      yield* media.create({
+        id: Option.none(),
+        state: { visibility: "public", capturedAt: "1974-08-09T12:00:00" },
+        upload: upload("one"),
+      });
+      const state = images.chain.rows()[0]?.state ?? {};
+      expect(state).toMatchObject({ width: 4000, height: 3000 });
+      expect(R.keys(state)).not.toContain("mediaKind");
+      expect(R.keys(state)).not.toContain("durationSeconds");
+      expect(R.keys(state)).not.toContain("capturedOffset");
     }),
   );
 

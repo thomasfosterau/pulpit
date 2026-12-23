@@ -15,8 +15,9 @@
  *
  * - **A media item is a file leaf** (`./Blobs`) that also spreads
  *   {@link mediaResourceFields}: the editorial fields (alt text, caption,
- *   licence) the writer sets, and the extracted ones (kind, dimensions,
- *   duration, an EXIF subset) the upload pipeline records.
+ *   licence) the writer sets, the extracted ones (kind, dimensions,
+ *   duration, an EXIF subset) the upload pipeline records, and the capture
+ *   time, which the pipeline records and the writer may correct.
  * - **The upload pipeline** ({@link defineMediaUploads}) runs the
  *   application's {@link MetadataExtractor} over the upload, records what
  *   it found, and stores the bytes through `./Blobs`' commit-ordered write,
@@ -68,7 +69,7 @@ import { defineCollection, type CollectionDefinition, type CollectionOps } from 
 import { qOf } from "./internal/qvalue.ts";
 import { MAX_PAGE_LIMIT } from "./Filter.ts";
 import type { SubtypeOps } from "./Subtype.ts";
-import type { ChainState } from "./VersionChain.ts";
+import type { ChainPatch, ChainState, ColumnValue } from "./VersionChain.ts";
 
 // ── Vocabulary ────────────────────────────────────────────────────────
 
@@ -131,6 +132,43 @@ export const MediaExif = Schema.Struct({
 export type MediaExif = typeof MediaExif.Type;
 
 /**
+ * When a photo or video was taken, as the clock there read: an ISO 8601
+ * local date and time to the second or finer, with no offset
+ * (`2026-05-01T14:30:00`). Its text sorts and filters in time order, so
+ * `gte("capturedAt", "2026-05-01")` and `lt("capturedAt", "2026-06-01")` are
+ * the photos of May, wherever each was taken.
+ *
+ * @since 0.6.0
+ */
+export const CapturedAt = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$/, {
+    description: "an ISO 8601 local date and time with no offset, such as 2026-05-01T14:30:00",
+  }),
+);
+/**
+ * The {@link CapturedAt} string.
+ *
+ * @since 0.6.0
+ */
+export type CapturedAt = typeof CapturedAt.Type;
+
+/**
+ * The offset from UTC where a photo or video was taken, such as `+10:00`.
+ * Most cameras record none.
+ *
+ * @since 0.6.0
+ */
+export const CapturedOffset = Schema.String.check(
+  Schema.isPattern(/^[+-]\d{2}:\d{2}$/, { description: "an offset from UTC, such as +10:00" }),
+);
+/**
+ * The {@link CapturedOffset} string.
+ *
+ * @since 0.6.0
+ */
+export type CapturedOffset = typeof CapturedOffset.Type;
+
+/**
  * The attributes a media leaf's resource carries beside `./Blobs`'
  * `fileResourceFields`:
  *
@@ -139,9 +177,14 @@ export type MediaExif = typeof MediaExif.Type;
  * - the extracted fields, server-set by {@link defineMediaUploads} and
  *   read-only on the wire: `mediaKind`, `width` / `height` (pixels),
  *   `durationSeconds`, and `exif`, each `null` when the extractor found
- *   nothing.
+ *   nothing;
+ * - the capture time, `capturedAt` ({@link CapturedAt}) and `capturedOffset`
+ *   ({@link CapturedOffset}), recorded from the file and open to the writer's
+ *   correction. `exif.capturedAt` keeps what the file said.
  *
- * Spread into the media leaf's `Resource.make({ attributes })`.
+ * Spread into the media leaf's `Resource.make({ attributes })`. A leaf that
+ * stores fewer names them as {@link defineMediaUploads}' `fields`, and leaves
+ * the rest out of the spread.
  *
  * @since 0.2.0
  */
@@ -154,6 +197,8 @@ export const mediaResourceFields = {
   height: Resource.readOnlyAttribute(Schema.NullOr(Schema.Int)),
   durationSeconds: Resource.readOnlyAttribute(Schema.NullOr(Schema.Finite)),
   exif: Resource.readOnlyAttribute(Schema.NullOr(MediaExif)),
+  capturedAt: Resource.attribute(Schema.NullOr(CapturedAt), { create: "optional" }),
+  capturedOffset: Resource.attribute(Schema.NullOr(CapturedOffset), { create: "optional" }),
 } as const;
 
 // ── Errors ────────────────────────────────────────────────────────────
@@ -219,9 +264,40 @@ const compact = (
   R.filter(entries, (value): value is Schema.Json => value !== undefined);
 
 /**
+ * A column {@link defineMediaUploads} records from an upload.
+ *
+ * @since 0.6.0
+ */
+export type ExtractedMediaField =
+  | "mediaKind"
+  | "width"
+  | "height"
+  | "durationSeconds"
+  | "exif"
+  | "capturedAt"
+  | "capturedOffset";
+
+const EXIF_TIME = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?)(Z|[+-]\d{2}:\d{2})?$/;
+
+/** The recorded capture time as its local time and offset, each `null` when not recorded in that form. */
+const captureColumns = (exif: Option.Option<MediaExif>) => {
+  const parts = Option.flatMap(exif, ({ capturedAt = "" }) =>
+    Option.fromNullishOr(EXIF_TIME.exec(capturedAt)),
+  );
+  return {
+    capturedAt: Option.getOrNull(Option.flatMapNullishOr(parts, ([, local]) => local)),
+    capturedOffset: Option.getOrNull(
+      Option.flatMapNullishOr(parts, ([, , offset]) => (offset === "Z" ? "+00:00" : offset)),
+    ),
+  };
+};
+
+/**
  * The columns a media version records for `metadata`: `exif` as a JSON
  * object (`null` when the extractor found none), without `location` unless
- * `keepLocation` is true, and `null` for each measurement it didn't find.
+ * `keepLocation` is true, its capture time split into `capturedAt` and
+ * `capturedOffset`, and `null` for each measurement it didn't find. With
+ * `fields`, only those columns.
  *
  * @example
  * ```ts
@@ -242,6 +318,8 @@ const compact = (
  *   height: 800,
  *   durationSeconds: null,
  *   exif: { cameraModel: "X100" },
+ *   capturedAt: null,
+ *   capturedOffset: null,
  * });
  * ```
  *
@@ -249,32 +327,55 @@ const compact = (
  */
 export const mediaColumns = (
   metadata: MediaMetadata,
-  options: { readonly keepLocation: boolean },
-): ChainState => ({
-  mediaKind: metadata.kind,
-  width: Option.getOrNull(metadata.width),
-  height: Option.getOrNull(metadata.height),
-  durationSeconds: Option.getOrNull(metadata.durationSeconds),
-  exif: Option.match(metadata.exif, {
-    onNone: () => null,
-    onSome: (exif) =>
-      compact({
-        capturedAt: exif.capturedAt,
-        cameraMake: exif.cameraMake,
-        cameraModel: exif.cameraModel,
-        lens: exif.lens,
-        orientation: exif.orientation,
-        location:
-          !options.keepLocation || exif.location === undefined
-            ? undefined
-            : compact({
-                latitude: exif.location.latitude,
-                longitude: exif.location.longitude,
-                altitude: exif.location.altitude,
-              }),
-      }),
-  }),
-});
+  options: {
+    readonly keepLocation: boolean;
+    readonly fields?: ReadonlyArray<ExtractedMediaField>;
+  },
+): ChainState => {
+  const columns = everyColumn(metadata, options.keepLocation);
+  const { fields } = options;
+  return fields === undefined ? columns : R.filter(columns, (_, name) => fields.includes(name));
+};
+
+/** Every extracted column. */
+const everyColumn = (metadata: MediaMetadata, keepLocation: boolean) =>
+  ({
+    mediaKind: metadata.kind,
+    width: Option.getOrNull(metadata.width),
+    height: Option.getOrNull(metadata.height),
+    durationSeconds: Option.getOrNull(metadata.durationSeconds),
+    exif: Option.match(metadata.exif, {
+      onNone: () => null,
+      onSome: (exif) =>
+        compact({
+          capturedAt: exif.capturedAt,
+          cameraMake: exif.cameraMake,
+          cameraModel: exif.cameraModel,
+          lens: exif.lens,
+          orientation: exif.orientation,
+          location:
+            !keepLocation || exif.location === undefined
+              ? undefined
+              : compact({
+                  latitude: exif.location.latitude,
+                  longitude: exif.location.longitude,
+                  altitude: exif.location.altitude,
+                }),
+        }),
+    }),
+    ...captureColumns(metadata.exif),
+  }) satisfies { readonly [Field in ExtractedMediaField]: ColumnValue };
+
+/**
+ * The extracted columns, less the capture time where the writer gives one:
+ * theirs then stands, with the offset they give or none.
+ */
+const underWriter = (extracted: ChainState, written: ChainPatch): ChainState => {
+  const { capturedAt = null, capturedOffset = null } = written;
+  if (capturedAt === null || !R.has(extracted, "capturedAt")) return extracted;
+  const kept = { ...extracted, capturedAt };
+  return R.has(extracted, "capturedOffset") ? { ...kept, capturedOffset } : kept;
+};
 
 /**
  * The operations {@link defineMediaUploads} produces: `./Blobs`' file
@@ -285,7 +386,8 @@ export const mediaColumns = (
 export interface MediaUploadOps<FE, XE, R> {
   /**
    * Create a media node from an upload, its editorial fields (and any other
-   * leaf column) in `state`. Fails with the extractor's `XE` before anything
+   * leaf column) in `state`. A `capturedAt` given there is kept over the
+   * file's own. Fails with the extractor's `XE` before anything
    * is written, and as the file write's `create` does.
    */
   readonly create: (
@@ -294,6 +396,7 @@ export interface MediaUploadOps<FE, XE, R> {
   /**
    * Replace a media node's bytes, re-recording their metadata in the same
    * version; the editorial fields carry forward unless `patch` sets them.
+   * The capture time is the new file's, unless `patch` gives a `capturedAt`.
    * Fails with the extractor's `XE`, and as the file write's `replace` does.
    */
   readonly replace: (
@@ -314,11 +417,21 @@ export const defineMediaUploads = <FE, XE, R>(definition: {
   readonly extractor: MetadataExtractor<XE, R>;
   /** Record EXIF location (stripped by default). */
   readonly keepLocation?: true;
+  /**
+   * The extracted columns the leaf stores, for one without them all: an
+   * image-only leaf has no use for `durationSeconds`. Default: every one.
+   *
+   * @since 0.6.0
+   */
+  readonly fields?: ReadonlyArray<ExtractedMediaField>;
 }): MediaUploadOps<FE, XE, R> => {
-  const { files, extractor } = definition;
-  const keepLocation = definition.keepLocation === true;
+  const { files, extractor, fields } = definition;
+  const options = {
+    keepLocation: definition.keepLocation === true,
+    ...(fields !== undefined && { fields }),
+  };
   const columnsOf = (upload: Upload) =>
-    Effect.map(extractor.extract(upload), (metadata) => mediaColumns(metadata, { keepLocation }));
+    Effect.map(extractor.extract(upload), (metadata) => mediaColumns(metadata, options));
 
   const create = Effect.fn("media.create")(function* (input: {
     readonly id: Option.Option<string>;
@@ -326,12 +439,18 @@ export const defineMediaUploads = <FE, XE, R>(definition: {
     readonly upload: Upload;
   }) {
     const columns = yield* columnsOf(input.upload);
-    return yield* files.create({ ...input, state: { ...input.state, ...columns } });
+    return yield* files.create({
+      ...input,
+      state: { ...input.state, ...underWriter(columns, input.state) },
+    });
   });
 
   const replace = Effect.fn("media.replace")(function* (input: ReplaceInput) {
     const columns = yield* columnsOf(input.upload);
-    return yield* files.replace({ ...input, patch: { ...input.patch, ...columns } });
+    return yield* files.replace({
+      ...input,
+      patch: { ...input.patch, ...underWriter(columns, input.patch ?? {}) },
+    });
   });
 
   return { create, replace };
