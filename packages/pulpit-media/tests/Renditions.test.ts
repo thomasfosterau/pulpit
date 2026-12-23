@@ -23,6 +23,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import { expect } from "vite-plus/test";
+import type { ImageEdits } from "../src/Edits.ts";
 import { imageRenditions, imageSize } from "../src/Renditions.ts";
 import { imageLeaf, photo, turnedAvif } from "./fixtures/images.ts";
 
@@ -30,6 +31,9 @@ const fileOf = ({ contentHash, bytesPending }: LeafRow) =>
   P.isString(contentHash)
     ? Option.some({ contentHash, bytesPending: bytesPending !== false })
     : Option.none();
+
+/** Where the photo is used: a page that edits it in its hero slot alone. */
+const heroEdits: ImageEdits = { rotate: 90, crop: { x: 0, y: 0, width: 0.5, height: 1 } };
 
 /** The kernel's gated renditions over an image leaf, and an uploaded photo of 40 by 30 stored pixels. */
 const setup = (policy: RenditionPolicy) =>
@@ -41,6 +45,13 @@ const setup = (policy: RenditionPolicy) =>
       references,
       leaves: [{ ops, fileOf }],
       transform: imageRenditions({ blobs, quality: 60 }),
+      uses: [
+        {
+          type: "pages",
+          editsOf: ({ slot }) =>
+            Effect.succeed(slot === "hero" ? Option.some(heroEdits) : Option.none()),
+        },
+      ],
     });
     const { id, contentHash } = yield* files.create({
       id: Option.none(),
@@ -52,7 +63,7 @@ const setup = (policy: RenditionPolicy) =>
       },
     });
     references.add(contentHash, { type: "images", id });
-    return { renditions, blobs, contentHash };
+    return { renditions, blobs, contentHash, image: { type: "images", id } };
   });
 
 layer(WasmNode.layer)("imageRenditions", (it) => {
@@ -79,6 +90,30 @@ layer(WasmNode.layer)("imageRenditions", (it) => {
       const { rendition, size } = yield* renditions.serve({ contentHash, width: 640 });
       expect(size).toEqual(Option.some({ width: 30, height: 40 }));
       expect(Encoded.dimensions(rendition)).toMatchObject(Option.some({ width: 30, height: 40 }));
+    }),
+  );
+
+  it.effect("one stored photo is served edited where a page edits it, and whole elsewhere", () =>
+    Effect.gen(function* () {
+      const { renditions, contentHash, image } = yield* setup({
+        widths: [640],
+        formats: ["image/jpeg"],
+        ratios: { square: { width: 1, height: 1 } },
+      });
+      const sizeAs = (slot: string, ratio?: string) =>
+        Effect.map(
+          renditions.serve({
+            contentHash,
+            width: 640,
+            use: { type: "pages", id: "p-1", slot, image },
+            ...(ratio !== undefined && { ratio }),
+          }),
+          ({ size }) => size,
+        );
+      // Upright it is 30 by 40; turned, 40 by 30; its left half, 20 by 30.
+      expect(yield* sizeAs("hero")).toEqual(Option.some({ width: 20, height: 30 }));
+      expect(yield* sizeAs("inline")).toEqual(Option.some({ width: 30, height: 40 }));
+      expect(yield* sizeAs("hero", "square")).toEqual(Option.some({ width: 20, height: 20 }));
     }),
   );
 

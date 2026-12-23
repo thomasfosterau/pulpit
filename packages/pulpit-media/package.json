@@ -34,6 +34,7 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./Edits": "./src/Edits.ts",
     "./Renditions": "./src/Renditions.ts",
     "./Uploads": "./src/Uploads.ts"
   },
@@ -42,6 +43,10 @@
       ".": {
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
+      },
+      "./Edits": {
+        "types": "./dist/Edits.d.ts",
+        "default": "./dist/Edits.js"
       },
       "./Renditions": {
         "types": "./dist/Renditions.d.ts",

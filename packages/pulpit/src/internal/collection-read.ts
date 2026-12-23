@@ -26,11 +26,9 @@ const entryOrder: Order.Order<CollectionEntry> = Order.combine(
   Order.mapInput(byCodePoint, (entry: CollectionEntry) => entry.memberId),
 );
 
-/** The whole order, as ids: one bounded read, one past the limit when over-full. */
+/** The whole order: one bounded read, one past the limit when over-full. */
 export const orderOf = <E, R>(store: Pick<CollectionStore<E, R>, "entries">, parentId: string) =>
-  Effect.map(store.entries(parentId, MAX_MEMBERS + 1), (entries) =>
-    Arr.map(Arr.sort(entries, entryOrder), (entry) => entry.memberId),
-  );
+  Effect.map(store.entries(parentId, MAX_MEMBERS + 1), (entries) => Arr.sort(entries, entryOrder));
 
 /** One page of the members `getMany` answers, in order. The caller has gated the parent. */
 export const membersPage = Effect.fnUntraced(function* <Member, E, R>(
@@ -39,13 +37,14 @@ export const membersPage = Effect.fnUntraced(function* <Member, E, R>(
   parentId: string,
   request: { readonly limit: number; readonly offset: number },
 ) {
-  const ids = Arr.take(yield* orderOf(store, parentId), MAX_MEMBERS);
+  const order = Arr.take(yield* orderOf(store, parentId), MAX_MEMBERS);
+  const ids = Arr.map(order, (entry) => entry.memberId);
   const readable = Arr.isReadonlyArrayNonEmpty(ids)
     ? yield* getMany(ids)
     : HashMap.empty<string, Member>();
   const shown = Arr.getSomes(
-    Arr.map(ids, (memberId) =>
-      Option.map(HashMap.get(readable, memberId), (resource) => ({ memberId, resource })),
+    Arr.map(order, ({ memberId, data }) =>
+      Option.map(HashMap.get(readable, memberId), (resource) => ({ memberId, resource, data })),
     ),
   );
   const { limit, offset } = pageWindow(request);

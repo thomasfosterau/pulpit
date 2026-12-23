@@ -236,7 +236,8 @@ Filled by the application over its file leaves' tables, only to run `./BlobMaint
 
 - `MetadataExtractor.extract(upload)` reads the upload's bytes (an EXIF parser, `ffprobe`, a media service's probe) and returns `MediaMetadata`: the `kind`, and each of `width`, `height`, `durationSeconds` and `exif` as an `Option`. It applies no policy; `defineMediaUploads` applies its `keepLocation` setting after it. A failure (its `E`) fails the upload before anything is written. It can't change the bytes that are stored: strip their own EXIF in the `files` it is declared beside, as pulpit-media's `withoutLocation` does.
 - `MediaReferences.referencing(contentHash, { after, limit })` lists up to `limit` `{ type, id }` nodes whose versions reference the hash, each node once, in one stable order, starting after `after`: an index on the file leaves' `(content_hash, type, id)` (`SELECT DISTINCT type, id FROM file_versions WHERE content_hash = $1 AND (type, id) > ($2, $3) ORDER BY type, id LIMIT $4`, without the row comparison when `after` is none), or the file-usage edges. A page shorter than `limit` is the last. It applies no visibility: the gate re-reads each node through its own leaf, and a ref the reader can't see counts for nothing.
-- `RenditionTransform.render({ contentHash, width, format })` produces the variant, `{ rendition, size }`: a URL, a response or bytes, and its real width and height, or none when it can't tell. It is keyed by all three so it can be cached immutably. It is called only after the gate has passed, with a width from the policy's buckets and a format from its list.
+- `RenditionTransform.render({ contentHash, width, format, ratio?, edits? })` produces the variant, `{ rendition, size }`: a URL, a response or bytes, and its real width and height, or none when it can't tell. It is keyed by all of them so it can be cached immutably. It applies `edits` (the JSON object the use stores) to the upright original, then crops to `ratio`; one that can't apply either must fail rather than ignore it.
+- `MediaUses.editsOf(use)` reads the edits one node makes to an image it uses, through that node's own gated read: none for no edits, `NodeNotFound` for a node the viewer can't read or one that doesn't use `use.image`. It is called only after the gate has passed, with a width from the policy's buckets and a format from its list.
 
 ## `PathStore<E, R>`: the path table
 
@@ -371,11 +372,11 @@ Filled by the application, for `./Cache`'s `makeResourceCache`. Each entry is `{
 
 Filled by the application over its own membership table:
 
-- **Columns:** `parent_id` and `member_id` (foreign keys to `core.node`, `ON DELETE CASCADE`) and `position` (`integer`), with primary key `(parent_id, member_id)` and an index on `(parent_id, position)`.
+- **Columns:** `parent_id` and `member_id` (foreign keys to `core.node`, `ON DELETE CASCADE`) `position` (`integer`) and `data` (`jsonb`, nullable: a JSON object about the membership), with primary key `(parent_id, member_id)` and an index on `(parent_id, position)`.
 - **`entries(parentId, limit)`** is `ORDER BY position, member_id LIMIT $limit`.
-- **`replace(parentId, entries)`** rewrites the parent's order in one statement, in the caller's transaction: a CTE `DELETE`s the parent's rows whose member is not in `entries`, and an `INSERT … ON CONFLICT (parent_id, member_id) DO UPDATE SET position = EXCLUDED.position` writes the rest. A `DELETE` of every row and an `INSERT` of the same keys can't share one statement on PostgreSQL, since its sub-statements see one snapshot (`pulpit-pg/collections` is this shape).
+- **`replace(parentId, entries)`** rewrites the parent's order in one statement, in the caller's transaction: a CTE `DELETE`s the parent's rows whose member is not in `entries`, and an `INSERT … ON CONFLICT (parent_id, member_id) DO UPDATE SET position = EXCLUDED.position, data = EXCLUDED.data` writes the rest. A `DELETE` of every row and an `INSERT` of the same keys can't share one statement on PostgreSQL, since its sub-statements see one snapshot (`pulpit-pg/collections` is this shape).
 
-It applies no policy and never opens a transaction. A versioned family's parent column is a `jsonb` array of member ids on the parent's version table.
+It applies no policy and never opens a transaction. A versioned family's parent column is a `jsonb` array of member ids (`{ id, data }` for a member with data) on the parent's version table.
 
 ## `SocialStore<E, R>`: the relationship table
 

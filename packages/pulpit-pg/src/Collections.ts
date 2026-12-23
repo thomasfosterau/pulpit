@@ -5,7 +5,7 @@
  * on PostgreSQL: one membership table per ordered
  * family (a list's items, a bibliography's entries, a menu's pages), keyed
  * `(parent_id, member_id)`, both referencing the tree's identity row and
- * cascading, with each member's `position`. Every call runs in the caller's
+ * cascading, with each member's `position` and `data`. Every call runs in the caller's
  * transaction.
  *
  * @since 0.0.0
@@ -29,8 +29,8 @@ import { identityId } from "./internal/tree.ts";
 
 /**
  * Build one ordered family's membership table, `name`: `parent_id` and
- * `member_id` (both referencing the identity row, cascading) and
- * `position` (`integer`), primary key `(parent_id, member_id)`, indexed on
+ * `member_id` (both referencing the identity row, cascading), `position`
+ * (`integer`) and `data` (`jsonb`, nullable), primary key `(parent_id, member_id)`, indexed on
  * `(parent_id, position)`.
  *
  * @example
@@ -64,6 +64,7 @@ export const makeCollectionTable = (options: {
       parentId: node("parent_id"),
       memberId: node("member_id"),
       position: Column.integer(),
+      data: Column.jsonb(Schema.JsonObject).nullable(),
     },
     (t) => [Constraint.primaryKey({ name: `${name}_pkey`, columns: [t.parentId, t.memberId] })],
   );
@@ -78,7 +79,13 @@ export const makeCollectionTable = (options: {
 export type CollectionTable = ReturnType<typeof makeCollectionTable>["table"];
 
 const decodeEntries = Schema.decodeUnknownEffect(
-  Schema.Array(Schema.Struct({ memberId: Schema.String, position: Schema.Int })),
+  Schema.Array(
+    Schema.Struct({
+      memberId: Schema.String,
+      position: Schema.Int,
+      data: Schema.Option(Schema.JsonObject),
+    }),
+  ),
 );
 
 /**
@@ -89,8 +96,8 @@ const decodeEntries = Schema.decodeUnknownEffect(
  *   $limit` (none for a limit below one).
  * - `replace(parentId, entries)` rewrites the parent's order: it deletes
  *   the parent's rows whose member is not in `entries`, then upserts the
- *   rest (`ON CONFLICT (parent_id, member_id) DO UPDATE SET position =
- *   EXCLUDED.position`), two statements in the caller's transaction. A
+ *   rest (`ON CONFLICT (parent_id, member_id) DO UPDATE` its position and
+ *   data), two statements in the caller's transaction. A
  *   member named twice keeps its first entry; no entries is the `DELETE`
  *   alone.
  *
@@ -114,6 +121,7 @@ export const makeCollectionStore = <I>(config: {
               .select({
                 memberId: sql`${table.memberId}::text`.as(Schema.String),
                 position: table.position,
+                data: table.data,
               })
               .from(table)
               .where(eq(table.parentId, parentId))
@@ -142,10 +150,17 @@ export const makeCollectionStore = <I>(config: {
         if (!Arr.isReadonlyArrayNonEmpty(kept)) return;
         yield* db
           .insert(table)
-          .values(Arr.map(kept, ({ memberId, position }) => ({ parentId, memberId, position })))
+          .values(
+            Arr.map(kept, ({ memberId, position, data }) => ({
+              parentId,
+              memberId,
+              position,
+              data,
+            })),
+          )
           .onConflictDoUpdate({
             target: [table.parentId, table.memberId],
-            set: { position: excluded(table.position) },
+            set: { position: excluded(table.position), data: excluded(table.data) },
           });
       });
     },

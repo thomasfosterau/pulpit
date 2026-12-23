@@ -134,6 +134,41 @@ describe("defineCollection — mutable order (the default)", () => {
     }),
   );
 
+  it.effect("gates a member's data as the collection's own reads and writes are", () =>
+    Effect.gen(function* () {
+      const { lists, items, collection, as, create } = setup();
+      const list = yield* create(lists.ops, "public");
+      const closed = yield* create(lists.ops, "private");
+      const shown = yield* create(items.ops, "public");
+      const hidden = yield* create(items.ops, "private");
+      const me = Option.some(member);
+      const stranger = Option.some(otherMember);
+      const data = Option.some({ note: "ours" });
+      yield* as(me, collection.append(list, shown));
+      yield* as(me, collection.append(list, hidden));
+      yield* as(me, collection.append(closed, shown));
+      yield* as(me, collection.setData(list, shown, data));
+      expect(yield* as(stranger, collection.dataOf(list, shown))).toEqual(data);
+      // The same item in another list has its own.
+      expect(yield* as(me, collection.dataOf(closed, shown))).toEqual(Option.none());
+      const refused = [
+        [as(stranger, collection.dataOf(list, hidden)), "NodeNotFound"],
+        [as(stranger, collection.dataOf(closed, shown)), "NodeNotFound"],
+        [as(me, collection.dataOf(list, "nope")), "NodeNotFound"],
+        [as(stranger, collection.setData(list, shown, Option.none())), "Forbidden"],
+        [as(me, collection.setData(list, "nope", data)), "NotMember"],
+      ] as const;
+      yield* Effect.forEach(
+        refused,
+        ([effect, tag]) =>
+          Effect.map(tagOf<unknown, { readonly _tag: string }>(effect), (found) =>
+            expect(found).toEqual(Option.some(tag)),
+          ),
+        { concurrency: 1 },
+      );
+    }),
+  );
+
   it.effect("gates a write on the parent's write gate", () =>
     Effect.gen(function* () {
       const { lists, items, collection, as, create } = setup();
@@ -206,6 +241,7 @@ describe("defineCollection — mutable order (the default)", () => {
         Array.from({ length: MAX_COLLECTION_SIZE }, (_, position) => ({
           memberId: `m-${position}`,
           position,
+          data: Option.none(),
         })),
       );
       expect(yield* tagOf(as(Option.some(member), collection.append(list, a)))).toEqual(
@@ -235,6 +271,34 @@ describe("defineCollection — order versioned with the parent", () => {
       yield* as(me, collection.resync(list));
       expect(yield* order(list)).toEqual([a, b]);
     }),
+  );
+
+  it.effect(
+    "a member's data is a parent version, and comes back when that version is restored",
+    () =>
+      Effect.gen(function* () {
+        const { lists, items, collection, as, create } = setup(true);
+        const me = Option.some(member);
+        const list = yield* create(lists.ops, "public");
+        const a = yield* create(items.ops, "public");
+        const b = yield* create(items.ops, "public");
+        yield* as(me, collection.append(list, a));
+        yield* as(me, collection.append(list, b));
+        yield* as(me, collection.setData(list, a, Option.some({ rotate: 90 })));
+        // Moving the member keeps its data, and clearing it is one more version.
+        yield* as(me, collection.move(list, a, 1));
+        const kept = lists.chain.rows().findLast((row) => row.id === list);
+        expect(kept?.state["memberOrder"]).toEqual([b, { id: a, data: { rotate: 90 } }]);
+        yield* as(me, collection.setData(list, a, Option.none()));
+        expect(yield* as(me, collection.dataOf(list, a))).toEqual(Option.none());
+        yield* as(me, lists.ops.restoreVersion(list, kept?.version ?? 0n));
+        yield* as(me, collection.resync(list));
+        const { rows } = yield* as(me, collection.list(list, { limit: 10, offset: 0 }));
+        expect(rows.map(({ memberId, data }) => [memberId, data])).toEqual([
+          [b, Option.none()],
+          [a, Option.some({ rotate: 90 })],
+        ]);
+      }),
   );
 
   it.effect("resync adopts only members the writer can read (gate parity with append)", () =>

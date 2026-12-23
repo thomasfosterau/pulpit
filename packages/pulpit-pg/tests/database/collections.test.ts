@@ -52,7 +52,7 @@ beforeEach(() =>
 );
 
 const order = (...members: ReadonlyArray<string>): ReadonlyArray<CollectionEntry> =>
-  Arr.map(members, (memberId, position) => ({ memberId, position }));
+  Arr.map(members, (memberId, position) => ({ memberId, position, data: Option.none() }));
 
 const replaceBoth = (parentId: string, entries: ReadonlyArray<CollectionEntry>) =>
   Effect.gen(function* () {
@@ -76,9 +76,16 @@ describe("CollectionStore over PostgreSQL agrees with the in-memory store", () =
         { entries: order(m1, m2, m4, m5) },
         {
           entries: [
-            { memberId: m4, position: 0 },
-            { memberId: m2, position: 0 },
-            { memberId: m1, position: 1 },
+            { memberId: m4, position: 0, data: Option.none() },
+            { memberId: m2, position: 0, data: Option.none() },
+            { memberId: m1, position: 1, data: Option.some({ crop: { x: 0.25 }, tags: [null] }) },
+          ],
+        },
+        // The same members with one's data changed and the other's cleared.
+        {
+          entries: [
+            { memberId: m4, position: 0, data: Option.some({ rotate: 90 }) },
+            { memberId: m1, position: 1, data: Option.none() },
           ],
         },
         { entries: order() },
@@ -123,15 +130,15 @@ describe("beyond the in-memory fake", () => {
     Effect.gen(function* () {
       yield* run(
         store.replace(listA, [
-          { memberId: m2, position: 0 },
-          { memberId: "nope", position: 1 },
-          { memberId: m2, position: 2 },
-          { memberId: m1, position: 3 },
+          { memberId: m2, position: 0, data: Option.none() },
+          { memberId: "nope", position: 1, data: Option.none() },
+          { memberId: m2, position: 2, data: Option.none() },
+          { memberId: m1, position: 3, data: Option.none() },
         ]),
       );
       expect(yield* run(store.entries(listA, 10))).toEqual([
-        { memberId: m2, position: 0 },
-        { memberId: m1, position: 3 },
+        { memberId: m2, position: 0, data: Option.none() },
+        { memberId: m1, position: 3, data: Option.none() },
       ]);
       yield* run(store.replace("nope", order(m1)));
       expect(yield* run(store.entries("nope", 10))).toEqual([]);
@@ -143,7 +150,9 @@ describe("beyond the in-memory fake", () => {
       yield* run(store.replace(listA, order(m1, m2)));
       yield* run(store.replace(listB, order(m1)));
       yield* run(chains.links.purge(m1));
-      expect(yield* run(store.entries(listA, 10))).toEqual([{ memberId: m2, position: 1 }]);
+      expect(yield* run(store.entries(listA, 10))).toEqual([
+        { memberId: m2, position: 1, data: Option.none() },
+      ]);
       expect(yield* run(store.entries(listB, 10))).toEqual([]);
       yield* run(chains.links.purge(listA));
       const rows = yield* run(

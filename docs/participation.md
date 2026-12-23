@@ -205,9 +205,19 @@ yield * shareLinks.members(token, { limit: 50, offset: 0 });
     references: { referencing: () => Effect.succeed([]) }, // only the node the address names
     leaves: [{ ops: shareLinks.through(token, "photos"), fileOf }],
     transform,
+    uses: [
+      {
+        type: "albums",
+        editsOf: (use) => shareLinks.dataOf(token, use.id, use.image.id),
+      },
+    ],
   });
-  renditions.serve({ contentHash, width, node: { type: "photos", id } });
+  const image = { type: "photos", id };
+  renditions.serve({ contentHash, width, use: { type: "albums", id: albumId, image } }); // as the album crops it
+  renditions.serve({ contentHash, width, node: image }); // as it was uploaded
   ```
+
+  A member's `data`, its crop included, is shown at every step of `shows`, and a crop hides nothing from someone who holds the link.
 
   For a route that serves the original, pass `{ originals: true }` to `through` and gate on `readable`.
 

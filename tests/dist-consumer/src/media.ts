@@ -42,7 +42,7 @@ interface StoreDb {
   readonly db: true;
 }
 
-export type _Root = Assert<Equals<keyof typeof PulpitMedia, "Uploads" | "Renditions">>;
+export type _Root = Assert<Equals<keyof typeof PulpitMedia, "Uploads" | "Edits" | "Renditions">>;
 
 // ── ./Uploads ────────────────────────────────────────────────────────────
 
