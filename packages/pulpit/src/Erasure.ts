@@ -35,7 +35,7 @@
  * rejected and withdrawn proposals are deleted and accepted ones keep their
  * row under the tombstone account (`ProposalStore.eraseAuthor`); reports
  * filed are deleted (`ReportStore.eraseReporter`); reactions, follows,
- * mutes, blocks, group memberships and working copies are deleted. An application adds its
+ * mutes, blocks, group memberships, working copies and share links are deleted. An application adds its
  * own (memberships, notifications, …) as {@link AccountRelation}s.
  *
  * ## Groups the account owns
@@ -128,6 +128,7 @@ import type { ReportStore } from "./Moderation.ts";
 import type { ProposalStore } from "./Proposals.ts";
 import type { PurgeReport, PurgeStore } from "./Purge.ts";
 import type { ReactionStore } from "./Reactions.ts";
+import type { ShareLinkStore } from "./ShareLinks.ts";
 import type { SocialStore } from "./Social.ts";
 import { pageWindow } from "./Filter.ts";
 import { Forbidden, Unauthorized, type Viewer, type ViewerAccount } from "./Viewer.ts";
@@ -302,6 +303,8 @@ export interface AccountErasureDefinition<E, EB, R> {
   readonly reactions?: Pick<ReactionStore<E, R>, "eraseAccount">;
   readonly social?: Pick<SocialStore<E, R>, "eraseAccount">;
   readonly workingCopies?: Pick<WorkingCopyStore<E, R>, "eraseAccount">;
+  /** The links the account made (`./ShareLinks`), deleted in bounded batches. */
+  readonly shareLinks?: Pick<ShareLinkStore<E, R>, "eraseAccount">;
   /** Group memberships (`./Audience`): every membership and pending invitation of the account, and every pending invitation it sent, is deleted in bounded batches. */
   readonly memberships?: Pick<MembershipStore<E, R>, "eraseAccount">;
   /** The application's own relationships to erase. */
@@ -680,6 +683,11 @@ export const defineAccountErasure = <E, EB, R>(
     ...Option.toArray(
       Option.map(Option.fromUndefinedOr(definition.workingCopies), (copies) =>
         counted("workingCopies", copies.eraseAccount),
+      ),
+    ),
+    ...Option.toArray(
+      Option.map(Option.fromUndefinedOr(definition.shareLinks), (shareLinks) =>
+        counted("shareLinks", shareLinks.eraseAccount),
       ),
     ),
     ...Option.toArray(

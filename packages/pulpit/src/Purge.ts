@@ -15,8 +15,8 @@
  *   node's chain is deleted, with its identity row. It is the one sanctioned
  *   exception to the append-only chain (`VERSION-CHAIN-001/002`, docs/SECURITY.md):
  *   nothing else deletes or rewrites a version row. With the chain go the
- *   node's working copies, proposals, publication facts, path claims, reports
- *   and every edge with the node at an end: rows that name a node that no
+ *   node's working copies, proposals, publication facts, path claims, reports,
+ *   share links and every edge with the node at an end: rows that name a node that no
  *   longer exists.
  * - **Shared content is deleted only when nothing else references it.**
  *   Documents (`./Documents`) and bytes (`./Blobs`) are shared by hash. A
@@ -89,7 +89,7 @@ export interface PurgeStore<E, R> {
    * Read the document and content hashes node `id`'s version rows reference,
    * then hard-delete every row the kernel's other seams keep for it: its
    * owner row, working copies, proposals, publication facts, path claims and
-   * aliases, reports, and each edge with the node at an end. The version
+   * aliases, reports, share links, and each edge with the node at an end. The version
    * rows and the identity row are not this method's: {@link definePurge}
    * deletes them next, through the leaf's `VersionChain.purge` (an identity
    * delete that cascades, in pulpit-pg's store, which may take these rows

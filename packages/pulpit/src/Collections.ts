@@ -52,11 +52,9 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as Order from "effect/Order";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { byCodePoint } from "./internal/list-order.ts";
-import { MAX_PAGE_LIMIT, pageWindow, type Page } from "./Filter.ts";
+import type { Page } from "./Filter.ts";
 import type { WriteRejected } from "./Hooks.ts";
 import type { LeafRow, SubtypeOps } from "./Subtype.ts";
 import type { Forbidden, Unauthorized } from "./Viewer.ts";
@@ -67,6 +65,7 @@ import {
   type VersionConflict,
 } from "./VersionChain.ts";
 import { snapshotOf } from "./internal/chain-reads.ts";
+import { MAX_MEMBERS, membersPage, orderOf as readOrder } from "./internal/collection-read.ts";
 
 /**
  * The most members a collection holds (`SEC-INPUT-003`): every read and
@@ -74,7 +73,7 @@ import { snapshotOf } from "./internal/chain-reads.ts";
  *
  * @since 0.1.0
  */
-export const MAX_COLLECTION_SIZE = MAX_PAGE_LIMIT;
+export const MAX_COLLECTION_SIZE = MAX_MEMBERS;
 
 // ── Errors ────────────────────────────────────────────────────────────
 
@@ -299,12 +298,6 @@ export const hideRecordedOrder =
 const renumber = (ids: ReadonlyArray<string>): ReadonlyArray<CollectionEntry> =>
   Arr.map(ids, (memberId, position) => ({ memberId, position }));
 
-/** By position, then member id: the store's total order. */
-const entryOrder: Order.Order<CollectionEntry> = Order.combine(
-  Order.mapInput(Order.Number, (entry: CollectionEntry) => entry.position),
-  Order.mapInput(byCodePoint, (entry: CollectionEntry) => entry.memberId),
-);
-
 /**
  * Bind one family's collection operations. Every operation is traced as
  * `${type}.<operation>`, and the writes run in the caller's transaction (a
@@ -319,10 +312,7 @@ export const defineCollection = <Parent, Member, E, R>(
   const mode: CollectionMode<E, R> = definition.mode ?? { kind: "mutable" };
 
   /** The whole order, as ids (one bounded read). */
-  const orderOf = (parentId: string) =>
-    Effect.map(store.entries(parentId, MAX_COLLECTION_SIZE + 1), (entries) =>
-      Arr.map(Arr.sort(entries, entryOrder), (entry) => entry.memberId),
-    );
+  const orderOf = (parentId: string) => readOrder(store, parentId);
 
   /** Write the new order to the store and, on a versioned family, to the parent's chain. */
   const commit = Effect.fnUntraced(function* (parentId: string, ids: ReadonlyArray<string>) {
@@ -338,23 +328,7 @@ export const defineCollection = <Parent, Member, E, R>(
   ) {
     // A parent the viewer can't read is missing to them (SEC-AUTH-ENUM-001).
     yield* parent.get(parentId);
-    const ids = Arr.take(yield* orderOf(parentId), MAX_COLLECTION_SIZE);
-    const readable = Arr.isReadonlyArrayNonEmpty(ids)
-      ? yield* members.getMany(ids)
-      : HashMap.empty<string, Member>();
-    const shown = Arr.getSomes(
-      Arr.map(ids, (memberId) =>
-        Option.map(HashMap.get(readable, memberId), (resource) => ({ memberId, resource })),
-      ),
-    );
-    const { limit, offset } = pageWindow(request);
-    return {
-      rows: Arr.map(shown.slice(offset, offset + limit), (member, at) => ({
-        ...member,
-        index: offset + at,
-      })),
-      total: shown.length,
-    };
+    return yield* membersPage(store, members.getMany, parentId, request);
   });
 
   const append = Effect.fn(`${type}.append`)(function* (parentId: string, memberId: string) {

@@ -160,6 +160,62 @@ audience.accept(groupId); // the invitee: the pending invitation becomes a membe
 
 **Entry points:** `defineAudience`, `AudienceDefinition`, `AudienceOps`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
 
+## `./ShareLinks`
+
+Links that show a node, or an album and what is in it, to anyone who holds them. `./Audience` shares with accounts and groups; a link needs no account. A preview grant (`./Subtype`'s `publication.preview`) covers one node's unpublished version instead.
+
+```ts
+import { defineShareLinks, SHARE_LINK_HEADERS } from "@thomasfosterau/pulpit/ShareLinks";
+
+const shareLinks = defineShareLinks({
+  leaves: {
+    albums: {
+      ops: albumOps,
+      rows: albumLeaves, // the leaf's store
+      hideMetadata: (album) => album,
+      collection: { store: albumItems, members: ["photos"] },
+    },
+    photos: { ops: photoOps, rows: photoLeaves, hideMetadata: withoutExif },
+  },
+  links: shareLinkStore,
+  viewer: CurrentViewer,
+  account: (id) => accounts.active(id), // with the role it has now; none once deleted or suspended
+  actAs: (account, effect) => Effect.provideService(effect, CurrentViewer, Option.some(account)),
+});
+
+const { token, link } =
+  yield * shareLinks.create("albums", albumId, { shows: "content", expiresAt });
+// anyone, with no account: https://example.com/s/<token>
+yield * shareLinks.open(token); // { type, resource, shows, expiresAt }
+yield * shareLinks.members(token, { limit: 50, offset: 0 });
+```
+
+- **A link reads as its sharer reads now** (`SHARE-001`). A shared album shows the album as it is: items added later appear, removed ones go, and only items the sharer can still read are shown. That takes in everything they can read, so it includes their own private items and drafts, and other people's items in the album that are open to them but not to the public. If they lose access to the album, or their account goes, the link closes. Deleted nodes are never shown.
+- **Making a link needs the node's write gate**, so a reader can't open someone else's followers-only post to everyone.
+- **A link can be listed, given an expiry date and turned off.** `list` answers your own links, or with `target` every link to a node you may write. `setExpiry` changes your own. `revoke` deletes a link; its sharer may, and so may anyone who may write the node.
+- **The token is answered once**, by `create`. The store holds only its hash, so a copy of the database opens nothing, and a lost link is replaced rather than looked up.
+- **`shows` is one of three steps**, each including the one before: `content`, `metadata`, `originals`. `hideMetadata` takes a resource's metadata off for a `content` link. An original file carries its metadata, so no link offers originals and hides metadata.
+- **A link that doesn't open answers one way** (`SHARE-002`): unknown, expired, turned off and hidden are all `ShareLinkNotFound`. An open one never says who shared it, or that an album has items left out. `toResource` runs with the sharer as its viewer, so take out anything it adds for the viewer alone.
+- **Never cache what a link shows** (`SHARE-003`). Send `SHARE_LINK_HEADERS` with every response, images included, and bypass the resource cache.
+- **Images.** `through(token, kind)` is a leaf's batch read narrowed to what the link reaches. Bind `defineRenditions` over it for the request, and name the node in the image's address:
+
+  ```ts
+  const renditions = defineRenditions({
+    policy,
+    references: { referencing: () => Effect.succeed([]) }, // only the node the address names
+    leaves: [{ ops: shareLinks.through(token, "photos"), fileOf }],
+    transform,
+  });
+  renditions.serve({ contentHash, width, node: { type: "photos", id } });
+  ```
+
+  For a route that serves the original, pass `{ originals: true }` to `through` and gate on `readable`.
+
+- **Erasure.** A purge takes a node's links with it. Give the store to `defineAccountErasure` as `shareLinks`, and an erased account's links go too.
+- **No password.** A token can't be guessed, but a password can, so asking for one needs a limit on attempts, which is the transport's.
+
+**Entry points:** `defineShareLinks`, `ShareLinksDefinition`, `ShareLinkOps`, `SharedLeaf`, and the `ShareLinkStore` seam ([seams.md](seams.md#sharelinkstoree-r-the-share-link-table)). Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
+
 ## `./Notifications`
 
 Notifications, after gardeneria's `packages/jobs/src/notifications/` queue and its `social.notification_preferences`: the kernel owns _who is told what_; the application owns _how it is delivered_ (web-push, APNs, FCM, email) and the copy.
