@@ -33,6 +33,7 @@ import {
   Search,
   Reactions,
   Tags,
+  ShareLinks,
   Cache,
   Collections,
   Links,
@@ -258,6 +259,12 @@ import {
 import type { LocalisedResource } from "@thomasfosterau/pulpit/Localisation";
 import type { PublicationFact } from "@thomasfosterau/pulpit/Publication";
 import type { PublicationOps, SubtypeOps } from "@thomasfosterau/pulpit/Subtype";
+import {
+  defineShareLinks,
+  type ShareLinkNotFound,
+  type ShareLinkOps,
+  type ShareLinksDefinition,
+} from "@thomasfosterau/pulpit/ShareLinks";
 import { defineWorkingCopy } from "@thomasfosterau/pulpit/WorkingCopy";
 import {
   CommentDepthExceeded,
@@ -1179,6 +1186,7 @@ export type _RemainingOptionalMembers = Assert<
         | "reactions"
         | "social"
         | "workingCopies"
+        | "shareLinks"
         | "memberships"
         | "relations"
         | "batchSize"
@@ -1567,6 +1575,28 @@ export type _ProposalSubmitBudget = Assert<
   WriteRejected extends Effect.Error<ReturnType<ProposalOps<StoreFailure, Transaction>["submit"]>>
     ? true
     : false
+>;
+
+// ── share links ─────────────────────────────────────────────
+
+export type _ShareLinksBarrel = Assert<
+  Equals<typeof ShareLinks.defineShareLinks, typeof defineShareLinks>
+>;
+type SharedKinds = {
+  readonly albums: { readonly title: string };
+  readonly photos: { readonly alt: string };
+};
+export type _SharedKinds = Assert<
+  Equals<
+    ReturnType<ShareLinksDefinition<SharedKinds, never, never>["leaves"]["photos"]["hideMetadata"]>,
+    { readonly alt: string }
+  >
+>;
+export type _OpenShareLink = Assert<
+  Equals<
+    Effect.Error<ReturnType<ShareLinkOps<SharedKinds, StoreFailure, Transaction>["open"]>>,
+    ShareLinkNotFound | StoreFailure
+  >
 >;
 
 // ── tags ────────────────────────────────────────────────────

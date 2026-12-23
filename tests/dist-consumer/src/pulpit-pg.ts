@@ -96,6 +96,12 @@ import {
   makeReactionTable,
   type ReactionTable,
 } from "@thomasfosterau/pulpit-pg/Reactions";
+import type { ShareLinkStore } from "@thomasfosterau/pulpit/ShareLinks";
+import {
+  makeShareLinkStore,
+  makeShareLinkTable,
+  type ShareLinkTable,
+} from "@thomasfosterau/pulpit-pg/ShareLinks";
 import type { TagBranch, TagStore } from "@thomasfosterau/pulpit/Tags";
 import {
   makeTagBranch,
@@ -176,6 +182,7 @@ export type _Root = Assert<
     | "Collections"
     | "Reactions"
     | "Tags"
+    | "ShareLinks"
     | "Reports"
     | "Budgets"
     | "Memberships"
@@ -494,6 +501,14 @@ export type _TagTables = Assert<Equals<typeof tagTables, TagTables>>;
 export type _TagStore = Assert<Equals<typeof tagStore, PgTagStore<Db>>>;
 export type _TagStoreSeam = Assert<Satisfies<typeof tagStore, TagStore<StoreError, Db>>>;
 export type _TagBranch = Assert<Equals<typeof tagBranch, TagBranch<StoreError, Db>>>;
+
+// ── ./share-links ────────────────────────────────────────────────────────
+
+const shareLinkTable = makeShareLinkTable({ schema, identity: tables.root.identity }).table;
+const shareLinkStore = makeShareLinkStore({ table: shareLinkTable, client: Db });
+
+export type _ShareLinkTable = Assert<Equals<typeof shareLinkTable, ShareLinkTable>>;
+export type _ShareLinkStore = Assert<Equals<typeof shareLinkStore, ShareLinkStore<StoreError, Db>>>;
 
 // ── ./reports ────────────────────────────────────────────────────────────
 

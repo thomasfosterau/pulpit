@@ -62,6 +62,7 @@ import {
   makeInMemoryResourceCache,
   makeInMemorySocialStore,
   makeInMemoryVersionChain,
+  makeInMemoryShareLinkStore,
   makeInMemoryWorkingCopyStore,
 } from "../src/testing.ts";
 
@@ -84,6 +85,7 @@ const makeWorld = () => {
   const reactions = makeInMemoryReactionStore();
   const social = makeInMemorySocialStore();
   const workingCopies = makeInMemoryWorkingCopyStore();
+  const shareLinks = makeInMemoryShareLinkStore();
   const memberships = makeInMemoryMembershipStore();
   const groups = makeInMemoryGroupOwners();
   const commentCache = makeInMemoryResourceCache<unknown>(() => true);
@@ -106,6 +108,7 @@ const makeWorld = () => {
     reactions,
     social,
     workingCopies,
+    shareLinks,
     memberships,
     groups,
     commentCache,
@@ -158,6 +161,7 @@ const makeWorld = () => {
         reactions,
         social,
         workingCopies,
+        shareLinks,
         memberships,
         groups,
         relations: [{ name: "app.notifications", erase: () => Effect.succeed(0) }],
@@ -293,6 +297,23 @@ const seed = (world: World) =>
     yield* world.groups.put("g-own", GONE);
     yield* world.memberships.add({ groupId: "g-own", accountId: GONE, role: "admin", at: AT });
     yield* world.memberships.add({ groupId: "g-own", accountId: OTHER, role: "member", at: AT });
+    yield* Effect.forEach(
+      [GONE, OTHER],
+      (sharerId) =>
+        world.shareLinks.insert(
+          {
+            id: `link-${sharerId}`,
+            targetType: "posts",
+            targetId: theirs.id,
+            sharerId,
+            shows: "content",
+            createdAt: AT,
+            expiresAt: Option.none(),
+          },
+          "0".repeat(64),
+        ),
+      { concurrency: 1 },
+    );
     yield* world.workingCopies.put(
       { id: theirs.id, userId: GONE },
       { patch: {}, baseVersion: 0n, savedAt: AT },
@@ -335,6 +356,7 @@ const recordedAccounts = (world: World): ReadonlyArray<string> => [
     ...Option.toArray(row.resolvedBy),
   ]),
   ...Arr.map(world.reactions.rows(), (row) => row.accountId),
+  ...Arr.map(world.shareLinks.stored(), ({ link }) => link.sharerId),
   ...Arr.flatMap(world.social.rows(), (row) => [row.from, row.to]),
   ...Arr.map(world.memberships.rows(), (row) => row.accountId),
   ...Arr.flatMap(world.memberships.pending(), (row) => [row.accountId, row.invitedBy]),
@@ -358,6 +380,7 @@ const snapshot = (world: World) => ({
   proposals: world.proposals.rows(),
   reports: world.reports.rows(),
   reactions: world.reactions.rows(),
+  shareLinks: world.shareLinks.stored(),
   social: world.social.rows(),
   memberships: world.memberships.rows(),
   invitations: world.memberships.pending(),
@@ -576,6 +599,7 @@ describe("defineAccountErasure", () => {
         expect(Arr.map(world.reactions.rows(), (row) => row.accountId)).toEqual([OTHER]);
         expect(Arr.map(world.social.rows(), (row) => row.kind)).toEqual(["mute"]);
         expect(HashMap.size(world.workingCopies.copies())).toBe(0);
+        expect(Arr.map(world.shareLinks.stored(), ({ link }) => link.sharerId)).toEqual([OTHER]);
         expect(Arr.map(world.memberships.rows(), (row) => [row.groupId, row.accountId])).toEqual([
           ["g-1", OTHER],
           ["g-own", OTHER],

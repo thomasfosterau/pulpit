@@ -21,6 +21,7 @@ Each module's state, and what comes next:
 - **Landed:** the `CollectionStore` ([`./Collections`](#collections)), checked against the kernel's in-memory store on PostgreSQL.
 - **Landed:** the `ReactionStore` ([`./Reactions`](#reactions)), checked against the kernel's in-memory store on PostgreSQL.
 - **Landed:** the `TagStore` and `TagBranch` ([`./Tags`](#tags)), checked against the kernel's in-memory store on PostgreSQL.
+- **Landed:** the `ShareLinkStore` ([`./ShareLinks`](#sharelinks)), checked against the kernel's in-memory store on PostgreSQL.
 - **Landed:** the `SocialStore` ([`./Social`](#social)), checked against the kernel's in-memory store on PostgreSQL, a block racing a follow in two transactions.
 - **Landed:** the `MembershipStore` and `GroupOwnerStore` ([`./Memberships`](#memberships)), checked against the kernel's in-memory stores on PostgreSQL.
 - **Landed:** the erasure seams, `PurgeStore` and `AccountErasureStore` ([`./Erasure`](#erasure)), checked against the kernel's in-memory stores on PostgreSQL, the purge as the whole chain or nothing and the redaction marker.
@@ -441,6 +442,16 @@ The kernel's `TagStore` and `TagBranch` ([seams.md → `TagStore`](seams.md#tags
 - A node or tag id that is no canonical UUID names none.
 
 The database suite runs the same scripts through this store and the kernel's `makeInMemoryTagStore`, and each branch against `makeInMemoryTagBranch` under several scopes.
+
+## `./ShareLinks`
+
+The kernel's `ShareLinkStore` ([seams.md → `ShareLinkStore`](seams.md#sharelinkstoree-r-the-share-link-table)).
+
+- **`makeShareLinkTable({ schema, identity, accounts?, name? })`** (`share_link` by default) builds the table. `target_id` references the identity row and cascades, so purging a node deletes its links; `accounts`, when given, is the account key `sharer_id` references, cascading. `token_hash` is unique and `shows` is CHECKed.
+- **`makeShareLinkStore({ table, client })`** binds the store. Expired rows stay until they are turned off, so an application may delete old ones on a schedule.
+- A link or node id that is no canonical UUID names none.
+
+The database suite runs the same calls through this store and the kernel's `makeInMemoryShareLinkStore`, and checks the unique token and both cascades.
 
 ## `./Social`
 

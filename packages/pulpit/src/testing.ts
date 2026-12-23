@@ -119,6 +119,7 @@ import {
   type SearchBranch,
 } from "./Search.ts";
 import type { ReactionRow, ReactionStore } from "./Reactions.ts";
+import type { ShareLink, ShareLinkStore } from "./ShareLinks.ts";
 import type { Tag, TagBranch, TagStore } from "./Tags.ts";
 import type { KvEntry, ResourceCacheSeam, VersionedKv } from "./Cache.ts";
 import type { CollectionEntry, CollectionStore } from "./Collections.ts";
@@ -3351,6 +3352,80 @@ export const makeInMemoryReactionStore = (): InMemoryReactionStore => {
         return erased.length;
       }),
     rows: () => rows,
+  };
+};
+
+// ── Share links ──────────────────────────────────────────
+
+/**
+ * An in-memory {@link ShareLinkStore}, plus the hooks a test drives it with.
+ *
+ * @since 0.6.0
+ */
+export interface InMemoryShareLinkStore extends ShareLinkStore<never, never> {
+  /** Every link with the hash it is stored under, in insert order. */
+  readonly stored: () => ReadonlyArray<{ readonly link: ShareLink; readonly tokenHash: string }>;
+  /** Drop every link to a node, as the real table's cascade does when it is purged. */
+  readonly dropTarget: (nodeId: string) => void;
+}
+
+/**
+ * An in-memory {@link ShareLinkStore}: the seam's contract (docs/seams.md →
+ * `ShareLinkStore`). In memory only; not for production.
+ *
+ * @since 0.6.0
+ */
+export const makeInMemoryShareLinkStore = (): InMemoryShareLinkStore => {
+  let stored: ReadonlyArray<{ readonly link: ShareLink; readonly tokenHash: string }> = [];
+  const newestFirst = Order.combine(
+    Order.flip(Order.mapInput(Order.Date, (link: ShareLink) => link.createdAt)),
+    Order.mapInput(byCodePoint, (link: ShareLink) => link.id),
+  );
+  const find = (which: (row: (typeof stored)[number]) => boolean) =>
+    Effect.sync(() => Option.map(Arr.findFirst(stored, which), ({ link }) => link));
+  const keep = (which: (link: ShareLink) => boolean): number => {
+    const before = stored.length;
+    stored = Arr.filter(stored, ({ link }) => which(link));
+    return before - stored.length;
+  };
+  return {
+    insert: (link, tokenHash) =>
+      Effect.sync(() => {
+        stored = [...stored, { link, tokenHash }];
+      }),
+    byToken: (tokenHash) => find((row) => row.tokenHash === tokenHash),
+    byId: (id) => find(({ link }) => link.id === id),
+    list: ({ by, limit, offset }) =>
+      Effect.sync(() => {
+        const found = Arr.filter(
+          Arr.map(stored, ({ link }) => link),
+          (link) =>
+            "sharerId" in by
+              ? link.sharerId === by.sharerId
+              : link.targetType === by.targetType && link.targetId === by.targetId,
+        );
+        return pageOf(Arr.sort(found, newestFirst), { limit, offset });
+      }),
+    setExpiry: (id, expiresAt) =>
+      Effect.sync(() => {
+        stored = Arr.map(stored, (row) =>
+          row.link.id === id ? { ...row, link: { ...row.link, expiresAt } } : row,
+        );
+      }),
+    delete: (id) => Effect.sync(() => keep((link) => link.id !== id) > 0),
+    eraseAccount: (accountId, limit) =>
+      Effect.sync(() => {
+        const erased = Arr.take(
+          Arr.filter(stored, ({ link }) => link.sharerId === accountId),
+          limit,
+        );
+        stored = Arr.filter(stored, (row) => !erased.includes(row));
+        return erased.length;
+      }),
+    stored: () => stored,
+    dropTarget: (nodeId) => {
+      keep((link) => link.targetId !== nodeId);
+    },
   };
 };
 

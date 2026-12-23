@@ -25,6 +25,7 @@ import { makeProposalTable } from "@thomasfosterau/pulpit-pg/Proposals";
 import { makeReactionTable } from "@thomasfosterau/pulpit-pg/Reactions";
 import { makeTagTables } from "@thomasfosterau/pulpit-pg/Tags";
 import { makeReportTable } from "@thomasfosterau/pulpit-pg/Reports";
+import { makeShareLinkTable } from "@thomasfosterau/pulpit-pg/ShareLinks";
 import { makeRelationshipTable } from "@thomasfosterau/pulpit-pg/Social";
 import { tableRelation, type FilterRelations } from "@thomasfosterau/pulpit-pg/Filter";
 import * as Schema from "effect/Schema";
@@ -162,6 +163,14 @@ export const tagTables = tagsFamily.tables;
 const reportsFamily = makeReportTable({ schema, identity: tables.root.identity });
 export const reports = reportsFamily.table;
 
+/** The share link table, its sharers cascading. */
+const shareLinksFamily = makeShareLinkTable({
+  schema,
+  identity: tables.root.identity,
+  accounts: accounts.id,
+});
+export const shareLinks = shareLinksFamily.table;
+
 export const budgetWrites = schema.table("budget_write", {
   id: Column.uuid().primaryKey(),
   type: Column.text(),
@@ -253,6 +262,7 @@ export const fixtureDatabase = Database.make(
   reactionsFamily,
   tagsFamily,
   reportsFamily,
+  shareLinksFamily,
   budgetWrites,
   embeddings.group,
   ownersFamily,

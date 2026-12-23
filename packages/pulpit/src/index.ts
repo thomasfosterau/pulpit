@@ -206,6 +206,12 @@ export * as Reactions from "./Reactions.ts";
 export * as Tags from "./Tags.ts";
 
 /**
+ * Share links: a node or a collection shown to anyone who holds the link, as
+ * its sharer reads it now (`defineShareLinks` over a `ShareLinkStore`).
+ */
+export * as ShareLinks from "./ShareLinks.ts";
+
+/**
  * The reference resource cache: the `ResourceCacheSeam`, with a
  * read-through `get`, over a minimal versioned key-value seam
  * (`makeResourceCache` over a `VersionedKv`).

@@ -309,7 +309,7 @@ It is the one overwritable store in the kernel's seams, and nothing in it is eve
 
 Filled by the application, over the same tables as its other stores. Like them it applies no policy, runs in the caller's transaction and never opens one. `definePurge` calls its three methods in order:
 
-- `eraseNode(id)` deletes every row of the node: each chain level's version rows, the root version rows and the identity row (`core.node`), the owner row, and every row keyed to the node in the other seams' tables (working copies, proposals, publication facts, path claims and aliases, reports, and edges with the node at either end). An `ON DELETE CASCADE` from the identity row does most of it. It returns the `DocumentHash`es and `ContentHash`es the deleted version rows carried, each once (`DELETE … RETURNING` over the columns that carry them). An id with no rows deletes nothing and returns none.
+- `eraseNode(id)` deletes every row of the node: each chain level's version rows, the root version rows and the identity row (`core.node`), the owner row, and every row keyed to the node in the other seams' tables (working copies, proposals, publication facts, path claims and aliases, reports, share links, and edges with the node at either end). An `ON DELETE CASCADE` from the identity row does most of it. It returns the `DocumentHash`es and `ContentHash`es the deleted version rows carried, each once (`DELETE … RETURNING` over the columns that carry them). An id with no rows deletes nothing and returns none.
 - `deleteUnreferencedDocuments(hashes)` deletes each of `hashes` that no remaining version row of any leaf references, and returns those it deleted: `DELETE FROM documents WHERE hash = ANY($1) AND NOT EXISTS (…)` over every column that carries a document reference.
 - `unreferencedBlobs(hashes)` returns those of `hashes` that no remaining version row references, for `definePurge` to delete from the `BlobStore` once the transaction has returned.
 
@@ -345,6 +345,15 @@ Filled by the application over three tables of its own, or by `@thomasfosterau/p
 - `tagged(tagId)` is a `ListFilter` over a relation named for the taggings, which the leaf's store must be given.
 
 A `TagBranch`'s `count({ scope, headFor, tagId, prefix })` is one grouped statement per leaf. It must render `scope` into the same statement that counts (`TAG-001`), over the rows a [`SearchBranch`](#searchbranche-r-and-embeddingstoree-r-search-and-embeddings) matches for `headFor`.
+
+## `ShareLinkStore<E, R>`: the share link table
+
+Filled by the application over one table, or by `@thomasfosterau/pulpit-pg`'s `./ShareLinks`: `id`, `token_hash` (unique), `target_type`, `target_id` (a foreign key to the identity row, `ON DELETE CASCADE`), `sharer_id`, `shows`, `created_at` and a nullable `expires_at`, indexed on the target and on the sharer. It applies no policy: `./ShareLinks` decides whether a link opens. Every write runs in the caller's transaction.
+
+- `insert(link, tokenHash)` stores the hash, never the token. `byToken` and `byId` answer the row, expired or not.
+- `list({ by, limit, offset })` is one page of an account's links or of a node's, `ORDER BY created_at DESC, id`, with the unpaged total.
+- `setExpiry(id, expiresAt)` changes that column alone, and a missing id changes nothing. `delete(id)` answers whether there was a row.
+- `eraseAccount(accountId, limit)` deletes at most `limit` of the links the account made and counts them.
 
 ## `VersionedKv<E, R>`: the cache's key-value store
 
@@ -477,6 +486,7 @@ deepStrictEqual(Effect.runSync(program).name, "Ferns");
 | `makeInMemoryReactionStore()`, `InMemoryReactionStore` | [`ReactionStore`](#reactionstoree-r-the-reaction-table), keyed `(nodeId, accountId)`: `upsert` replaces, `tally` groups by node and kind, `byAccount` is newest first. | `rows()`. |
 | `makeInMemoryTagStore()`, `InMemoryTagStore` | [`TagStore`](#tagstoree-r-and-tagbranche-r-the-tag-tables), with unique keys, aliases, and taggings unique per node and tag. | `taggings()`; `relations`, for a leaf store its `tagged` filter narrows. |
 | `makeInMemoryTagBranch({ tags, rows, now, relations? })` | [`TagBranch`](#tagstoree-r-and-tagbranche-r-the-tag-tables), counting the taggings of the rows the scope admits. |  |
+| `makeInMemoryShareLinkStore()`, `InMemoryShareLinkStore` | [`ShareLinkStore`](#sharelinkstoree-r-the-share-link-table), each link under the hash of its token. | `stored()`; `dropTarget(nodeId)`, the purge cascade. |
 | `makeInMemoryVersionedKv()`, `InMemoryVersionedKv` | [`VersionedKv`](#versionedkve-r-the-caches-key-value-store), comparing and writing in one step; an entry past its TTL reads as absent (the Effect `Clock`, so `TestClock` steers expiry). | `peek(key)`, `poke(key, entry)` (a corrupt value). |
 | `makeInMemoryCollectionStore()`, `InMemoryCollectionStore` | [`CollectionStore`](#collectionstoree-r-the-membership-table), each parent's entries replaced whole and read back by position, then member id. | `rows()`. |
 | `makeInMemorySocialStore()`, `InMemorySocialStore` | [`SocialStore`](#socialstoree-r-the-relationship-table), keyed `(kind, from, to)`; `followingOf` reads approved follows only and, with `silencedBy`, holds literal values. | `rows()`. |

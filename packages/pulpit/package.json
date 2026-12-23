@@ -70,6 +70,7 @@
     "./Budgets": "./src/Budgets.ts",
     "./Reactions": "./src/Reactions.ts",
     "./Tags": "./src/Tags.ts",
+    "./ShareLinks": "./src/ShareLinks.ts",
     "./Social": "./src/Social.ts",
     "./Audience": "./src/Audience.ts",
     "./Discovery": "./src/Discovery.ts",
@@ -225,6 +226,10 @@
       "./Tags": {
         "types": "./dist/Tags.d.ts",
         "default": "./dist/Tags.js"
+      },
+      "./ShareLinks": {
+        "types": "./dist/ShareLinks.d.ts",
+        "default": "./dist/ShareLinks.js"
       },
       "./Social": {
         "types": "./dist/Social.d.ts",
