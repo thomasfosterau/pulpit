@@ -1,6 +1,6 @@
 {
   "name": "@thomasfosterau/pulpit-pg",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "The tree-bound seams of @thomasfosterau/pulpit (the version-chain port, the leaf store and its list filter renderer) over the tables and views @thomasfosterau/effect-orm-domain derives from an application's tree, on PostgreSQL.",
   "keywords": [
     "cms",

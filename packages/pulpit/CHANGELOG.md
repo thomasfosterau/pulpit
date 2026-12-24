@@ -1,5 +1,81 @@
 # @thomasfosterau/pulpit
 
+## 0.6.0
+
+### Minor Changes
+
+- [#573](https://github.com/thomasfosterau/pulpit/pull/573) [`79d5316`](https://github.com/thomasfosterau/pulpit/commit/79d53165550f4ceeb677d47adfcdc7b54cd31c4d) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **Photos sort and filter by when they were taken.** A media version now records `capturedAt`, the local date and time as sortable text, and `capturedOffset`, its offset from UTC when the camera recorded one. Both are in `mediaResourceFields`, and a writer can correct them. `exif` still holds what the file said.
+
+  **A media leaf chooses the fields it stores.** `defineMediaUploads` takes `fields`, so an image-only leaf no longer has to accept `mediaKind` and `durationSeconds`.
+
+  - **Breaking:** add nullable text columns `capturedAt` and `capturedOffset` to each media leaf, or pass `fields` without them. For existing photos, fill the columns from `exif`'s `capturedAt`.
+
+- [#569](https://github.com/thomasfosterau/pulpit/pull/569) [`d69cb94`](https://github.com/thomasfosterau/pulpit/commit/d69cb94bb45d4a812b4e0d19670c1f71aef79cae) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **The version-chain conformance suite is Effect-native.** Each `versionChainConformance` case is now an Effect that fails with the exported `ConformanceFailure`, so it runs through `@effect/vitest` with no Promise bridge.
+
+  **Breaking**, for a caller of `versionChainConformance`:
+
+  - `runner` is `{ describe, it }`, without `expect`. Pass `it: it.effect` from `@effect/vitest`, or `it: it.live` for a real database.
+  - `harness.make` is an Effect, not a function returning a Promise.
+  - `harness.run` returns an Effect, not a Promise of its `Exit`. Use `identity` for a chain that needs nothing, or provide its transaction.
+  - `dropState` and `raceNextAppend` on a `ConformanceChain` return an Effect.
+
+  **Node ids come from a cryptographic source.** An id the kernel mints (a hooked create that names none, a reference import) is still a version-4 UUID, now from Effect's `SecureRandom` over Web Crypto instead of `Random`. `Random.withSeed` no longer fixes it: pass `id`, or `mint` where an operation takes it.
+
+- [#571](https://github.com/thomasfosterau/pulpit/pull/571) [`7cd52ed`](https://github.com/thomasfosterau/pulpit/commit/7cd52ed6435afcabf099ce93bdd96bcc61fd20a7) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **A full export.** The new `./Export` takes everything an account may read out as one zip: each node as Markdown with front matter and as lossless JSON, with its translations, documents, files and, if asked for, its history. `defineExport` stages the export in resumable steps for a background job, then streams the archive. Each leaf joins with `exportFamily` over its own `defineSubtype` declaration.
+
+  `toImportRecord` turns an exported node into a record for `./ReferenceImport`.
+
+- [#576](https://github.com/thomasfosterau/pulpit/pull/576) [`404e2c1`](https://github.com/thomasfosterau/pulpit/commit/404e2c1fef6535e96dc7b2e712c42243da90c736) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **An image can be cropped, turned and mirrored where it is used, without new bytes.** Each page or album entry stores its own edits, so the image is unchanged everywhere else. `defineRenditions` takes `uses`, which say where each type of node keeps them, and `serve` takes a `use`. `pulpit-media`'s new `./Edits` module has their schema, `ImageEdits`, and `editedSize`.
+
+  A shared album shows its own crops too: `./ShareLinks` has a `dataOf` to give to `uses`.
+
+  **Renditions can be cropped to an aspect ratio.** Name the ratios in the policy's `ratios` and pass `ratio` to `serve`. An edit's focal point says what to keep in view.
+
+  **A collection keeps data about each member.** `setData` records it, `dataOf` and `list` return it, and a versioned collection records it with the order.
+
+  - **Breaking:** add a nullable `jsonb` column `data` to each collection's membership table. `CollectionEntry` has a `data` field, which your own `CollectionStore` must store and return.
+  - **Breaking:** a `RenditionTransform` of your own now receives `edits` and `ratio` when you use them, and must apply them or fail.
+
+- [#566](https://github.com/thomasfosterau/pulpit/pull/566) [`0b3e3e1`](https://github.com/thomasfosterau/pulpit/commit/0b3e3e10d1b9755bc87b242354543e14c77a2846) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **A rendition cache.** `./Media`'s `cachedRenditions` wraps a `RenditionTransform` and keeps what it renders in the byte store, so an original is decoded once per width and format. A purge given the same store deletes the renditions with the original. `./Blobs`' `eraseBytes` does the same when you retry a purge's `bytesLeft`.
+
+  **Renditions report their real size.** `renditions.serve` returned the width bucket, which was wrong for a smaller original. It now returns the rendition's own size, and serves an original narrower than a bucket once rather than once per bucket.
+
+  - **Breaking:** a `RenditionTransform` returns `{ rendition, size }`, with `size` an `Option` of `{ width, height }`. `imageRenditions` already does; `imageSize` reads one from bytes.
+  - **Breaking:** `serve` returns `{ rendition, size, format }`, without `width`.
+  - Return the original's `width` from `fileOf` to avoid rendering a small image more than once.
+
+  **Byte-store maintenance.** The new `./BlobMaintenance` has three resumable checks that report and never delete: `sweepPending` finishes or reports failed uploads, `checkBytes` finds missing or altered bytes, and `findUnreferenced` finds bytes no version references. `BlobStore` gains an optional `list`, which the cache and `findUnreferenced` need.
+
+- [#574](https://github.com/thomasfosterau/pulpit/pull/574) [`e9d9188`](https://github.com/thomasfosterau/pulpit/commit/e9d9188e8abd626ae48239ec90a6502298202842) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **Share links.** The new `./ShareLinks` shows a node, or an album and its items, to anyone who holds a link, with no account. A link shows the album as it is now, limited to what its sharer can still read. Links can be listed, given an expiry date and turned off, and each says whether metadata and original files are shown. `through` narrows a leaf's reads to what a link reaches, for serving its images. It reads a new seam, `ShareLinkStore`, with a fake in `./testing`.
+
+  `defineAccountErasure` takes the store as `shareLinks`, to delete the links an erased account made.
+
+  **On PostgreSQL**, `@thomasfosterau/pulpit-pg/ShareLinks` has `makeShareLinkTable` and `makeShareLinkStore`.
+
+- [#568](https://github.com/thomasfosterau/pulpit/pull/568) [`bbdac99`](https://github.com/thomasfosterau/pulpit/commit/bbdac99c64aeaf688c985e2d2903876a766b565c) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **`./Subtype` is split into modules.** It held the kernel's shared types as well as the operation factory, so most modules loaded the factory to get a type or a constant. Those types now have their own modules. Nothing behaves differently.
+
+  **Breaking:** import these names from their new module. `./Subtype` no longer exports them.
+
+  | Import from | Names |
+  | --- | --- |
+  | `./Viewer` | `ViewerAccount`, `Viewer`, `AccessPolicy`, `AccessAxes`, `accessPolicyFromGuards`, `viewerFromGuards`, `FollowerSeam`, `nobodyFollows`, `followersOrNobody`, `Unauthorized`, `Forbidden` |
+  | `./Access` | `ReadScope`, `readScopeFor`, `OwnedFacts`, `canViewOwned`, `LeafAccess`, `ownedAccess`, `ownedListFilter`, `softDeleteFilter`, `referencePrivacyFilter`, `requireCreator`, `requireWriter`, `ReadableRule` |
+  | `./Filter` | `Page`, `MAX_PAGE_LIMIT`, `pageWindow` |
+  | `./Hooks` | `WriteRejected`, `BeforeWriteEvent`, `BeforeWriteHook`, `AfterWriteEvent`, `AfterWriteHook`, `LifecycleHooks`, `noHooks`, `composeHooks` |
+  | `./Localisation` | `acceptLanguage`, `localePreferences`, `LocaleLevel`, `LocalisedResource`, `defineLocaleLevel` |
+  | `./Publication` | `PublicationFact`, `PublicationStore` |
+  | `./Cache` | `ResourceCacheSeam` |
+  | `./Search` | `SearchWeight`, `SearchField`, `SearchProjection`, `defineSearchProjection`, `searchScopeFilter`, `searchHeadFor`, `hydrateSearchHits` |
+  | `./SubtypeHandlers` | `cacheWriteThrough`, `CommittedWrite`, `SubtypeHandlers`, `SubtypeHandlersConfig`, `subtypeHandlers`, `LocaleWire`, `SubtypeResourceHandlersConfig`, `subtypeResourceHandlers` |
+
+  `./Viewer`, `./Access`, `./Hooks`, `./Localisation` and `./SubtypeHandlers` are new. `./Subtype` keeps `defineSubtype`, its request and operation types, the `LeafStore` and live-pointer seams, `versionMeta`, `versionEtag`, `readableOwners`, `InvalidListOrder` and `SubtypeDeclarationError`.
+
+- [#571](https://github.com/thomasfosterau/pulpit/pull/571) [`7cd52ed`](https://github.com/thomasfosterau/pulpit/commit/7cd52ed6435afcabf099ce93bdd96bcc61fd20a7) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **Free-form tags.** The new `./Tags` gives every kind of node one shared vocabulary, with a page per tag. `defineTags` sets a node's tags behind its leaf's write gate, lists the tags on nodes the viewer can read with their counts, suggests tags by prefix, and renames, merges and deletes them. A rename or a merge rewrites no node, and the old key keeps resolving to the surviving tag. `tagged(id)` is a `ListFilter` for a leaf's own `list`.
+
+  It reads two new seams, `TagStore` and `TagBranch`, with fakes in `./testing`.
+
+  **On PostgreSQL**, `@thomasfosterau/pulpit-pg/Tags` has `makeTagTables`, `makeTagStore` and `makeTagBranch`, and a publish-gated leaf's branch is `tagBranch` on its `makePublications` entry. Pass the store's `relations` to each leaf store whose lists you narrow by tag.
+
 ## 0.5.0
 
 ### Minor Changes

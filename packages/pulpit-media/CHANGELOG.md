@@ -1,5 +1,35 @@
 # @thomasfosterau/pulpit-media
 
+## 0.6.0
+
+### Minor Changes
+
+- [#576](https://github.com/thomasfosterau/pulpit/pull/576) [`404e2c1`](https://github.com/thomasfosterau/pulpit/commit/404e2c1fef6535e96dc7b2e712c42243da90c736) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **An image can be cropped, turned and mirrored where it is used, without new bytes.** Each page or album entry stores its own edits, so the image is unchanged everywhere else. `defineRenditions` takes `uses`, which say where each type of node keeps them, and `serve` takes a `use`. `pulpit-media`'s new `./Edits` module has their schema, `ImageEdits`, and `editedSize`.
+
+  A shared album shows its own crops too: `./ShareLinks` has a `dataOf` to give to `uses`.
+
+  **Renditions can be cropped to an aspect ratio.** Name the ratios in the policy's `ratios` and pass `ratio` to `serve`. An edit's focal point says what to keep in view.
+
+  **A collection keeps data about each member.** `setData` records it, `dataOf` and `list` return it, and a versioned collection records it with the order.
+
+  - **Breaking:** add a nullable `jsonb` column `data` to each collection's membership table. `CollectionEntry` has a `data` field, which your own `CollectionStore` must store and return.
+  - **Breaking:** a `RenditionTransform` of your own now receives `edits` and `ratio` when you use them, and must apply them or fail.
+
+- [#566](https://github.com/thomasfosterau/pulpit/pull/566) [`0b3e3e1`](https://github.com/thomasfosterau/pulpit/commit/0b3e3e10d1b9755bc87b242354543e14c77a2846) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **A rendition cache.** `./Media`'s `cachedRenditions` wraps a `RenditionTransform` and keeps what it renders in the byte store, so an original is decoded once per width and format. A purge given the same store deletes the renditions with the original. `./Blobs`' `eraseBytes` does the same when you retry a purge's `bytesLeft`.
+
+  **Renditions report their real size.** `renditions.serve` returned the width bucket, which was wrong for a smaller original. It now returns the rendition's own size, and serves an original narrower than a bucket once rather than once per bucket.
+
+  - **Breaking:** a `RenditionTransform` returns `{ rendition, size }`, with `size` an `Option` of `{ width, height }`. `imageRenditions` already does; `imageSize` reads one from bytes.
+  - **Breaking:** `serve` returns `{ rendition, size, format }`, without `width`.
+  - Return the original's `width` from `fileOf` to avoid rendering a small image more than once.
+
+  **Byte-store maintenance.** The new `./BlobMaintenance` has three resumable checks that report and never delete: `sweepPending` finishes or reports failed uploads, `checkBytes` finds missing or altered bytes, and `findUnreferenced` finds bytes no version references. `BlobStore` gains an optional `list`, which the cache and `findUnreferenced` need.
+
+### Patch Changes
+
+- Updated dependencies [[`79d5316`](https://github.com/thomasfosterau/pulpit/commit/79d53165550f4ceeb677d47adfcdc7b54cd31c4d), [`d69cb94`](https://github.com/thomasfosterau/pulpit/commit/d69cb94bb45d4a812b4e0d19670c1f71aef79cae), [`7cd52ed`](https://github.com/thomasfosterau/pulpit/commit/7cd52ed6435afcabf099ce93bdd96bcc61fd20a7), [`404e2c1`](https://github.com/thomasfosterau/pulpit/commit/404e2c1fef6535e96dc7b2e712c42243da90c736), [`0b3e3e1`](https://github.com/thomasfosterau/pulpit/commit/0b3e3e10d1b9755bc87b242354543e14c77a2846), [`e9d9188`](https://github.com/thomasfosterau/pulpit/commit/e9d9188e8abd626ae48239ec90a6502298202842), [`bbdac99`](https://github.com/thomasfosterau/pulpit/commit/bbdac99c64aeaf688c985e2d2903876a766b565c), [`7cd52ed`](https://github.com/thomasfosterau/pulpit/commit/7cd52ed6435afcabf099ce93bdd96bcc61fd20a7)]:
+  - @thomasfosterau/pulpit@0.6.0
+
 ## 0.5.0
 
 ### Minor Changes

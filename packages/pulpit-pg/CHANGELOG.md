@@ -1,5 +1,55 @@
 # @thomasfosterau/pulpit-pg
 
+## 0.6.0
+
+### Minor Changes
+
+- [#576](https://github.com/thomasfosterau/pulpit/pull/576) [`404e2c1`](https://github.com/thomasfosterau/pulpit/commit/404e2c1fef6535e96dc7b2e712c42243da90c736) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **An image can be cropped, turned and mirrored where it is used, without new bytes.** Each page or album entry stores its own edits, so the image is unchanged everywhere else. `defineRenditions` takes `uses`, which say where each type of node keeps them, and `serve` takes a `use`. `pulpit-media`'s new `./Edits` module has their schema, `ImageEdits`, and `editedSize`.
+
+  A shared album shows its own crops too: `./ShareLinks` has a `dataOf` to give to `uses`.
+
+  **Renditions can be cropped to an aspect ratio.** Name the ratios in the policy's `ratios` and pass `ratio` to `serve`. An edit's focal point says what to keep in view.
+
+  **A collection keeps data about each member.** `setData` records it, `dataOf` and `list` return it, and a versioned collection records it with the order.
+
+  - **Breaking:** add a nullable `jsonb` column `data` to each collection's membership table. `CollectionEntry` has a `data` field, which your own `CollectionStore` must store and return.
+  - **Breaking:** a `RenditionTransform` of your own now receives `edits` and `ratio` when you use them, and must apply them or fail.
+
+- [#574](https://github.com/thomasfosterau/pulpit/pull/574) [`e9d9188`](https://github.com/thomasfosterau/pulpit/commit/e9d9188e8abd626ae48239ec90a6502298202842) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **Share links.** The new `./ShareLinks` shows a node, or an album and its items, to anyone who holds a link, with no account. A link shows the album as it is now, limited to what its sharer can still read. Links can be listed, given an expiry date and turned off, and each says whether metadata and original files are shown. `through` narrows a leaf's reads to what a link reaches, for serving its images. It reads a new seam, `ShareLinkStore`, with a fake in `./testing`.
+
+  `defineAccountErasure` takes the store as `shareLinks`, to delete the links an erased account made.
+
+  **On PostgreSQL**, `@thomasfosterau/pulpit-pg/ShareLinks` has `makeShareLinkTable` and `makeShareLinkStore`.
+
+- [#571](https://github.com/thomasfosterau/pulpit/pull/571) [`7cd52ed`](https://github.com/thomasfosterau/pulpit/commit/7cd52ed6435afcabf099ce93bdd96bcc61fd20a7) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **Free-form tags.** The new `./Tags` gives every kind of node one shared vocabulary, with a page per tag. `defineTags` sets a node's tags behind its leaf's write gate, lists the tags on nodes the viewer can read with their counts, suggests tags by prefix, and renames, merges and deletes them. A rename or a merge rewrites no node, and the old key keeps resolving to the surviving tag. `tagged(id)` is a `ListFilter` for a leaf's own `list`.
+
+  It reads two new seams, `TagStore` and `TagBranch`, with fakes in `./testing`.
+
+  **On PostgreSQL**, `@thomasfosterau/pulpit-pg/Tags` has `makeTagTables`, `makeTagStore` and `makeTagBranch`, and a publish-gated leaf's branch is `tagBranch` on its `makePublications` entry. Pass the store's `relations` to each leaf store whose lists you narrow by tag.
+
+### Patch Changes
+
+- [#568](https://github.com/thomasfosterau/pulpit/pull/568) [`bbdac99`](https://github.com/thomasfosterau/pulpit/commit/bbdac99c64aeaf688c985e2d2903876a766b565c) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **`./Subtype` is split into modules.** It held the kernel's shared types as well as the operation factory, so most modules loaded the factory to get a type or a constant. Those types now have their own modules. Nothing behaves differently.
+
+  **Breaking:** import these names from their new module. `./Subtype` no longer exports them.
+
+  | Import from | Names |
+  | --- | --- |
+  | `./Viewer` | `ViewerAccount`, `Viewer`, `AccessPolicy`, `AccessAxes`, `accessPolicyFromGuards`, `viewerFromGuards`, `FollowerSeam`, `nobodyFollows`, `followersOrNobody`, `Unauthorized`, `Forbidden` |
+  | `./Access` | `ReadScope`, `readScopeFor`, `OwnedFacts`, `canViewOwned`, `LeafAccess`, `ownedAccess`, `ownedListFilter`, `softDeleteFilter`, `referencePrivacyFilter`, `requireCreator`, `requireWriter`, `ReadableRule` |
+  | `./Filter` | `Page`, `MAX_PAGE_LIMIT`, `pageWindow` |
+  | `./Hooks` | `WriteRejected`, `BeforeWriteEvent`, `BeforeWriteHook`, `AfterWriteEvent`, `AfterWriteHook`, `LifecycleHooks`, `noHooks`, `composeHooks` |
+  | `./Localisation` | `acceptLanguage`, `localePreferences`, `LocaleLevel`, `LocalisedResource`, `defineLocaleLevel` |
+  | `./Publication` | `PublicationFact`, `PublicationStore` |
+  | `./Cache` | `ResourceCacheSeam` |
+  | `./Search` | `SearchWeight`, `SearchField`, `SearchProjection`, `defineSearchProjection`, `searchScopeFilter`, `searchHeadFor`, `hydrateSearchHits` |
+  | `./SubtypeHandlers` | `cacheWriteThrough`, `CommittedWrite`, `SubtypeHandlers`, `SubtypeHandlersConfig`, `subtypeHandlers`, `LocaleWire`, `SubtypeResourceHandlersConfig`, `subtypeResourceHandlers` |
+
+  `./Viewer`, `./Access`, `./Hooks`, `./Localisation` and `./SubtypeHandlers` are new. `./Subtype` keeps `defineSubtype`, its request and operation types, the `LeafStore` and live-pointer seams, `versionMeta`, `versionEtag`, `readableOwners`, `InvalidListOrder` and `SubtypeDeclarationError`.
+
+- Updated dependencies [[`79d5316`](https://github.com/thomasfosterau/pulpit/commit/79d53165550f4ceeb677d47adfcdc7b54cd31c4d), [`d69cb94`](https://github.com/thomasfosterau/pulpit/commit/d69cb94bb45d4a812b4e0d19670c1f71aef79cae), [`7cd52ed`](https://github.com/thomasfosterau/pulpit/commit/7cd52ed6435afcabf099ce93bdd96bcc61fd20a7), [`404e2c1`](https://github.com/thomasfosterau/pulpit/commit/404e2c1fef6535e96dc7b2e712c42243da90c736), [`0b3e3e1`](https://github.com/thomasfosterau/pulpit/commit/0b3e3e10d1b9755bc87b242354543e14c77a2846), [`e9d9188`](https://github.com/thomasfosterau/pulpit/commit/e9d9188e8abd626ae48239ec90a6502298202842), [`bbdac99`](https://github.com/thomasfosterau/pulpit/commit/bbdac99c64aeaf688c985e2d2903876a766b565c), [`7cd52ed`](https://github.com/thomasfosterau/pulpit/commit/7cd52ed6435afcabf099ce93bdd96bcc61fd20a7)]:
+  - @thomasfosterau/pulpit@0.6.0
+
 ## 0.5.0
 
 ### Minor Changes
