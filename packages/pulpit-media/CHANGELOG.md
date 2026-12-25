@@ -1,5 +1,12 @@
 # @thomasfosterau/pulpit-media
 
+## 0.7.0
+
+### Patch Changes
+
+- Updated dependencies [[`153592e`](https://github.com/thomasfosterau/pulpit/commit/153592eb57278a20e032072d695cd7fe498484a3)]:
+  - @thomasfosterau/pulpit@0.7.0
+
 ## 0.6.0
 
 ### Minor Changes
