@@ -141,7 +141,7 @@ export type EmbeddingTables = ReturnType<typeof makeEmbeddingTables>;
  *
  * @since 0.0.0
  */
-export const modelMatches = (tables: EmbeddingTables, model: EmbeddingModel) =>
+export const modelMatches = (tables: Pick<EmbeddingTables, "vectors">, model: EmbeddingModel) =>
   Expr.and(
     Expr.eq(exprOf(tables.vectors, "model"), model.model),
     Expr.eq(exprOf(tables.vectors, "provider"), model.provider),

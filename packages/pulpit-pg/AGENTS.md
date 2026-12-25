@@ -1,6 +1,6 @@
 # packages/pulpit-pg — `@thomasfosterau/pulpit-pg`
 
-The kernel's tree-bound seams over the tables and views `@thomasfosterau/effect-orm-domain`'s `VersionTree` derives from an application's tree, on PostgreSQL: the `VersionChain` port, leaf, publication, document, path, search, proposal, edge, embedding, external-id, collection, reaction, tag, report, share link, social, membership and erasure stores, and the `ListFilter` → SQL renderer. `src/internal/` holds the erased database client, the store-table group, the owner table, the node-id check and the shared row source.
+The kernel's tree-bound seams over the tables and views `@thomasfosterau/effect-orm-domain`'s `VersionTree` derives from an application's tree, on PostgreSQL: the `VersionChain` port, leaf, publication, document, path, search, proposal, edge, embedding, image-embedding, external-id, collection, reaction, tag, report, share link, social, membership and erasure stores, and the `ListFilter` → SQL renderer. `src/internal/` holds the erased database client, the store-table group, the owner table, the node-id check and the shared row source.
 
 ## Boundary
 
@@ -19,7 +19,7 @@ The kernel's tree-bound seams over the tables and views `@thomasfosterau/effect-
 - **A wire id never fails a query**: a non-canonical UUID names no node (`src/internal/node-id.ts`).
 - **No view key has two sources**: `makeLeafStores` refuses such a tree at module load.
 - **Every leaf-shaped read goes through one row source** (`src/internal/rows.ts`); never re-spell a read per seam.
-- **Locks are part of the contract**: `PathStore.claim`, `ProposalStore.lock` / `close` and `ReportStore.lock` / `close` lock `FOR UPDATE` and update only while open/pending; an edge's cardinality lock is `FOR NO KEY UPDATE` so it never blocks inserts; `addFollow` and `addBlock` share an advisory pair lock.
+- **Locks are part of the contract**: `PathStore.claim`, `ProposalStore.lock` / `close` and `ReportStore.lock` / `close` lock `FOR UPDATE` and update only while open/pending; an edge's cardinality lock is `FOR NO KEY UPDATE` so it never blocks inserts; `addFollow` and `addBlock` share an advisory pair lock; an image vector is written holding a version that carries it `FOR KEY SHARE`, so a purge never leaves one behind.
 - **A stored document is never rewritten** (`DOC-001`): `INSERT … ON CONFLICT DO NOTHING`, hashed by the database's `digest(document::text, 'sha256')`, pinned to the kernel's `canonicalText`.
 - **A search branch ranks inside its scope** (`SEC-AUTH-ENUM-001`): the scope renders into the ranking statement's `WHERE`, never filters ranked ids after.
 - **A pending invitation is not a membership**: membership reads filter `status = 'active'`.

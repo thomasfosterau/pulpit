@@ -1,6 +1,6 @@
 /**
  * **In-memory fakes of the kernel's seams** — a store for each of the
- * version-chain, leaf, document, edge, proposal, path, report, publication, purge and embedding seams, an
+ * version-chain, leaf, document, edge, proposal, path, report, publication, purge, embedding and image embedding seams, an
  * endpoint view, a follower seam, a search branch (with a scope check) and a resource cache, all held in memory with no SQL. They are the reference semantics of
  * each seam's contract in docs/seams.md, and the fakes the
  * kernel's own suites run against; an adapter's or an application's tests can
@@ -118,6 +118,7 @@ import {
   type RankedHit,
   type SearchBranch,
 } from "./Search.ts";
+import type { ImageEmbeddingStore, ImageRanking } from "./ImageSearch.ts";
 import type { ReactionRow, ReactionStore } from "./Reactions.ts";
 import type { ShareLink, ShareLinkStore } from "./ShareLinks.ts";
 import type { Tag, TagBranch, TagStore } from "./Tags.ts";
@@ -3186,6 +3187,114 @@ export const makeInMemoryEmbeddingStore = (): InMemoryEmbeddingStore => {
     seed: store,
   };
 };
+
+/**
+ * {@link makeInMemoryImageEmbeddingStore}'s fake: the seam plus test hooks.
+ *
+ * @since 0.7.0
+ */
+export interface InMemoryImageEmbeddingStore extends ImageEmbeddingStore<never, never> {
+  /** What is stored for each hash: its model, and its vector, or none for a discarded one. */
+  readonly stored: () => HashMap.HashMap<
+    ContentHash,
+    { readonly model: EmbeddingModel; readonly vector: Option.Option<ReadonlyArray<number>> }
+  >;
+}
+
+/**
+ * An in-memory {@link ImageEmbeddingStore}. `images` is every content hash
+ * a file version carries with its bytes confirmed, read on each call.
+ *
+ * @since 0.7.0
+ */
+export const makeInMemoryImageEmbeddingStore = (options: {
+  readonly images: () => ReadonlyArray<ContentHash>;
+}): InMemoryImageEmbeddingStore => {
+  type Stored = ReturnType<InMemoryImageEmbeddingStore["stored"]>;
+  let stored: Stored = HashMap.empty();
+  const put = (
+    entries: ReadonlyArray<readonly [ContentHash, Option.Option<ReadonlyArray<number>>]>,
+    model: EmbeddingModel,
+  ) =>
+    Effect.sync(() => {
+      const referenced = options.images();
+      Arr.forEach(entries, ([hash, vector]) => {
+        if (Arr.contains(referenced, hash)) stored = HashMap.set(stored, hash, { model, vector });
+      });
+    });
+  return {
+    pending: (limit, model) =>
+      Effect.sync(() =>
+        Arr.take(
+          Arr.sort(
+            Arr.filter(
+              Arr.dedupe(options.images()),
+              (hash) =>
+                !Option.exists(HashMap.get(stored, hash), (entry) =>
+                  sameEmbeddingModel(entry.model, model),
+                ),
+            ),
+            byCodePoint,
+          ),
+          Math.max(0, limit),
+        ),
+      ),
+    write: (vectors, model) =>
+      put(
+        Arr.map(vectors, ({ hash, vector }) => [hash, Option.some(vector)] as const),
+        model,
+      ),
+    discard: (hashes, model) =>
+      put(
+        Arr.map(hashes, (hash) => [hash, Option.none()] as const),
+        model,
+      ),
+    erase: (hashes) =>
+      Effect.sync(() => {
+        stored = HashMap.removeMany(stored, hashes);
+      }),
+    stored: () => stored,
+  };
+};
+
+const dot = (a: ReadonlyArray<number>, b: ReadonlyArray<number>) =>
+  Arr.reduce(
+    Arr.zipWith(a, b, (x, y) => x * y),
+    0,
+    (sum, product) => sum + product,
+  );
+
+/** Two vectors' cosine similarity, or none when either has no direction. */
+const cosineSimilarity = (a: ReadonlyArray<number>, b: ReadonlyArray<number>) =>
+  Option.liftPredicate(dot(a, b) / Math.sqrt(dot(a, a) * dot(b, b)), Number.isFinite);
+
+/**
+ * An in-memory {@link ImageRanking} over `rows`, each naming its image in
+ * `contentHash`, and the vectors `store` holds: the reference semantics of
+ * the seam. `rows` are those the search reads, so `headFor` is ignored.
+ *
+ * @since 0.7.0
+ */
+export const makeInMemoryImageRanking = (options: {
+  readonly store: Pick<InMemoryImageEmbeddingStore, "stored">;
+  readonly rows: () => ReadonlyArray<FilterRow & { readonly id: string }>;
+  readonly now: Date;
+}): ImageRanking<never, never> => ({
+  nearest: ({ vector, model, minSimilarity, ...request }) =>
+    makeInMemorySearchBranch({
+      name: "image",
+      rows: options.rows,
+      now: options.now,
+      score: (row) =>
+        Option.liftPredicate(row["contentHash"], P.isString).pipe(
+          Option.flatMap((hash) => HashMap.get(options.store.stored(), hash)),
+          Option.filter((entry) => sameEmbeddingModel(entry.model, model)),
+          Option.flatMap((entry) => entry.vector),
+          Option.flatMap((stored) => cosineSimilarity(stored, vector)),
+          Option.filter((similarity) => similarity >= minSimilarity),
+        ),
+    }).search({ ...request, query: "" }),
+});
 
 // ── Write budgets ─────────────────────────────────────────────────────
 

@@ -137,6 +137,14 @@ import {
   type EmbeddingTables,
   type VectorKind,
 } from "@thomasfosterau/pulpit-pg/Embeddings";
+import type { ImageEmbeddingStore, ImageRanking } from "@thomasfosterau/pulpit/ImageSearch";
+import {
+  makeImageEmbeddingStore,
+  makeImageEmbeddingTable,
+  makeImageRanking,
+  type ImageColumns,
+  type ImageEmbeddingTable,
+} from "@thomasfosterau/pulpit-pg/ImageEmbeddings";
 import {
   makeProposalStore,
   makeProposalTable,
@@ -176,6 +184,7 @@ export type _Root = Assert<
     | "Edges"
     | "Proposals"
     | "Embeddings"
+    | "ImageEmbeddings"
     | "ExternalIds"
     | "Social"
     | "Erasure"
@@ -452,6 +461,28 @@ export const modelMatchesValue = modelMatches(embeddingTables, embeddingModel);
 export type _VectorKind = Assert<
   Equals<VectorKind, { readonly kind: "pgvector" } | { readonly kind: "float8" }>
 >;
+
+// ── ./image-embeddings ───────────────────────────────────────────────────
+
+const imageTable = makeImageEmbeddingTable({
+  schema,
+  name: "image_embedding",
+  vector: { kind: "pgvector" },
+});
+declare const imageColumns: ImageColumns;
+const imageStore = makeImageEmbeddingStore({
+  table: imageTable,
+  images: [imageColumns],
+  client: Db,
+});
+declare const imageBranchOf: (rank: SearchRank) => SearchBranch<StoreError, Db>;
+const imageRanking = makeImageRanking({ table: imageTable, branch: imageBranchOf });
+
+export type _ImageEmbeddingTable = Assert<Equals<typeof imageTable, ImageEmbeddingTable>>;
+export type _ImageEmbeddingStore = Assert<
+  Equals<typeof imageStore, ImageEmbeddingStore<StoreError, Db>>
+>;
+export type _ImageRanking = Assert<Equals<typeof imageRanking, ImageRanking<StoreError, Db>>>;
 
 // ── ./external-ids ───────────────────────────────────────────────────────
 

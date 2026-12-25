@@ -88,6 +88,8 @@ export * as Erasure from "./Erasure.ts";
 export * as Edges from "./Edges.ts";
 /** The kernel's `EmbeddingStore`: a document family's embedding queue and vectors. */
 export * as Embeddings from "./Embeddings.ts";
+/** The kernel's `ImageEmbeddingStore` and `ImageRanking`: image vectors by content hash, and the nearest images in scope. */
+export * as ImageEmbeddings from "./ImageEmbeddings.ts";
 /** The kernel's `ExternalIdStore`: an authority's identifiers linked to a tree's nodes. */
 export * as ExternalIds from "./ExternalIds.ts";
 

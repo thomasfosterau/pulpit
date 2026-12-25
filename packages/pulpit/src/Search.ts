@@ -53,9 +53,9 @@ import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import { DocumentHash, onDocumentInsert, type DocumentStore } from "./Documents.ts";
+import { sweepBatches } from "./internal/embedding-sweep.ts";
 import { byCodePoint } from "./internal/list-order.ts";
 
 // ── Fusion ────────────────────────────────────────────────────────────
@@ -524,6 +524,42 @@ export class InvalidEmbedding extends Schema.TaggedError<
 >()("InvalidEmbedding", { hash: DocumentHash, reason: Schema.String }) {}
 
 /**
+ * Pair each hash with its vector, checking an embedder's answer before
+ * anything is written: one vector per hash
+ * ({@link EmbeddingMismatch}), each of the model's dimensions
+ * ({@link EmbeddingDimensionMismatch}) and finite ({@link InvalidEmbedding}).
+ * {@link embedPending} and `./ImageSearch`'s `embedPendingImages` run it.
+ *
+ * @since 0.7.0
+ */
+export const matchEmbeddings = Effect.fnUntraced(function* (
+  model: EmbeddingModel,
+  hashes: ReadonlyArray<DocumentHash>,
+  vectors: ReadonlyArray<ReadonlyArray<number>>,
+) {
+  if (vectors.length !== hashes.length) {
+    return yield* new EmbeddingMismatch({ expected: hashes.length, received: vectors.length });
+  }
+  const wrong = Arr.findFirst(vectors, (vector) => vector.length !== model.dimensions);
+  if (Option.isSome(wrong)) {
+    return yield* new EmbeddingDimensionMismatch({
+      model: model.model,
+      expected: model.dimensions,
+      received: wrong.value.length,
+    });
+  }
+  const matched = Arr.zipWith(hashes, vectors, (hash, vector) => ({ hash, vector }));
+  const invalid = Arr.findFirst(matched, ({ vector }) => !Arr.every(vector, Number.isFinite));
+  if (Option.isSome(invalid)) {
+    return yield* new InvalidEmbedding({
+      hash: invalid.value.hash,
+      reason: "vector contains a non-finite component",
+    });
+  }
+  return matched;
+});
+
+/**
  * The document store with embedding enqueued on a document's first insert:
  * `onDocumentInsert` with `embeddings.enqueue`, so the queue row lands in
  * the `put`'s own transaction and a rolled-back write queues nothing.
@@ -601,29 +637,12 @@ export const embedPending = <Document, E, R>(
     if (Arr.isReadonlyArrayNonEmpty(skipped)) yield* pipeline.embeddings.discard(skipped);
     if (!Arr.isReadonlyArrayNonEmpty(texts)) return { embedded: 0, discarded: skipped.length };
     const vectors = yield* pipeline.embedder.embed(Arr.map(texts, ({ text }) => text));
-    if (vectors.length !== texts.length) {
-      return yield* new EmbeddingMismatch({ expected: texts.length, received: vectors.length });
-    }
-    const wrong = Arr.findFirst(vectors, (vector) => vector.length !== model.dimensions);
-    if (Option.isSome(wrong)) {
-      return yield* new EmbeddingDimensionMismatch({
-        model: model.model,
-        expected: model.dimensions,
-        received: wrong.value.length,
-      });
-    }
-    const invalid = Arr.findFirst(
-      Arr.zipWith(texts, vectors, ({ hash }, vector) => ({ hash, vector })),
-      ({ vector }) => Arr.some(vector, (component) => !Number.isFinite(component)),
-    );
-    if (Option.isSome(invalid)) {
-      return yield* new InvalidEmbedding({
-        hash: invalid.value.hash,
-        reason: "vector contains a non-finite component",
-      });
-    }
     yield* pipeline.embeddings.write(
-      Arr.zipWith(texts, vectors, ({ hash }, vector) => ({ hash, vector })),
+      yield* matchEmbeddings(
+        model,
+        Arr.map(texts, ({ hash }) => hash),
+        vectors,
+      ),
       model,
     );
     return { embedded: texts.length, discarded: skipped.length };
@@ -644,22 +663,7 @@ export const sweepEmbeddings = <Document, E, R>(
   E | EmbeddingMismatch | EmbeddingDimensionMismatch | InvalidEmbedding,
   R
 > =>
-  Effect.gen(function* () {
-    const total = yield* Ref.make<EmbeddingBatch>({ embedded: 0, discarded: 0 });
-    yield* embedPending(pipeline).pipe(
-      Effect.tap((batch) =>
-        Ref.update(total, (sum) => ({
-          embedded: sum.embedded + batch.embedded,
-          discarded: sum.discarded + batch.discarded,
-        })),
-      ),
-      Effect.repeat({
-        times: pageWindow({ limit: maxBatches, offset: 0 }).limit - 1,
-        until: (batch) => batch.embedded + batch.discarded === 0,
-      }),
-    );
-    return yield* Ref.get(total);
-  }).pipe(Effect.withSpan("search.sweepEmbeddings"));
+  sweepBatches(embedPending(pipeline), maxBatches).pipe(Effect.withSpan("search.sweepEmbeddings"));
 
 // ── The search projection and read scope ──────────────────────────────
 
