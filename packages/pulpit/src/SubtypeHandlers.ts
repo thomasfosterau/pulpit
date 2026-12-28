@@ -3,7 +3,8 @@
  * write's transaction boundary, the writer's re-read, the after hooks and the
  * resource cache's write-through ({@link subtypeHandlers}), and that record as
  * effect-jsonapi's `ResourceHandlers` ({@link subtypeResourceHandlers}), with
- * the request's locale read from its headers ({@link LocaleWire}).
+ * the request's locale negotiated from the request effect-jsonapi serves
+ * ({@link LocaleWire}).
  *
  * The module guide: https://github.com/thomasfosterau/pulpit/blob/trunk/docs/read-model.md#subtypehandlers.
  *
@@ -15,6 +16,7 @@
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { Headers, HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
@@ -463,48 +465,82 @@ export const subtypeHandlers = <Resource, E, R>(
 };
 
 /**
- * How a localised leaf's JSON:API handlers read the request's locale and
- * report the one they served (the
- * locale travels in `Accept-Language` / `Content-Language`, never a query
- * parameter). effect-jsonapi's handlers see only the decoded params, query
- * and payload, so the application reads the headers from its own request
- * context (`HttpServerRequest`'s `headers`) and sets the response's
- * (`HttpEffect.appendPreResponseHandler`); see docs/read-model.md → `./Localisation`, "On the wire".
+ * How a localised leaf's JSON:API handlers negotiate the request's locale
+ * (the locale travels in `Accept-Language` / `Content-Language`, never a
+ * query parameter). effect-jsonapi serves its handlers inside the request, so
+ * they read those headers from the `HttpServerRequest` its `HttpApiBuilder`
+ * provides and set the response's `Content-Language` and `Vary` themselves
+ * (`HttpEffect.appendPreResponseHandler`); see docs/read-model.md →
+ * `./Localisation`, "On the wire".
  *
  * @since 0.2.0
  */
-export interface LocaleWire<R> {
+export interface LocaleWire {
   /** The leaf's locale level: which payload columns are translated. */
   readonly level: LocaleLevel;
   /** The locale a read falls back to last, and a write lands in without a `Content-Language`. */
   readonly defaultLocale: string;
-  /** The request's `Accept-Language` header, if it has one. */
-  readonly acceptLanguage: Effect.Effect<Option.Option<string>, never, R>;
-  /** The request's `Content-Language` header, if it has one. */
-  readonly contentLanguage: Effect.Effect<Option.Option<string>, never, R>;
-  /**
-   * Called with the locale a response carries, once a read has found it:
-   * the application sets `Content-Language` to it and `Vary:
-   * Accept-Language` on the response (and keys any cache it fills by it).
-   */
-  readonly served: (locale: string) => Effect.Effect<void, never, R>;
-  /**
-   * Called instead of `served` when a response carries no single locale (a
-   * localised list whose items fell back to different locales, or an empty
-   * one): the application sets `Vary: Accept-Language` alone,
-   * so no cache answers another preference with this body.
-   *
-   * @since 0.2.0
-   */
-  readonly varied: Effect.Effect<void, never, R>;
 }
 
+/** The request's header, by name; the lookup lowercases it. */
+const requestHeader = (
+  name: string,
+): Effect.Effect<Option.Option<string>, never, HttpServerRequest.HttpServerRequest> =>
+  Effect.map(HttpServerRequest.HttpServerRequest, (request) => Headers.get(request.headers, name));
+
+/** `existing` with `Accept-Language` added, unless it names it already or is `*`. */
+const varyLanguage = (existing: Option.Option<string>): string =>
+  Option.match(
+    Option.filter(existing, (value) => value.trim() !== ""),
+    {
+      onNone: () => "Accept-Language",
+      onSome: (value) =>
+        Arr.some(value.split(","), (field) =>
+          Arr.contains(["*", "accept-language"], Str.trim(field).toLowerCase()),
+        )
+          ? value
+          : `${value}, Accept-Language`,
+    },
+  );
+
 /**
- * The first tag of a `Content-Language` header, canonicalised; the default
- * without one. A malformed tag is left as sent, for the write to refuse.
+ * Reports the locale a response carries: `Content-Language: <locale>` and
+ * `Vary: Accept-Language`, merged with any `Vary` already set.
  */
-const writeLocale = <R>(wire: LocaleWire<R>): Effect.Effect<string, never, R> =>
-  Effect.map(wire.contentLanguage, (header) =>
+const served = (locale: string): Effect.Effect<void, never, HttpServerRequest.HttpServerRequest> =>
+  HttpEffect.appendPreResponseHandler((_, response) =>
+    Effect.succeed(
+      HttpServerResponse.setHeaders(response, {
+        "content-language": locale,
+        vary: varyLanguage(Headers.get(response.headers, "vary")),
+      }),
+    ),
+  );
+
+/**
+ * For a response that carries no single locale (a localised list whose items
+ * fell back to different locales, or an empty one): `Vary: Accept-Language`
+ * alone, so no cache answers another preference with this body.
+ */
+const varied: Effect.Effect<void, never, HttpServerRequest.HttpServerRequest> =
+  HttpEffect.appendPreResponseHandler((_, response) =>
+    Effect.succeed(
+      HttpServerResponse.setHeader(
+        response,
+        "vary",
+        varyLanguage(Headers.get(response.headers, "vary")),
+      ),
+    ),
+  );
+
+/**
+ * The first tag of the request's `Content-Language` header, canonicalised; the
+ * default without one. A malformed tag is left as sent, for the write to refuse.
+ */
+const writeLocale = (
+  wire: LocaleWire,
+): Effect.Effect<string, never, HttpServerRequest.HttpServerRequest> =>
+  Effect.map(requestHeader("content-language"), (header) =>
     Option.getOrElse(
       Option.map(
         Option.flatMap(header, (value) => Arr.head(acceptLanguageTags(value))),
@@ -534,43 +570,46 @@ const splitTranslated = <V>(
  * `get` over the locale fallback read: the request's `Content-Language`
  * first (a write's response answers in the locale it wrote), then its
  * `Accept-Language` preferences, then the default; the locale served is
- * reported through {@link LocaleWire.served}.
+ * reported on the response as `Content-Language`.
  */
 const localisedGet = <Resource, E, R>(
   handlers: SubtypeHandlers<Resource, E, R>,
-  wire: LocaleWire<R>,
+  wire: LocaleWire,
 ) =>
   Effect.fnUntraced(function* (id: string) {
-    const written = Arr.flatMap(Option.toArray(yield* wire.contentLanguage), acceptLanguageTags);
-    const asked = acceptLanguage(Option.getOrUndefined(yield* wire.acceptLanguage));
+    const written = Arr.flatMap(
+      Option.toArray(yield* requestHeader("content-language")),
+      acceptLanguageTags,
+    );
+    const asked = acceptLanguage(Option.getOrUndefined(yield* requestHeader("accept-language")));
     const found = yield* handlers.getLocalised(
       id,
       localePreferences([...written, ...asked], wire.defaultLocale),
     );
-    yield* wire.served(found.locale);
+    yield* served(found.locale);
     return found.resource;
   });
 
 /**
  * `list` over the per-node locale fallback: the request's
  * `Accept-Language` preferences, then the default. A page whose items all
- * share a locale reports it through {@link LocaleWire.served}; any other
- * reports {@link LocaleWire.varied}.
+ * share a locale reports it on the response as `Content-Language`; any
+ * other gets `Vary: Accept-Language` alone.
  */
 const localisedList = <Resource, E, R>(
   handlers: SubtypeHandlers<Resource, E, R>,
-  wire: LocaleWire<R>,
+  wire: LocaleWire,
 ) =>
   Effect.fnUntraced(function* (request: ListRequest) {
-    const asked = acceptLanguage(Option.getOrUndefined(yield* wire.acceptLanguage));
+    const asked = acceptLanguage(Option.getOrUndefined(yield* requestHeader("accept-language")));
     const page = yield* handlers.listLocalised({
       ...request,
       locales: localePreferences(asked, wire.defaultLocale),
     });
-    const served = Arr.dedupe(Arr.map(page.rows, (row) => row.locale));
-    yield* served.length === 1 && Arr.isReadonlyArrayNonEmpty(served)
-      ? wire.served(served[0])
-      : wire.varied;
+    const locales = Arr.dedupe(Arr.map(page.rows, (row) => row.locale));
+    yield* locales.length === 1 && Arr.isReadonlyArrayNonEmpty(locales)
+      ? served(locales[0])
+      : varied;
     return { ...page, rows: Arr.map(page.rows, (row) => row.resource) };
   });
 
@@ -644,6 +683,11 @@ export interface SubtypeResourceHandlersConfig<
  * Declare the group with `Group.flat({ …, hiddenWrites: true })`
  * so its `create` / `update` success admits that document.
  *
+ * The handlers require the `HttpServerRequest` that effect-jsonapi's
+ * `HttpApiBuilder` provides to every handler. Given a {@link LocaleWire},
+ * they read the request's `Accept-Language` / `Content-Language` from it and
+ * set the response's `Content-Language` and `Vary: Accept-Language` themselves.
+ *
  * @since 0.1.0
  */
 export const subtypeResourceHandlers = <
@@ -669,7 +713,7 @@ export const subtypeResourceHandlers = <
     Targets,
     Resource["type"]
   >,
-  locale?: LocaleWire<R>,
+  locale?: LocaleWire,
 ) => {
   const { type, listRequest, createInput, updateInput, ...rest } = config;
   const wire = Option.fromUndefinedOr(locale);
@@ -684,7 +728,9 @@ export const subtypeResourceHandlers = <
   // On a localised leaf, the payload's translated columns land in the
   // `Content-Language` locale (the default without one) and the rest stay
   // shared; one version of the whole node either way.
-  const createRequest = (payload: TCreate): Effect.Effect<CreateRequest, never, R> => {
+  const createRequest = (
+    payload: TCreate,
+  ): Effect.Effect<CreateRequest, never, R | HttpServerRequest.HttpServerRequest> => {
     const input = createInput(payload);
     return Option.match(wire, {
       onNone: () => Effect.succeed(input),
@@ -697,7 +743,9 @@ export const subtypeResourceHandlers = <
         }),
     });
   };
-  const updateRequest = (payload: TUpdate): Effect.Effect<RestoreRequest, never, R> => {
+  const updateRequest = (
+    payload: TUpdate,
+  ): Effect.Effect<RestoreRequest, never, R | HttpServerRequest.HttpServerRequest> => {
     const input = updateInput(payload);
     return Option.match(wire, {
       onNone: () => Effect.succeed(input),
@@ -725,8 +773,8 @@ export const subtypeResourceHandlers = <
     | NodeNotFound
     | StaleVersion
     | VersionConflict,
-    R,
-    R,
+    R | HttpServerRequest.HttpServerRequest,
+    R | HttpServerRequest.HttpServerRequest,
     RV,
     RL,
     never,

@@ -46,6 +46,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Match from "effect/Match";
@@ -4290,7 +4291,7 @@ describe("subtypeResourceHandlers — effect-jsonapi's ResourceHandlers", () => 
         delete: (id) => Effect.sync(() => void MutableHashMap.remove(cached, id)),
       }),
     });
-    const handlers = subtypeResourceHandlers(record, {
+    const resourceHandlers = subtypeResourceHandlers(record, {
       type: "posts",
       segment: "posts",
       listQuery,
@@ -4310,6 +4311,23 @@ describe("subtypeResourceHandlers — effect-jsonapi's ResourceHandlers", () => 
         patch: { title, visibility },
       }),
     });
+    // Serve them as effect-jsonapi's `HttpApiBuilder` does: with the request in context.
+    const serverRequest = HttpServerRequest.fromWeb(new Request("https://example.test/posts"));
+    const serve = <A, E>(effect: Effect.Effect<A, E, HttpServerRequest.HttpServerRequest>) =>
+      Effect.provideService(effect, HttpServerRequest.HttpServerRequest, serverRequest);
+    const handlers = {
+      ...resourceHandlers,
+      get: (request: Parameters<typeof resourceHandlers.get>[0]) =>
+        serve(resourceHandlers.get(request)),
+      list: (request: Parameters<typeof resourceHandlers.list>[0]) =>
+        serve(resourceHandlers.list(request)),
+      create: (request: Parameters<typeof resourceHandlers.create>[0]) =>
+        serve(resourceHandlers.create(request)),
+      update: (request: Parameters<typeof resourceHandlers.update>[0]) =>
+        serve(resourceHandlers.update(request)),
+      delete: (request: Parameters<typeof resourceHandlers.delete>[0]) =>
+        serve(resourceHandlers.delete(request)),
+    };
     const actAs = <A, E>(who: Viewer, effect: Effect.Effect<A, E>) =>
       Effect.suspend(() => {
         viewer = who;

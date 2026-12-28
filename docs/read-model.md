@@ -99,35 +99,10 @@ The locale is a level in the version chain (model (b)). One node per content ite
 - **Declaration.** `defineLocaleLevel` throws `SubtypeDeclarationError` at import for no column, a repeat, or a name the view keeps for itself (`id`, `version`, `action`, `locale`). `defineSubtype` throws when a translated column, or `locale`, is not a view column, and when a translated column is one the read gate reads (an owned leaf's owner, visibility, draft and moderation columns; a reference leaf's `visibility` and `followersOfColumn`; a publish-gated leaf's `draft` and `publishedAt`). Access is the node's, never a locale's.
 - **Writes.** `create` takes `locales`, the whole level at version 0; `update` and `restore` take `locales`, a `LocalePatch` (a patch updates that locale, `null` drops it, an absent key carries it forward). Every write appends one version of the whole node, however few locales it touches. `restoreVersion` restores every locale together with the shared columns, and a tombstone carries them forward. A write fails `WriteRejected`, after the gate and with nothing appended, when its shared patch names a translated column, a locale's patch names a shared column, a locale tag is not canonical BCP 47 (`en-au` for `en-AU`; stores match a tag exactly, so only one spelling is written, though a `null` drops a tag however it was stored), or the leaf has no locale level.
 - **Before hooks see every locale, and fail closed.** A `BeforeWriteHook` declares a `locales` pass beside `run`: it is shown the write's locale patch and returns the one the write applies, so a hook that validates or rewrites a column does so in every locale. A write that carries a locale change through a hook with no `locales` pass is refused with `WriteRejected`, so writing a column per locale never bypasses a hook. A hook with nothing to do per locale passes the patch through: `locales: (event) => Effect.succeed(event.locales ?? {})`.
-- **On the wire** (the locale travels in `Accept-Language` / `Content-Language`, never a query parameter). Pass `subtypeResourceHandlers` a `LocaleWire` as its third argument: the leaf's `level`, its `defaultLocale`, the request's `acceptLanguage` and `contentLanguage` headers as effects, `served(locale)`, called once a read has found its locale, and `varied`, called instead for a response carrying no single locale (a list whose items fell back to different locales, or an empty one). `get` answers through `getLocalised` with the request's `Content-Language` first (a write's response answers in the locale it wrote), then `acceptLanguage(header)`'s tags by weight, each followed by its CLDR ancestors (`en-AU` → `en-001` → `en`, `es-MX` → `es-419` → `es`; never across scripts, so `zh-TW` → `zh-Hant` and not `zh`), then the default (`localePreferences`, over effect-l10n's `Locale`), and a node in none of them is `NodeNotFound`. `create` and `update` split the payload: the level's translated columns land in the `Content-Language` locale (its first tag, canonicalised; the default without one), the rest stay shared, one version of the whole node. effect-jsonapi's handlers see only the decoded params, query and payload, so the application reads the headers from its request context and sets the response's own in `served` (`Content-Language: <locale>` and `Vary: Accept-Language`) and `varied` (`Vary: Accept-Language` alone). Configure `subtypeHandlers` with `localised: true` too, so writes evict every locale's cache entry rather than writing the shared row through (see [Seams](seams.md#resourcecacheseam-and-the-serveable-hook-the-resource-cache)). `list` answers through `listLocalised` with the request's `Accept-Language` preferences, then the default: one item per node, in the first of them it carries. A page whose items share one locale reports it through `served`; any other through `varied`.
+- **On the wire** (the locale travels in `Accept-Language` / `Content-Language`, never a query parameter). Pass `subtypeResourceHandlers` a `LocaleWire` as its third argument: just the leaf's `level` and its `defaultLocale`. effect-jsonapi serves its handlers inside the request, so they read `Accept-Language` and `Content-Language` from the `HttpServerRequest` its `HttpApiBuilder` provides, and set the response's `Content-Language` and `Vary: Accept-Language` themselves. `get` answers through `getLocalised` with the request's `Content-Language` first (a write's response answers in the locale it wrote), then `acceptLanguage(header)`'s tags by weight, each followed by its CLDR ancestors (`en-AU` → `en-001` → `en`, `es-MX` → `es-419` → `es`; never across scripts, so `zh-TW` → `zh-Hant` and not `zh`), then the default (`localePreferences`, over effect-l10n's `Locale`), and a node in none of them is `NodeNotFound`. `create` and `update` split the payload: the level's translated columns land in the `Content-Language` locale (its first tag, canonicalised; the default without one), the rest stay shared, one version of the whole node. Configure `subtypeHandlers` with `localised: true` too, so writes evict every locale's cache entry rather than writing the shared row through (see [Seams](seams.md#resourcecacheseam-and-the-serveable-hook-the-resource-cache)). `list` answers through `listLocalised` with the request's `Accept-Language` preferences, then the default: one item per node, in the first of them it carries. A page whose items share one locale carries it in `Content-Language`; any other gets `Vary: Accept-Language` alone.
 
   ```ts
-  import * as HttpEffect from "effect/http/HttpEffect";
-  import * as HttpServerRequest from "effect/http/HttpServerRequest";
-  import * as HttpServerResponse from "effect/http/HttpServerResponse";
-
-  const header = (name: string) =>
-    Effect.map(HttpServerRequest.HttpServerRequest, (request) =>
-      Option.fromUndefinedOr(request.headers[name]),
-    );
-  const wire: LocaleWire<HttpServerRequest.HttpServerRequest> = {
-    level: pageLocales,
-    defaultLocale: "en",
-    acceptLanguage: header("accept-language"),
-    contentLanguage: header("content-language"),
-    served: (locale) =>
-      HttpEffect.appendPreResponseHandler((_, response) =>
-        Effect.succeed(
-          HttpServerResponse.setHeaders(response, {
-            "content-language": locale,
-            vary: "Accept-Language",
-          }),
-        ),
-      ),
-    varied: HttpEffect.appendPreResponseHandler((_, response) =>
-      Effect.succeed(HttpServerResponse.setHeader(response, "vary", "Accept-Language")),
-    ),
-  };
+  const wire: LocaleWire = { level: pageLocales, defaultLocale: "en" };
   const handlers = subtypeResourceHandlers(
     subtypeHandlers(ops, { ...config, localised: true }),
     pageConfig,

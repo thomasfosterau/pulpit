@@ -849,13 +849,8 @@ export type _LocalePreferences = Assert<
     (requested: ReadonlyArray<string>, defaultLocale: string) => ReadonlyArray<string>
   >
 >;
-export type _LocaleWireKeys = Assert<
-  Equals<
-    keyof LocaleWire<never>,
-    "level" | "defaultLocale" | "acceptLanguage" | "contentLanguage" | "served" | "varied"
-  >
->;
-export type _LocaleWireLevel = Assert<Equals<LocaleWire<never>["level"], LocaleLevel>>;
+export type _LocaleWireKeys = Assert<Equals<keyof LocaleWire, "level" | "defaultLocale">>;
+export type _LocaleWireLevel = Assert<Equals<LocaleWire["level"], LocaleLevel>>;
 interface PostQuery {
   readonly offset: number;
   readonly limit: number;
