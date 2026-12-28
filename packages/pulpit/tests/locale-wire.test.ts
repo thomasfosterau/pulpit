@@ -1,14 +1,15 @@
 /**
  * The locale on the JSON:API wire (part 2): a localised leaf's
  * effect-jsonapi handlers read the request's `Accept-Language` (reads) and
- * `Content-Language` (writes), report the locale they served, and the
+ * `Content-Language` (writes) from the `HttpServerRequest` effect-jsonapi
+ * serves, set the response's `Content-Language` / `Vary` themselves, and the
  * resource cache is keyed by locale under one per-id version.
  *
  * - `acceptLanguage`: RFC 9110 ranges in weight order, the unusable dropped.
  * - `localePreferences`: each tag then its prefixes, then the default.
  * - `get` through `getLocalised`: preference, prefix fallback, default
  *   fallback, a node in none of them `NodeNotFound` (`SEC-AUTH-ENUM-001`),
- *   and the locale served reported.
+ *   and the locale served reported on the response.
  * - Writes: the translated columns land in the `Content-Language` locale (the
  *   default without one), the rest stay shared.
  * - The cache: a localised leaf's write evicts every locale's entry; the
@@ -19,7 +20,9 @@
 
 import { FlatQuery, Group, Resource } from "@thomasfosterau/effect-jsonapi";
 import * as Arr from "effect/Array";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import { Headers as HttpHeaders, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Order from "effect/Order";
@@ -120,6 +123,23 @@ const level = defineLocaleLevel({ columns: ["title"] });
 type Headers = R.ReadonlyRecord<string, string>;
 const accepting = (header: string): Headers => ({ "accept-language": header });
 
+/** The request state effect-http's server roots provide alongside the request. */
+interface RequestState {
+  preResponseHandler?: (
+    request: HttpServerRequest.HttpServerRequest,
+    response: HttpServerResponse.HttpServerResponse,
+  ) => Effect.Effect<HttpServerResponse.HttpServerResponse>;
+}
+
+/**
+ * A test-local request state, keyed as effect-http's own: it captures the
+ * pre-response handlers the handlers register, so a test can run them
+ * against an empty response and read the headers they set.
+ */
+const CurrentRequestState = Context.Service<RequestState, RequestState>()(
+  "effect/http/HttpEffect/CurrentRequestState",
+);
+
 /** A localised `pages` leaf behind effect-jsonapi's handlers, with the request's headers in hand. */
 const localisedPages = () => {
   const chain = makeInMemoryVersionChain("pages");
@@ -150,17 +170,8 @@ const localisedPages = () => {
     cache: Option.some(cache),
     localised: true,
   });
-  /** The current request's headers, by lower-case name. */
-  let headers: Headers = {};
   const served: Array<string> = [];
-  const wire: LocaleWire<never> = {
-    level,
-    defaultLocale: "en",
-    acceptLanguage: Effect.sync(() => R.get(headers, "accept-language")),
-    contentLanguage: Effect.sync(() => R.get(headers, "content-language")),
-    served: (tag) => Effect.sync(() => void served.push(tag)),
-    varied: Effect.sync(() => void served.push("*")),
-  };
+  const wire: LocaleWire = { level, defaultLocale: "en" };
   const handlers = subtypeResourceHandlers(
     record,
     {
@@ -182,12 +193,39 @@ const localisedPages = () => {
     },
     wire,
   );
-  /** Run `effect` as a request carrying these headers. */
-  const request = <A, E>(carrying: Headers, effect: Effect.Effect<A, E>) =>
-    Effect.suspend(() => {
-      headers = carrying;
-      return effect;
-    });
+  /**
+   * Run `effect` as a request carrying these headers, then run any
+   * pre-response handler it registered against an empty response and record
+   * the locale it served (`Content-Language`), or `"*"` for `Vary` alone.
+   */
+  const request = <A, E>(
+    carrying: Headers,
+    effect: Effect.Effect<A, E, HttpServerRequest.HttpServerRequest>,
+  ): Effect.Effect<A, E> => {
+    const serverRequest = HttpServerRequest.fromWeb(
+      new Request("https://example.test/pages", { headers: carrying }),
+    );
+    const state: RequestState = {};
+    return effect.pipe(
+      Effect.provideService(HttpServerRequest.HttpServerRequest, serverRequest),
+      Effect.provideService(CurrentRequestState, state),
+      Effect.tap(() =>
+        state.preResponseHandler === undefined
+          ? Effect.void
+          : Effect.map(
+              state.preResponseHandler(serverRequest, HttpServerResponse.empty()),
+              (response) => {
+                served.push(
+                  Option.getOrElse(
+                    HttpHeaders.get(response.headers, "content-language"),
+                    () => "*",
+                  ),
+                );
+              },
+            ),
+      ),
+    );
+  };
   const seed = ops.create({
     id: Option.none(),
     state: { colour: "red", visibility: "public" },

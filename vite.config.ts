@@ -226,6 +226,16 @@ export default defineConfig({
           "effecttsgo/unstable-api-usage": "off",
         },
       },
+      // The kernel's JSON:API handler adapter negotiates the request's locale
+      // on `effect/http`, which the pinned Effect marks unstable as a whole;
+      // there is no stable module to read a request or register a pre-response
+      // handler with.
+      {
+        files: ["packages/pulpit/src/SubtypeHandlers.ts"],
+        rules: {
+          "effecttsgo/unstable-api-usage": "off",
+        },
+      },
       // The export writes YAML front matter and a zip with Effect's own
       // encoders, which the pinned Effect marks unstable and experimental.
       // Neither is in a public type, so a change to one stays in the file.
