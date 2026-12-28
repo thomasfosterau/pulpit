@@ -144,7 +144,7 @@ export const imageRenditions = <E, R>(
       : yield* editedRendition(
           original.value,
           { ...encoding, format: target.value },
-          { width, ratio, edits: parsed },
+          { width, ...(ratio === undefined ? {} : { ratio }), edits: parsed },
         );
     return { rendition, size: imageSize(rendition) };
   });
@@ -158,7 +158,7 @@ const editedRendition = (
   options: EncodeOptions,
   request: {
     readonly width: number;
-    readonly ratio: RenditionSize | undefined;
+    readonly ratio?: RenditionSize;
     readonly edits: ImageEdits;
   },
 ): Effect.Effect<Encoded.EncodedImage, Image.ImageError, ImageBackend> =>

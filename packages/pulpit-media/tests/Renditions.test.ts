@@ -205,9 +205,9 @@ layer(WasmNode.layer)("imageRenditions", (it) => {
         let fused = false;
         const stub: ImageBackend["Service"] = {
           name: "fused",
-          decode: () => Effect.die(new Error("decoded the whole original")),
-          apply: () => Effect.die(new Error("applied a transform")),
-          encode: () => Effect.die(new Error("encoded from pixels")),
+          decode: () => Effect.die("decoded the whole original"),
+          apply: () => Effect.die("applied a transform"),
+          encode: () => Effect.die("encoded from pixels"),
           thumbnail: () => {
             fused = true;
             return Encoded.fromBytes(small);
