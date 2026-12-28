@@ -156,7 +156,11 @@ export const imageRenditions = <E, R>(
 const editedRendition = (
   bytes: Uint8Array,
   options: EncodeOptions,
-  request: { readonly width: number; readonly ratio: RenditionSize | undefined; readonly edits: ImageEdits },
+  request: {
+    readonly width: number;
+    readonly ratio: RenditionSize | undefined;
+    readonly edits: ImageEdits;
+  },
 ): Effect.Effect<Encoded.EncodedImage, Image.ImageError, ImageBackend> =>
   Effect.gen(function* () {
     const { raster, orientation } = yield* Image.decode(bytes);
