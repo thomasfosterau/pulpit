@@ -12,7 +12,6 @@ import * as Encoded from "@thomasfosterau/effect-media/Encoded";
 import * as Exif from "@thomasfosterau/effect-media/Exif";
 import { ImageBackend } from "@thomasfosterau/effect-media/ImageBackend";
 import * as Limits from "@thomasfosterau/effect-media/Limits";
-import * as MediaType from "@thomasfosterau/effect-media/MediaType";
 import { blobKey, sha256Hex } from "@thomasfosterau/pulpit/Blobs";
 import {
   cachedRenditions,
@@ -204,7 +203,6 @@ layer(WasmNode.layer)("imageRenditions", (it) => {
           mediaType: "image/jpeg",
         });
         let fused = false;
-        const png = Option.getOrThrow(MediaType.parse("image/png"));
         const stub: ImageBackend["Service"] = {
           name: "fused",
           decode: () => Effect.die(new Error("decoded the whole original")),
@@ -212,7 +210,7 @@ layer(WasmNode.layer)("imageRenditions", (it) => {
           encode: () => Effect.die(new Error("encoded from pixels")),
           thumbnail: () => {
             fused = true;
-            return Effect.succeed(new Encoded.EncodedImage({ bytes: small, mediaType: png }));
+            return Encoded.fromBytes(small);
           },
         };
         const { rendition, size } = yield* imageRenditions({ blobs })
