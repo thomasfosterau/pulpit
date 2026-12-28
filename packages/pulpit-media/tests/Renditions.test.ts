@@ -10,7 +10,9 @@ import { layer } from "@effect/vitest";
 import * as WasmNode from "@thomasfosterau/effect-media-wasm/WasmNode";
 import * as Encoded from "@thomasfosterau/effect-media/Encoded";
 import * as Exif from "@thomasfosterau/effect-media/Exif";
+import { ImageBackend } from "@thomasfosterau/effect-media/ImageBackend";
 import * as Limits from "@thomasfosterau/effect-media/Limits";
+import * as MediaType from "@thomasfosterau/effect-media/MediaType";
 import { blobKey, sha256Hex } from "@thomasfosterau/pulpit/Blobs";
 import {
   cachedRenditions,
@@ -25,7 +27,7 @@ import * as P from "effect/Predicate";
 import { expect } from "vite-plus/test";
 import type { ImageEdits } from "../src/Edits.ts";
 import { imageRenditions, imageSize } from "../src/Renditions.ts";
-import { imageLeaf, photo, turnedAvif } from "./fixtures/images.ts";
+import { blank, imageLeaf, photo, turnedAvif } from "./fixtures/images.ts";
 
 const fileOf = ({ contentHash, bytesPending }: LeafRow) =>
   P.isString(contentHash)
@@ -186,5 +188,69 @@ layer(WasmNode.layer)("imageRenditions", (it) => {
         .pipe(Effect.provideService(Limits.Limits, { maxPixels: 100 }), Effect.flip);
       expect(error._tag).toBe("ResourceLimitExceeded");
     }),
+  );
+
+  it.effect(
+    "renders a 12-megapixel photo through a backend's fused thumbnail, under a Worker's limit, without decoding it",
+    () =>
+      Effect.gen(function* () {
+        // A 4032 by 3024 phone photo: 12.2 megapixels, over an 8-megapixel limit.
+        const bytes = yield* blank(4032, 3024, "jpeg");
+        const small = yield* blank(1, 1, "png");
+        const { blobs } = imageLeaf();
+        const contentHash = yield* sha256Hex(bytes);
+        yield* blobs.put(blobKey(contentHash), bytes, {
+          byteSize: bytes.length,
+          mediaType: "image/jpeg",
+        });
+        let fused = false;
+        const png = Option.getOrThrow(MediaType.parse("image/png"));
+        const stub: ImageBackend["Service"] = {
+          name: "fused",
+          decode: () => Effect.die(new Error("decoded the whole original")),
+          apply: () => Effect.die(new Error("applied a transform")),
+          encode: () => Effect.die(new Error("encoded from pixels")),
+          thumbnail: () => {
+            fused = true;
+            return Effect.succeed(new Encoded.EncodedImage({ bytes: small, mediaType: png }));
+          },
+        };
+        const { rendition, size } = yield* imageRenditions({ blobs })
+          .render({
+            contentHash,
+            width: 640,
+            format: "image/png",
+          })
+          .pipe(
+            Effect.provideService(ImageBackend, stub),
+            Effect.provideService(Limits.Limits, { maxPixels: 8_000_000 }),
+          );
+        expect(fused).toBe(true);
+        expect(Encoded.dimensions(rendition)).toMatchObject(Option.some({ width: 1, height: 1 }));
+        expect(size).toEqual(Option.some({ width: 1, height: 1 }));
+      }),
+  );
+
+  it.effect(
+    "a backend without the fused thumbnail still decodes the whole original, so the limit refuses it",
+    () =>
+      Effect.gen(function* () {
+        const bytes = yield* blank(4032, 3024, "jpeg");
+        const { blobs } = imageLeaf();
+        const contentHash = yield* sha256Hex(bytes);
+        yield* blobs.put(blobKey(contentHash), bytes, {
+          byteSize: bytes.length,
+          mediaType: "image/jpeg",
+        });
+        // The wasm backend has no `thumbnail` member, so the plain rendition falls back to decoding.
+        const error = yield* imageRenditions({ blobs })
+          .render({
+            contentHash,
+            width: 640,
+            format: "image/png",
+          })
+          .pipe(Effect.provideService(Limits.Limits, { maxPixels: 8_000_000 }), Effect.flip);
+        expect(error._tag).toBe("ResourceLimitExceeded");
+      }),
   );
 });
