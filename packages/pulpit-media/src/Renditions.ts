@@ -136,16 +136,27 @@ export const imageRenditions = <E, R>(
       parsed.mirror === undefined &&
       parsed.crop === undefined &&
       ratio === undefined;
-    const rendition = plain
-      ? // Fused: upright, inside the width, never enlarged, encoded once. A backend that
-        // shrinks as it reads never holds the full-size pixels; one without the operation
-        // falls back to decoding, under `Limits`.
-        yield* Image.thumbnail(original.value, { width }, { ...encoding, format: target.value })
-      : yield* editedRendition(
-          original.value,
-          { ...encoding, format: target.value },
-          { width, ...(ratio === undefined ? {} : { ratio }), edits: parsed },
-        );
+    if (plain) {
+      // Fused: upright, inside the width, never enlarged, encoded once. A backend that
+      // shrinks as it reads never holds the full-size pixels; one without the operation
+      // falls back to decoding, under `Limits`.
+      const rendition = yield* Image.thumbnail(
+        original.value,
+        { width },
+        { ...encoding, format: target.value },
+      );
+      return { rendition, size: imageSize(rendition) };
+    }
+    const request: { width: number; ratio?: RenditionSize; edits: ImageEdits } = {
+      width,
+      edits: parsed,
+    };
+    if (ratio !== undefined) request.ratio = ratio;
+    const rendition = yield* editedRendition(
+      original.value,
+      { ...encoding, format: target.value },
+      request,
+    );
     return { rendition, size: imageSize(rendition) };
   });
 
