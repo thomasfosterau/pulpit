@@ -147,15 +147,12 @@ export const imageRenditions = <E, R>(
       );
       return { rendition, size: imageSize(rendition) };
     }
-    const request: { width: number; ratio?: RenditionSize; edits: ImageEdits } = {
-      width,
-      edits: parsed,
-    };
-    if (ratio !== undefined) request.ratio = ratio;
     const rendition = yield* editedRendition(
       original.value,
       { ...encoding, format: target.value },
-      request,
+      width,
+      Option.fromUndefinedOr(ratio),
+      parsed,
     );
     return { rendition, size: imageSize(rendition) };
   });
@@ -167,11 +164,9 @@ export const imageRenditions = <E, R>(
 const editedRendition = (
   bytes: Uint8Array,
   options: EncodeOptions,
-  request: {
-    readonly width: number;
-    readonly ratio?: RenditionSize;
-    readonly edits: ImageEdits;
-  },
+  width: number,
+  ratio: Option.Option<RenditionSize>,
+  edits: ImageEdits,
 ): Effect.Effect<Encoded.EncodedImage, Image.ImageError, ImageBackend> =>
   Effect.gen(function* () {
     const { raster, orientation } = yield* Image.decode(bytes);
@@ -179,14 +174,13 @@ const editedRendition = (
     const upright = yield* Effect.fromResult(
       Transform.plan(raster, [Transform.autoOrient()], orientation, yield* Limits),
     );
-    const pipeline = editPipeline(upright, request.edits, request.ratio);
+    const pipeline = Option.match(ratio, {
+      onNone: () => editPipeline(upright, edits),
+      onSome: (size) => editPipeline(upright, edits, size),
+    });
     const edited = yield* Image.transform(
       raster,
-      [
-        Transform.autoOrient(),
-        ...pipeline,
-        Transform.resize({ width: request.width, withoutEnlargement: true }),
-      ],
+      [Transform.autoOrient(), ...pipeline, Transform.resize({ width, withoutEnlargement: true })],
       orientation,
     );
     return yield* Image.encode(edited, options);
