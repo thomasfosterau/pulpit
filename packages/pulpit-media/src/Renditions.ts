@@ -11,7 +11,7 @@
 
 import * as Encoded from "@thomasfosterau/effect-media/Encoded";
 import * as Image from "@thomasfosterau/effect-media/Image";
-import type { ImageBackend } from "@thomasfosterau/effect-media/ImageBackend";
+import type { EncodeOptions, ImageBackend } from "@thomasfosterau/effect-media/ImageBackend";
 import { Limits } from "@thomasfosterau/effect-media/Limits";
 import { UnsupportedFormat } from "@thomasfosterau/effect-media/MediaError";
 import * as MediaType from "@thomasfosterau/effect-media/MediaType";
@@ -64,14 +64,24 @@ export const imageSize = ({ bytes, mediaType }: RenditionImage): Option.Option<R
  * image already narrower keeps its size) and encodes it. The result holds
  * the rendition's bytes and media type, and none of the original's metadata.
  *
+ * A rendition with no edits and no ratio renders through effect-media's
+ * fused `Image.thumbnail`: upright, inside the width, never enlarged,
+ * encoded once, and on a backend that shrinks as it reads (sharp, Cloudflare
+ * Images) without the full-size pixels ever reaching this process, so a
+ * 12-megapixel phone photo renders on a Worker. A rendition with edits or
+ * a ratio needs the pixels, so it decodes the whole original; on a backend
+ * without a fused thumbnail the plain rendition does too.
+ *
  * It needs an `ImageBackend`, which decides the formats it can read and
  * write. Fails with the kernel's `RenditionNotFound` when the store has no
  * such original, with `UnsupportedFormat` for a policy format that names no
  * image format, and with effect-media's own errors otherwise:
- * `ResourceLimitExceeded` for an original over its `Limits`.
+ * `ResourceLimitExceeded` for an original over its `Limits` on the
+ * paths that decode it.
  *
- * Each call decodes the whole original, so wrap it in the kernel's
- * `cachedRenditions`, with {@link imageSize} as its `sizeOf`.
+ * Wrap it in the kernel's `cachedRenditions`, with {@link imageSize} as its
+ * `sizeOf`, so the original is rendered once per width, format, ratio and
+ * edits.
  *
  * @example
  * ```ts
@@ -119,21 +129,59 @@ export const imageRenditions = <E, R>(
     }
     const original = yield* options.blobs.get(blobKey(contentHash));
     if (Option.isNone(original)) return yield* new RenditionNotFound({ contentHash });
-    const { raster, orientation } = yield* Image.decode(original.value);
-    // Edits are fractions of the upright image, whose size only its header and orientation give.
-    const upright = yield* Effect.fromResult(
-      Transform.plan(raster, [Transform.autoOrient()], orientation, yield* Limits),
-    );
     // Written through `ImageEdits`, so a stored value that doesn't decode is a defect.
-    const pipeline = editPipeline(upright, yield* Effect.orDie(decodeEdits(edits)), ratio);
-    const edited = yield* Image.transform(
-      raster,
-      [Transform.autoOrient(), ...pipeline, Transform.resize({ width, withoutEnlargement: true })],
-      orientation,
+    const parsed = yield* Effect.orDie(decodeEdits(edits));
+    const plain =
+      parsed.rotate === undefined &&
+      parsed.mirror === undefined &&
+      parsed.crop === undefined &&
+      ratio === undefined;
+    if (plain) {
+      // Fused: upright, inside the width, never enlarged, encoded once. A backend that
+      // shrinks as it reads never holds the full-size pixels; one without the operation
+      // falls back to decoding, under `Limits`.
+      const rendition = yield* Image.thumbnail(
+        original.value,
+        { width },
+        { ...encoding, format: target.value },
+      );
+      return { rendition, size: imageSize(rendition) };
+    }
+    const rendition = yield* editedRendition(
+      original.value,
+      { ...encoding, format: target.value },
+      width,
+      Option.fromUndefinedOr(ratio),
+      parsed,
     );
-    const rendition = yield* Image.encode(edited, { ...encoding, format: target.value });
     return { rendition, size: imageSize(rendition) };
   });
 
   return { render };
 };
+
+/** The pixel path: decode the whole original, apply `edits` and the `ratio` crop, scale to `width`, encode. */
+const editedRendition = (
+  bytes: Uint8Array,
+  options: EncodeOptions,
+  width: number,
+  ratio: Option.Option<RenditionSize>,
+  edits: ImageEdits,
+): Effect.Effect<Encoded.EncodedImage, Image.ImageError, ImageBackend> =>
+  Effect.gen(function* () {
+    const { raster, orientation } = yield* Image.decode(bytes);
+    // Edits are fractions of the upright image, whose size only its header and orientation give.
+    const upright = yield* Effect.fromResult(
+      Transform.plan(raster, [Transform.autoOrient()], orientation, yield* Limits),
+    );
+    const pipeline = Option.match(ratio, {
+      onNone: () => editPipeline(upright, edits),
+      onSome: (size) => editPipeline(upright, edits, size),
+    });
+    const edited = yield* Image.transform(
+      raster,
+      [Transform.autoOrient(), ...pipeline, Transform.resize({ width, withoutEnlargement: true })],
+      orientation,
+    );
+    return yield* Image.encode(edited, options);
+  });
