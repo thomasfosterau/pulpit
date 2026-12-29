@@ -17,14 +17,16 @@ import { excluded } from "@thomasfosterau/effect-orm/Query";
 import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import * as Column from "@thomasfosterau/effect-orm-pg/Column";
 import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
-import type {
-  InboxEntry,
-  InboxStore,
-  NotificationEvent,
-  NotificationPreferences,
-  NotificationSubject,
-  OutboxStore,
-  PreferenceStore,
+import {
+  accountSubject,
+  nodeSubject,
+  type InboxEntry,
+  type InboxStore,
+  type NotificationEvent,
+  type NotificationPreferences,
+  type NotificationSubject,
+  type OutboxStore,
+  type PreferenceStore,
 } from "@thomasfosterau/pulpit/Notifications";
 import type { Page } from "@thomasfosterau/pulpit/Filter";
 import * as Arr from "effect/Array";
@@ -217,6 +219,18 @@ const StoredEventFields = <Kind extends string>() => ({
   at: Schema.Date,
 });
 
+/** A stored outbox row, decoded: the kernel's `NotificationEvent`'s fields plus its minted id. */
+interface StoredEventRow<Kind extends string> {
+  readonly id: string;
+  readonly kind: Kind;
+  readonly recipientId: string;
+  readonly actorId: Option.Option<string>;
+  readonly subjectTag: "Node" | "Account";
+  readonly subjectType: Option.Option<string>;
+  readonly subjectId: string;
+  readonly at: Date;
+}
+
 /** A stored outbox row as a read selects it. */
 const StoredEvent = <Kind extends string>() =>
   Schema.Struct(StoredEventFields<Kind>()).pipe(
@@ -243,9 +257,7 @@ const eventFields = (outbox: OutboxTable) => ({
 });
 
 /** A decoded stored row as the kernel's `NotificationEvent`; a row outside the contract is a defect. */
-const toEvent = <Kind extends string>(
-  row: (typeof StoredEvent<Kind>)["Type"],
-): NotificationEvent<Kind> => ({
+const toEvent = <Kind extends string>(row: StoredEventRow<Kind>): NotificationEvent<Kind> => ({
   id: row.id,
   kind: row.kind,
   recipientId: row.recipientId,
@@ -254,18 +266,17 @@ const toEvent = <Kind extends string>(
   at: row.at,
 });
 
-const subjectOf = <Kind extends string>(
-  row: (typeof StoredEvent<Kind>)["Type"],
-): NotificationSubject =>
+const subjectOf = <Kind extends string>(row: StoredEventRow<Kind>): NotificationSubject =>
   Match.value(row.subjectTag).pipe(
-    Match.when("Account", () => ({ _tag: "Account", id: row.subjectId })),
-    Match.when("Node", () => ({
-      _tag: "Node",
-      // The row schema's filter defects a Node row without its type first,
-      // so the fallback here is unreachable.
-      type: Option.getOrElse(row.subjectType, () => ""),
-      id: row.subjectId,
-    })),
+    Match.when("Account", () => accountSubject(row.subjectId)),
+    Match.when("Node", () =>
+      nodeSubject(
+        // The row schema's filter defects a Node row without its type first,
+        // so the fallback here is unreachable.
+        Option.getOrElse(row.subjectType, () => ""),
+        row.subjectId,
+      ),
+    ),
     Match.exhaustive,
   );
 
