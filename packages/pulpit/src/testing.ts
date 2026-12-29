@@ -133,6 +133,8 @@ import type {
 } from "./Audience.ts";
 import type {
   DeliverySeam,
+  DocumentReferences,
+  DocumentReferencesExtractor,
   InboxEntry,
   InboxStore,
   MentionExtractor,
@@ -1918,6 +1920,8 @@ export interface InMemoryEdgeStore extends EdgeStore<EdgeRow, never, never> {
    * values, which share the key and may differ elsewhere).
    */
   readonly raceNextInsert: (winner: EdgeValues) => void;
+  /** Run `effect`; when it fails, every edge it wrote is gone (a rolled-back transaction), as the caller's transaction does in SQL. */
+  readonly transact: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 }
 
 /**
@@ -2082,6 +2086,17 @@ export const makeInMemoryEdgeStore = (options: InMemoryEdgeStoreOptions): InMemo
     raceNextInsert: (winner) => {
       race = Option.some(winner);
     },
+    transact: (effect) =>
+      Effect.suspend(() => {
+        const before = stored;
+        const mintedBefore = minted;
+        return Effect.tapError(effect, () =>
+          Effect.sync(() => {
+            stored = before;
+            minted = mintedBefore;
+          }),
+        );
+      }),
   };
 };
 
@@ -4406,6 +4421,64 @@ export const jsonMentionExtractor: MentionExtractor<Schema.Json> = (document) =>
             Arr.flatMap(R.values(members), jsonMentionExtractor),
           ),
       });
+
+/** The references of a JSON tree, walked once: mention atoms' string `attrs.id` to `accounts`, `node-ref` atoms' to `nodes`, each in document order at any depth. */
+const jsonReferences = (document: Schema.Json): DocumentReferences => {
+  const empty: DocumentReferences = { accounts: [], nodes: [] };
+  const merge = (into: DocumentReferences, refs: DocumentReferences): DocumentReferences => ({
+    accounts: Arr.appendAll(into.accounts, refs.accounts),
+    nodes: Arr.appendAll(into.nodes, refs.nodes),
+  });
+  return Arr.isArray<Schema.Json>(document)
+    ? Arr.reduce(document, empty, (acc, child) => merge(acc, jsonReferences(child)))
+    : Option.match(jsonMembers(document), {
+        onNone: () => empty,
+        onSome: (members) => {
+          const self: DocumentReferences =
+            members["type"] === "mention"
+              ? { accounts: mentionId(members), nodes: [] }
+              : members["type"] === "node-ref"
+                ? { accounts: [], nodes: mentionId(members) }
+                : empty;
+          return Arr.reduce(R.values(members), self, (acc, value) =>
+            merge(acc, jsonReferences(value)),
+          );
+        },
+      });
+};
+
+/**
+ * The reference {@link DocumentReferencesExtractor} over a JSON document
+ * tree: every object whose `type` is `"mention"` contributes its string
+ * `attrs.id` to `accounts` (the shape of an editor's inline mention atom,
+ * `{ type: "mention", attrs: { id, label } }`), and every object whose
+ * `type` is `"node-ref"` contributes its string `attrs.id` to `nodes` (a
+ * backlink to another node), each at any depth, in document order. An atom
+ * without a string id references nobody. In memory only; an application
+ * fills the seam with its own grammar's extractor.
+ *
+ * @example
+ * ```ts
+ * import { deepStrictEqual } from "node:assert";
+ * import { jsonDocumentReferencesExtractor } from "@thomasfosterau/pulpit/testing";
+ *
+ * deepStrictEqual(
+ *   jsonDocumentReferencesExtractor({
+ *     type: "doc",
+ *     content: [
+ *       { type: "paragraph", content: [{ type: "mention", attrs: { id: "u-1", label: "Ada" } }] },
+ *       { type: "node-ref", attrs: { id: "p-9" } },
+ *       { type: "node-ref", attrs: { label: "no id" } },
+ *     ],
+ *   }),
+ *   { accounts: ["u-1"], nodes: ["p-9"] },
+ * );
+ * ```
+ *
+ * @since 0.7.0
+ */
+export const jsonDocumentReferencesExtractor: DocumentReferencesExtractor<Schema.Json> =
+  jsonReferences;
 
 /**
  * An in-memory {@link ExternalIdStore}, plus the hook a test reads it
