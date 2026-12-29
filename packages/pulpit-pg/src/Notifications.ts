@@ -218,6 +218,8 @@ const StoredEvent = Schema.Struct({
   // without one is a defect.
   Schema.check(
     Schema.makeFilter((row) => row.subjectTag === "Account" || Option.isSome(row.subjectType), {
+      identifier: "NotificationEventSubject",
+      title: "A notification event's subject",
       description: "A Node row carries its leaf type",
     }),
   ),
@@ -239,6 +241,8 @@ const eventFields = (outbox: OutboxTable) => ({
 /** A decoded stored row as the kernel's `NotificationEvent`; a row outside the contract is a defect. */
 const toEvent = <Kind extends string>(row: typeof StoredEvent.Type): NotificationEvent<Kind> => ({
   id: row.id,
+  // SAFETY: `Kind` is the caller's notification-kind union, bound to this
+  // table's `kind` column when the store was made; the column holds text.
   kind: row.kind as Kind,
   recipientId: row.recipientId,
   actorId: row.actorId,

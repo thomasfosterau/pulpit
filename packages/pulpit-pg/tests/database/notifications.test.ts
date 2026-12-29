@@ -35,11 +35,7 @@ import { accounts, Db, inbox, outbox, preferences } from "../fixtures/tree.ts";
 const { transact: run } = testDatabase();
 
 const outboxStore = makeOutboxStore<Db, KernelNotificationKind>({ table: outbox, client: Db });
-const inboxStore = makeInboxStore<Db, KernelNotificationKind>({
-  outbox,
-  table: inbox,
-  client: Db,
-});
+const inboxStore = makeInboxStore<Db, KernelNotificationKind>({ outbox, table: inbox, client: Db });
 const preferenceStore = makePreferenceStore({ table: preferences, client: Db });
 let memoryOutbox = makeInMemoryOutbox<KernelNotificationKind>();
 let memoryInbox = makeInMemoryInbox<KernelNotificationKind>();
@@ -50,26 +46,25 @@ const [n1 = "", n2 = ""] = Arr.map([1, 2], node);
 const at = (minute: number) =>
   DateTime.toDate(DateTime.makeUnsafe(`2026-11-01T12:${String(minute).padStart(2, "0")}:00.000Z`));
 
-const drafts: ReadonlyArray<NotificationDraft<KernelNotificationKind>> = [
-  {
-    kind: "comment.replied",
-    recipientId: "ana",
-    actorId: Option.some("ben"),
-    subject: nodeSubject("links", n1),
-  },
-  {
-    kind: "follow.created",
-    recipientId: "ben",
-    actorId: Option.some("ana"),
-    subject: accountSubject("ana"),
-  },
-  {
-    kind: "mention.created",
-    recipientId: "ana",
-    actorId: Option.none(),
-    subject: nodeSubject("links", n2),
-  },
-];
+const repliedDraft: NotificationDraft = {
+  kind: "comment.replied",
+  recipientId: "ana",
+  actorId: Option.some("ben"),
+  subject: nodeSubject("links", n1),
+};
+const followDraft: NotificationDraft = {
+  kind: "follow.created",
+  recipientId: "ben",
+  actorId: Option.some("ana"),
+  subject: accountSubject("ana"),
+};
+const mentionDraft: NotificationDraft = {
+  kind: "mention.created",
+  recipientId: "ana",
+  actorId: Option.none(),
+  subject: nodeSubject("links", n2),
+};
+const drafts = [repliedDraft, followDraft, mentionDraft];
 
 beforeEach(() =>
   run(
@@ -85,7 +80,7 @@ beforeEach(() =>
 );
 
 /** An event as the fakes cannot share its minted id: every field but the id. */
-const comparable = (event: NotificationEvent<KernelNotificationKind>) => ({
+const comparable = (event: NotificationEvent) => ({
   kind: event.kind,
   recipientId: event.recipientId,
   actorId: event.actorId,
@@ -93,16 +88,14 @@ const comparable = (event: NotificationEvent<KernelNotificationKind>) => ({
   at: event.at,
 });
 
-const comparableEntry = (entry: InboxEntry<KernelNotificationKind>) => ({
+const comparableEntry = (entry: InboxEntry) => ({
   event: comparable(entry.event),
   readAt: entry.readAt,
 });
 
 /** Enqueue `batch` stamped `stamp` through both stores. */
-const enqueueBoth = (
-  batch: ReadonlyArray<NotificationDraft<KernelNotificationKind>>,
-  stamp: Date,
-) => Effect.andThen(run(outboxStore.enqueue(batch, stamp)), memoryOutbox.enqueue(batch, stamp));
+const enqueueBoth = (batch: ReadonlyArray<NotificationDraft>, stamp: Date) =>
+  Effect.andThen(run(outboxStore.enqueue(batch, stamp)), memoryOutbox.enqueue(batch, stamp));
 
 /** Seed both stores with the three drafts, each at its own minute. */
 const seedEvents = () =>
@@ -145,8 +138,10 @@ describe("OutboxStore over PostgreSQL agrees with the in-memory outbox", () => {
       yield* seedEvents();
       const ids = Arr.map(yield* run(outboxStore.pending(10)), (event) => event.id);
       const memoryIds = Arr.map(yield* memoryOutbox.pending(10), (event) => event.id);
-      yield* run(outboxStore.markProcessed([ids[0]!]));
-      yield* memoryOutbox.markProcessed([memoryIds[0]!]);
+      const [firstId = ""] = ids;
+      const [firstMemoryId = ""] = memoryIds;
+      yield* run(outboxStore.markProcessed([firstId]));
+      yield* memoryOutbox.markProcessed([firstMemoryId]);
       const after = yield* Effect.gen(function* () {
         return {
           sql: Arr.map(yield* run(outboxStore.pending(10)), comparable),
@@ -174,12 +169,17 @@ describe("InboxStore over PostgreSQL agrees with the in-memory inbox", () => {
       yield* seedEvents();
       const events = yield* run(outboxStore.pending(10));
       const memoryEvents = yield* memoryOutbox.pending(10);
-      for (const [sqlEvent, memoryEvent] of Arr.zip(events, memoryEvents)) {
-        expect(yield* run(inboxStore.add(sqlEvent))).toBe(true);
-        expect(yield* memoryInbox.add(memoryEvent)).toBe(true);
-        expect(yield* run(inboxStore.add(sqlEvent))).toBe(false);
-        expect(yield* memoryInbox.add(memoryEvent)).toBe(false);
-      }
+      yield* Effect.forEach(
+        Arr.zip(events, memoryEvents),
+        ([sqlEvent, memoryEvent]) =>
+          Effect.gen(function* () {
+            expect(yield* run(inboxStore.add(sqlEvent))).toBe(true);
+            expect(yield* memoryInbox.add(memoryEvent)).toBe(true);
+            expect(yield* run(inboxStore.add(sqlEvent))).toBe(false);
+            expect(yield* memoryInbox.add(memoryEvent)).toBe(false);
+          }),
+        { concurrency: 1 },
+      );
     }),
   );
 
@@ -188,7 +188,7 @@ describe("InboxStore over PostgreSQL agrees with the in-memory inbox", () => {
     () =>
       Effect.gen(function* () {
         yield* seedEvents();
-        yield* enqueueBoth([{ ...drafts[0]!, recipientId: "ana" }], at(5));
+        yield* enqueueBoth([{ ...repliedDraft, recipientId: "ana" }], at(5));
         const events = yield* run(outboxStore.pending(10));
         yield* Effect.forEach(events, (event) => run(inboxStore.add(event)), { concurrency: 1 });
         yield* Effect.forEach(memoryOutbox.events(), (event) => memoryInbox.add(event), {
@@ -251,6 +251,8 @@ describe("InboxStore over PostgreSQL agrees with the in-memory inbox", () => {
         Arr.filter(memoryEvents, (event) => event.recipientId === "ana"),
         (event) => event.id,
       );
+      const [bensId = ""] = Arr.filter(ids, (id, index) => index === 1);
+      const [bensMemoryId = ""] = Arr.filter(memoryIds, (id, index) => index === 1);
 
       const markRead = (
         recipientId: string,
@@ -266,7 +268,7 @@ describe("InboxStore over PostgreSQL agrees with the in-memory inbox", () => {
         });
 
       // Ben's event id changes nothing for ana.
-      expect(yield* markRead("ana", [ids[1]!], [memoryIds[1]!], at(3))).toEqual({
+      expect(yield* markRead("ana", [bensId], [bensMemoryId], at(3))).toEqual({
         sql: 0,
         memory: 0,
       });
@@ -331,6 +333,28 @@ describe("PreferenceStore over PostgreSQL agrees with the in-memory store", () =
 });
 
 describe("beyond the in-memory fakes", () => {
+  it.live("a malformed event id names no event; deleting an account cascades", () =>
+    Effect.gen(function* () {
+      yield* enqueueBoth([repliedDraft], at(1));
+      const present = Option.getOrThrow(Arr.head(yield* run(outboxStore.pending(10))));
+      expect(yield* run(inboxStore.add({ ...present, id: "nope" }))).toBe(false);
+      expect(yield* run(inboxStore.markRead("ana", ["nope"], at(2)))).toBe(0);
+      yield* run(outboxStore.markProcessed(["nope"]));
+      expect(Arr.map(yield* run(outboxStore.pending(1)), comparable)).toEqual([
+        comparable(present),
+      ]);
+      yield* run(inboxStore.add(present));
+      yield* run(
+        Effect.gen(function* () {
+          const db = yield* Db;
+          yield* db.deleteFrom(accounts).where(eq(accounts.id, present.recipientId));
+        }),
+      );
+      expect(yield* run(outboxStore.pending(10))).toEqual([]);
+      expect(yield* run(inboxStore.unreadCount("ana"))).toBe(0);
+    }),
+  );
+
   it.live("a write that rolls back enqueues nothing", () =>
     Effect.gen(function* () {
       const exit = yield* run(
@@ -345,26 +369,6 @@ describe("beyond the in-memory fakes", () => {
         }),
       );
       expect(rows).toEqual([]);
-    }),
-  );
-
-  it.live("a malformed event id names no event; deleting an account cascades", () =>
-    Effect.gen(function* () {
-      yield* enqueueBoth([drafts[0]!], at(1));
-      const event = (yield* run(outboxStore.pending(1)))[0]!;
-      expect(yield* run(inboxStore.add({ ...event, id: "nope" }))).toBe(false);
-      expect(yield* run(inboxStore.markRead("ana", ["nope"], at(2)))).toBe(0);
-      yield* run(outboxStore.markProcessed(["nope"]));
-      expect(Arr.map(yield* run(outboxStore.pending(1)), comparable)).toEqual([comparable(event)]);
-      yield* run(inboxStore.add(event));
-      yield* run(
-        Effect.gen(function* () {
-          const db = yield* Db;
-          yield* db.deleteFrom(accounts).where(eq(accounts.id, event.recipientId));
-        }),
-      );
-      expect(yield* run(outboxStore.pending(10))).toEqual([]);
-      expect(yield* run(inboxStore.unreadCount("ana"))).toBe(0);
     }),
   );
 });

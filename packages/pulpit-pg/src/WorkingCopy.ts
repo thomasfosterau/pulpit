@@ -19,7 +19,6 @@ import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import * as Column from "@thomasfosterau/effect-orm-pg/Column";
 import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
 import type { WorkingCopy, WorkingCopyStore } from "@thomasfosterau/pulpit/WorkingCopy";
-import type { ChainPatch } from "@thomasfosterau/pulpit/VersionChain";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -103,7 +102,7 @@ const decodeStored = Schema.decodeUnknownEffect(Schema.Array(StoredRow));
 
 /** A decoded stored row as the kernel's `WorkingCopy`; a row outside the contract is a defect. */
 const toCopy = (row: typeof StoredRow.Type): WorkingCopy => ({
-  patch: row.patch as ChainPatch,
+  patch: row.patch,
   baseVersion: row.baseVersion,
   savedAt: row.savedAt,
 });
@@ -164,6 +163,8 @@ export const makeWorkingCopyStore = <I>(config: {
                 .values({
                   nodeId: key.id,
                   userId: key.userId,
+                  // SAFETY: the copy's patch goes into a `jsonb` column; its
+                  // JSON values round-trip exactly, as `./Proposals`' patch does.
                   patch: copy.patch as Schema.Json,
                   baseVersion: copy.baseVersion,
                   savedAt: copy.savedAt,

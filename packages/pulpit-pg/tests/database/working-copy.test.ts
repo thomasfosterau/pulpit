@@ -93,7 +93,7 @@ const stored = () =>
     }),
   );
 
-const byKey = Order.mapInput(Str.Order, ([key]: readonly [string, unknown]) => key);
+const byKey = Order.mapInput(Str.Order, ([entry]: readonly [string, unknown]) => entry);
 
 describe("WorkingCopyStore over PostgreSQL agrees with the in-memory store", () => {
   it.live("put writes the copy and get reads it back; an absent key has none", () =>
@@ -119,7 +119,7 @@ describe("WorkingCopyStore over PostgreSQL agrees with the in-memory store", () 
       expect(Arr.sort(yield* stored(), byKey)).toEqual(
         Arr.sort(
           HashMap.toEntries(memory.copies()),
-          Order.mapInput(Str.Order, ([key]: readonly [string, unknown]) => key),
+          Order.mapInput(Str.Order, ([entry]: readonly [string, unknown]) => entry),
         ),
       );
     }),
@@ -161,7 +161,7 @@ describe("WorkingCopyStore over PostgreSQL agrees with the in-memory store", () 
       expect(Arr.sort(yield* stored(), byKey)).toEqual(
         Arr.sort(
           HashMap.toEntries(memory.copies()),
-          Order.mapInput(Str.Order, ([key]: readonly [string, unknown]) => key),
+          Order.mapInput(Str.Order, ([entry]: readonly [string, unknown]) => entry),
         ),
       );
     }),
