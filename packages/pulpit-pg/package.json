@@ -53,10 +53,12 @@
     "./ShareLinks": "./src/ShareLinks.ts",
     "./Reports": "./src/Reports.ts",
     "./Memberships": "./src/Memberships.ts",
+    "./Notifications": "./src/Notifications.ts",
     "./Paths": "./src/Paths.ts",
     "./Search": "./src/Search.ts",
     "./Social": "./src/Social.ts",
-    "./VersionChain": "./src/VersionChain.ts"
+    "./VersionChain": "./src/VersionChain.ts",
+    "./WorkingCopy": "./src/WorkingCopy.ts"
   },
   "publishConfig": {
     "exports": {
@@ -136,6 +138,10 @@
         "types": "./dist/Memberships.d.ts",
         "default": "./dist/Memberships.js"
       },
+      "./Notifications": {
+        "types": "./dist/Notifications.d.ts",
+        "default": "./dist/Notifications.js"
+      },
       "./Paths": {
         "types": "./dist/Paths.d.ts",
         "default": "./dist/Paths.js"
@@ -151,6 +157,10 @@
       "./VersionChain": {
         "types": "./dist/VersionChain.d.ts",
         "default": "./dist/VersionChain.js"
+      },
+      "./WorkingCopy": {
+        "types": "./dist/WorkingCopy.d.ts",
+        "default": "./dist/WorkingCopy.js"
       }
     },
     "access": "public"
