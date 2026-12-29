@@ -156,29 +156,29 @@ export const makeWorkingCopyStore = <I>(config: {
     put: (key, copy) =>
       !isNodeId(key.id)
         ? Effect.void
-        : Effect.flatMap(client, (db) =>
-            Effect.asVoid(
-              db
-                .insert(table)
-                .values({
-                  nodeId: key.id,
-                  userId: key.userId,
-                  // SAFETY: the copy's patch goes into a `jsonb` column; its
-                  // JSON values round-trip exactly, as `./Proposals`' patch does.
-                  patch: copy.patch as Schema.Json,
-                  baseVersion: copy.baseVersion,
-                  savedAt: copy.savedAt,
-                })
-                .onConflictDoUpdate({
-                  target: [table.nodeId, table.userId],
-                  set: {
-                    patch: excluded(table.patch),
-                    baseVersion: excluded(table.baseVersion),
-                    savedAt: excluded(table.savedAt),
-                  },
-                }),
-            ),
-          ),
+        : Effect.gen(function* () {
+            const db = yield* client;
+            // The patch goes into a `jsonb` column, so a value JSON cannot
+            // hold (a `Date`, a `bigint`) is a defect, as `./Proposals`' is.
+            const patch = yield* Effect.orDie(Schema.encodeUnknownEffect(Patch)(copy.patch));
+            yield* db
+              .insert(table)
+              .values({
+                nodeId: key.id,
+                userId: key.userId,
+                patch,
+                baseVersion: copy.baseVersion,
+                savedAt: copy.savedAt,
+              })
+              .onConflictDoUpdate({
+                target: [table.nodeId, table.userId],
+                set: {
+                  patch: excluded(table.patch),
+                  baseVersion: excluded(table.baseVersion),
+                  savedAt: excluded(table.savedAt),
+                },
+              });
+          }),
     get: (key) =>
       !isNodeId(key.id)
         ? Effect.succeedNone

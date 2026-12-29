@@ -29,6 +29,7 @@ import type {
 import type { Page } from "@thomasfosterau/pulpit/Filter";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { loose, type ClientKey, type StoreError } from "./internal/client.ts";
@@ -203,28 +204,33 @@ export const makePreferenceTable = (options: {
  */
 export type PreferenceTable = ReturnType<typeof makePreferenceTable>["table"];
 
-/** A stored outbox row as a read selects it. */
-const StoredEvent = Schema.Struct({
+/** A stored outbox row's fields as a read selects them; `Kind` is the caller's notification-kind union (the `kind` column holds text). */
+const StoredEventFields = <Kind extends string>() => ({
   id: Schema.String,
-  kind: Schema.String,
+  kind: Schema.declare((u): u is Kind => typeof u === "string"),
   recipientId: Schema.String,
   actorId: Schema.Option(Schema.String),
   subjectTag: Schema.Literals(["Node", "Account"]),
   subjectType: Schema.Option(Schema.String),
   subjectId: Schema.String,
   at: Schema.Date,
-}).pipe(
-  // A Node row carries its leaf type; the table's CHECK holds it, so a row
-  // without one is a defect.
-  Schema.check(
-    Schema.makeFilter((row) => row.subjectTag === "Account" || Option.isSome(row.subjectType), {
-      identifier: "NotificationEventSubject",
-      title: "A notification event's subject",
-      description: "A Node row carries its leaf type",
-    }),
-  ),
-);
-const decodeEvents = Schema.decodeUnknownEffect(Schema.Array(StoredEvent));
+});
+
+/** A stored outbox row as a read selects it. */
+const StoredEvent = <Kind extends string>() =>
+  Schema.Struct(StoredEventFields<Kind>()).pipe(
+    // A Node row carries its leaf type; the table's CHECK holds it, so a row
+    // without one is a defect.
+    Schema.check(
+      Schema.makeFilter((row) => row.subjectTag === "Account" || Option.isSome(row.subjectType), {
+        identifier: "NotificationEventSubject",
+        title: "A notification event's subject",
+        description: "A Node row carries its leaf type",
+      }),
+    ),
+  );
+const decodeEvents = <Kind extends string>() =>
+  Schema.decodeUnknownEffect(Schema.Array(StoredEvent<Kind>()));
 
 /** The event columns a read selects, over the outbox table. */
 const eventFields = (outbox: OutboxTable) => ({
@@ -239,21 +245,43 @@ const eventFields = (outbox: OutboxTable) => ({
 });
 
 /** A decoded stored row as the kernel's `NotificationEvent`; a row outside the contract is a defect. */
-const toEvent = <Kind extends string>(row: typeof StoredEvent.Type): NotificationEvent<Kind> => ({
+const toEvent = <Kind extends string>(
+  row: (typeof StoredEvent<Kind>)["Type"],
+): NotificationEvent<Kind> => ({
   id: row.id,
-  // SAFETY: `Kind` is the caller's notification-kind union, bound to this
-  // table's `kind` column when the store was made; the column holds text.
-  kind: row.kind as Kind,
+  kind: row.kind,
   recipientId: row.recipientId,
   actorId: row.actorId,
   subject: subjectOf(row),
   at: row.at,
 });
 
-const subjectOf = (row: typeof StoredEvent.Type): NotificationSubject =>
-  row.subjectTag === "Node"
-    ? { _tag: "Node", type: Option.getOrThrow(row.subjectType), id: row.subjectId }
-    : { _tag: "Account", id: row.subjectId };
+const subjectOf = <Kind extends string>(
+  row: (typeof StoredEvent<Kind>)["Type"],
+): NotificationSubject =>
+  Match.value(row.subjectTag).pipe(
+    Match.when("Account", () => ({ _tag: "Account", id: row.subjectId })),
+    Match.when("Node", () => ({
+      _tag: "Node",
+      // The row schema's filter holds a Node's type, so `none` is unreachable here.
+      type: Option.match(row.subjectType, {
+        onNone: () => {
+          throw new Error("pulpit-pg: a Node outbox row without its leaf type");
+        },
+        onSome: (type) => type,
+      }),
+      id: row.subjectId,
+    })),
+    Match.exhaustive,
+  );
+
+/** A draft's subject as the outbox columns hold it: `(subject_tag, subject_type, subject_id)`. */
+const subjectColumns = (subject: NotificationSubject) =>
+  Match.value(subject).pipe(
+    Match.when({ _tag: "Node" }, (s) => [s._tag, s.type, s.id] as const),
+    Match.when({ _tag: "Account" }, (s) => [s._tag, null, s.id] as const),
+    Match.exhaustive,
+  );
 
 /**
  * Bind the kernel's `OutboxStore` to the outbox table, in the caller's
@@ -301,8 +329,8 @@ export const makeOutboxStore = <I, Kind extends string = string>(config: {
               false,
             )(
               Arr.map(drafts, (draft) => {
-                const subject = draft.subject;
-                return raw.sql`(gen_random_uuid(), ${draft.kind}, ${draft.recipientId}, ${Option.getOrNull(draft.actorId)}, ${subject._tag}, ${subject._tag === "Node" ? subject.type : null}, ${subject.id}, ${at.toISOString()}::timestamptz)`;
+                const [tag, type, id] = subjectColumns(draft.subject);
+                return raw.sql`(gen_random_uuid(), ${draft.kind}, ${draft.recipientId}, ${Option.getOrNull(draft.actorId)}, ${tag}, ${type}, ${id}, ${at.toISOString()}::timestamptz)`;
               }),
             );
             yield* raw.sql`INSERT INTO ${raw.table(table)} (${raw.name(table.id)}, ${raw.name(table.kind)}, ${raw.name(table.recipientId)}, ${raw.name(table.actorId)}, ${raw.name(table.subjectTag)}, ${raw.name(table.subjectType)}, ${raw.name(table.subjectId)}, ${raw.name(table.at)}) VALUES ${rows}`;
@@ -320,7 +348,7 @@ export const makeOutboxStore = <I, Kind extends string = string>(config: {
               .where(isNull(table.processedAt))
               .orderBy(asc(table.at), asc(table.id))
               .limit(take);
-            return Arr.map(yield* Effect.orDie(decodeEvents(rows)), toEvent<Kind>);
+            return Arr.map(yield* Effect.orDie(decodeEvents<Kind>()(rows)), toEvent<Kind>);
           });
     },
     markProcessed: (ids) => {
@@ -430,7 +458,7 @@ export const makeInboxStore = <I, Kind extends string = string>(config: {
           Schema.decodeUnknownEffect(
             Schema.Array(
               Schema.Struct({
-                ...StoredEvent.fields,
+                ...StoredEventFields<Kind>(),
                 readAt: Schema.Option(Schema.Date),
                 pageTotal: Schema.Int,
               }),

@@ -251,8 +251,8 @@ describe("InboxStore over PostgreSQL agrees with the in-memory inbox", () => {
         Arr.filter(memoryEvents, (event) => event.recipientId === "ana"),
         (event) => event.id,
       );
-      const [bensId = ""] = Arr.filter(ids, (id, index) => index === 1);
-      const [bensMemoryId = ""] = Arr.filter(memoryIds, (id, index) => index === 1);
+      const [, bensId = ""] = ids;
+      const [, bensMemoryId = ""] = memoryIds;
 
       const markRead = (
         recipientId: string,
@@ -336,7 +336,11 @@ describe("beyond the in-memory fakes", () => {
   it.live("a malformed event id names no event; deleting an account cascades", () =>
     Effect.gen(function* () {
       yield* enqueueBoth([repliedDraft], at(1));
-      const present = Option.getOrThrow(Arr.head(yield* run(outboxStore.pending(10))));
+      const pending = yield* run(outboxStore.pending(10));
+      const present = yield* Option.match(Arr.head(pending), {
+        onNone: () => Effect.die(new Error("expected a pending event")),
+        onSome: (event) => Effect.succeed(event),
+      });
       expect(yield* run(inboxStore.add({ ...present, id: "nope" }))).toBe(false);
       expect(yield* run(inboxStore.markRead("ana", ["nope"], at(2)))).toBe(0);
       yield* run(outboxStore.markProcessed(["nope"]));
