@@ -25,8 +25,12 @@
  *   application's: every type here is generic in `Kind extends string`.
  * - **Mentions**: {@link mentionCreatedHook} emits
  *   `mention.created` for the accounts a write's documents newly mention,
- *   through the application's {@link MentionExtractor}; the kernel never
- *   reads a document's grammar.
+ *   through the application's {@link MentionExtractor}, and
+ *   {@link mentionEdgesHook} keeps the mention edge family (node → account)
+ *   in step with the head's documents, so "where was I mentioned" is a gated
+ *   `./Edges` list. The reference seam is the wider
+ *   {@link DocumentReferencesExtractor} (`{ accounts, nodes }`, for
+ *   backlinks); the kernel never reads a document's grammar.
  * - **Fan-out** ({@link NotificationOps.sweep}) reads the outbox oldest
  *   first in bounded batches (`PERF-DB-001`) and, per event, writes the
  *   recipient's inbox entry and hands it to each channel the recipient
@@ -67,14 +71,26 @@ import { nowDate, signedIn } from "./internal/plain-rows.ts";
 import type { ProposalStore } from "./Proposals.ts";
 import type { ReportStore } from "./Moderation.ts";
 import { hasAny, type SocialStore } from "./Social.ts";
-import { pageWindow, type Page } from "./Filter.ts";
+import {
+  and,
+  anyOf,
+  eq,
+  MAX_PAGE_LIMIT,
+  pageWindow,
+  type ListFilter,
+  type Page,
+} from "./Filter.ts";
+import type { EdgeRow, EdgeStore } from "./Edges.ts";
 import type { BeforeWriteEvent, BeforeWriteHook } from "./Hooks.ts";
 import type { Unauthorized, Viewer } from "./Viewer.ts";
 import {
+  applyLocalePatch,
+  applyPatch,
   localesOf,
   type ChainPatch,
   type ChainState,
   type ColumnValue,
+  type LocaleStates,
   type NodeNotFound,
 } from "./VersionChain.ts";
 import { knownViewerOf } from "./internal/delegated-access.ts";
@@ -592,6 +608,55 @@ export const mentionDrafts = (options: {
 export type MentionExtractor<Document> = (document: Document) => ReadonlyArray<string>;
 
 /**
+ * The references a document holds: the account ids it **mentions** and the
+ * node ids it **references** (a backlink to another node). Both in any
+ * order, duplicates allowed; a document that references nothing returns
+ * empty arrays. This is the widened extractor seam: {@link MentionExtractor}
+ * reads only the `accounts` half (see {@link mentionsOf}), and a document's
+ * node references are what a backlink feature reads.
+ *
+ * @since 0.7.0
+ */
+export interface DocumentReferences {
+  readonly accounts: ReadonlyArray<string>;
+  readonly nodes: ReadonlyArray<string>;
+}
+
+/**
+ * The document-reference seam: what a document mentions and references,
+ * widening {@link MentionExtractor} to node references. Like the mention
+ * seam, it is pure and total over the stored document type, the kernel
+ * never reads a document's grammar (the application fills it), and it
+ * returns ids as the document stores them: the kernel doesn't check that
+ * one names an account or a node. `./testing`'s
+ * `jsonDocumentReferencesExtractor` is its reference fake.
+ *
+ * @since 0.7.0
+ */
+export type DocumentReferencesExtractor<Document> = (document: Document) => DocumentReferences;
+
+/**
+ * The account mentions of a {@link DocumentReferencesExtractor}, as a
+ * {@link MentionExtractor}: `extract(document).accounts`.
+ *
+ * @since 0.7.0
+ */
+export const mentionsOf =
+  <Document>(extract: DocumentReferencesExtractor<Document>): MentionExtractor<Document> =>
+  (document) =>
+    extract(document).accounts;
+
+/**
+ * A {@link MentionExtractor} as a {@link DocumentReferencesExtractor}: the
+ * document's references are its mentions alone, its `nodes` empty.
+ *
+ * @since 0.7.0
+ */
+export const referencesFromMentions =
+  <Document>(extract: MentionExtractor<Document>): DocumentReferencesExtractor<Document> =>
+  (document) => ({ accounts: extract(document), nodes: [] });
+
+/**
  * What {@link mentionCreatedHook} reads: the leaf's document reference
  * columns, the store their documents are read back from, and the mention
  * seam.
@@ -738,6 +803,228 @@ export const mentionCreatedHook = <Document, E, R>(
       });
     },
   });
+};
+
+/**
+ * What {@link mentionEdgesHook} reads: the leaf's document reference
+ * columns, the store their documents are read back from, the reference seam,
+ * and the mention edge family's table with its two end columns. The family
+ * itself is declared with `./Edges`' `defineEdgeOps` (ends `node` and
+ * `account`), so "where was I mentioned" is that family's gated
+ * {@link EdgeOps.list}.
+ *
+ * @since 0.7.0
+ */
+export interface MentionEdgesDeclaration<Document, E, R> {
+  /** The columns that hold a document hash (`./Documents`' `documentRef`); any other column is never read. */
+  readonly fields: ReadonlyArray<string>;
+  /** Where the hook reads the documents back (one `getMany` per write whose documents change). */
+  readonly documents: Pick<DocumentStore<Document, E, R>, "getMany">;
+  /** The reference seam; only its `accounts` half is recorded as edges. */
+  readonly extract: DocumentReferencesExtractor<Document>;
+  /**
+   * The mention edge family's table — the same store its `defineEdgeOps`
+   * reads — written inside the write's transaction, so a write that rolls
+   * back leaves the family as it was. The family's unique key must cover
+   * `nodeColumn` and `accountColumn`, so a re-asserted mention inserts
+   * nothing (`insert` answers none and the hook moves on).
+   */
+  readonly edges: Pick<EdgeStore<EdgeRow, E, R>, "list" | "insert" | "delete">;
+  /** The edge column holding the mentioning node's id (the family's node end). */
+  readonly nodeColumn: string;
+  /** The edge column holding the mentioned account's id (the family's account end). */
+  readonly accountColumn: string;
+}
+
+/** The states the write leaves behind: its shared columns' and each locale's, the patch applied over the head's (a create's head is none). */
+const afterStates = (event: BeforeWriteEvent): ReadonlyArray<ChainState> => {
+  const base: ChainState = Option.match(event.prior, {
+    onNone: () => ({}),
+    onSome: (head) => head.state,
+  });
+  const baseLocales: LocaleStates = Option.match(event.prior, {
+    onNone: () => ({}),
+    onSome: (head) => localesOf(head),
+  });
+  return [
+    applyPatch(base, event.patch),
+    ...R.values(applyLocalePatch(baseLocales, event.locales ?? {})),
+  ];
+};
+
+/**
+ * The mention edge family — node → account — kept in step with the head's
+ * documents, so "where was I mentioned" is the family's gated
+ * `./Edges` `list`. A sibling before hook of {@link mentionCreatedHook},
+ * for a leaf whose documents carry references: every write adds an edge for
+ * each account the resulting documents newly mention and hard-deletes the
+ * edges of the accounts the head's documents no longer mention
+ * (`EDGE-002`: a hard `DELETE`, never an update), all inside the write's
+ * transaction, leaving the version chain untouched. The family's own
+ * `defineEdgeOps` declaration is what gates the reads: `EDGE-001` hides an
+ * edge whose node end the viewer can't read, so a mention on an unreadable
+ * node is never listed.
+ *
+ * - **The diff is over the head the write extends**, whatever the action:
+ *   the mentions of the documents the resulting state holds (every declared
+ *   field, every locale, the tri-state patch applied over the head's) less
+ *   those the head's documents already hold, and vice versa for removals. An
+ *   edit that keeps a mention changes nothing; one that moves it to another
+ *   field or locale changes nothing; a `restoreVersion` that brings back a
+ *   mention a later edit removed re-adds its edge, and one that drops it
+ *   deletes the edge. A `delete` carries the head's documents forward, so
+ *   it leaves the family alone (the tombstoned node end hides the edges
+ *   from every viewer below the view-deleted rung, and a `restore` brings
+ *   them back).
+ * - **Reads only when the documents change.** A write whose resulting
+ *   documents are all the head's (a publication write, a `delete`) reads
+ *   nothing; any other reads the head's and the resulting documents with one
+ *   `getMany`. A hash with no stored document mentions nobody.
+ * - **Adds are idempotent.** An edge is inserted per new mention; when the
+ *   family's unique key is already taken, `insert` answers none and the
+ *   stored edge stands. **Removals list the node's edges** (the store's
+ *   joins apply, so an edge whose account end has no row is never found nor
+ *   deleted — it is unreadable through `./Edges` too) and hard-delete each
+ *   found one, in bounded pages.
+ *
+ * @example
+ * ```ts
+ * import { deepStrictEqual } from "node:assert";
+ * import * as Arr from "effect/Array";
+ * import * as Effect from "effect/Effect";
+ * import * as Option from "effect/Option";
+ * import { mentionEdgesHook } from "@thomasfosterau/pulpit/Notifications";
+ * import type { BeforeWriteEvent } from "@thomasfosterau/pulpit/Hooks";
+ * import {
+ *   jsonDocumentReferencesExtractor,
+ *   makeInMemoryDocumentStore,
+ *   makeInMemoryEdgeStore,
+ *   makeInMemoryNodes,
+ * } from "@thomasfosterau/pulpit/testing";
+ *
+ * const mention = (id: string) => ({ type: "mention", attrs: { id } });
+ * const documents = makeInMemoryDocumentStore();
+ * const nodes = makeInMemoryNodes([]);
+ * nodes.put({ id: "p-1", version: 0n, action: "create" });
+ * const accounts = makeInMemoryNodes([]);
+ * accounts.put({ id: "u-1", version: 0n, action: "create" });
+ * accounts.put({ id: "u-2", version: 0n, action: "create" });
+ * const edges = makeInMemoryEdgeStore({
+ *   ends: {
+ *     node: { column: "nodeId", type: "posts", access: { kind: "reference" }, nodes },
+ *     account: { column: "accountId", type: "accounts", access: { kind: "reference" }, nodes: accounts },
+ *   },
+ *   uniqueKey: ["nodeId", "accountId"],
+ * });
+ * const hook = mentionEdgesHook({
+ *   fields: ["body"],
+ *   documents,
+ *   extract: jsonDocumentReferencesExtractor,
+ *   edges,
+ *   nodeColumn: "nodeId",
+ *   accountColumn: "accountId",
+ * });
+ *
+ * const program = Effect.gen(function* () {
+ *   const first = yield* documents.put({ content: [mention("u-1")] });
+ *   const second = yield* documents.put({ content: [mention("u-2")] });
+ *   const write: BeforeWriteEvent = {
+ *     action: "update",
+ *     type: "posts",
+ *     id: "p-1",
+ *     prior: Option.some({
+ *       version: 0n,
+ *       action: "create",
+ *       timestamp: new Date(0),
+ *       changeNote: Option.none(),
+ *       minor: false,
+ *       state: { body: first.hash },
+ *     }),
+ *     patch: { body: second.hash },
+ *     actorId: Option.some("u-author"),
+ *     viewer: Option.some({ id: "u-author", role: "user" }),
+ *   };
+ *   yield* hook.run(write);
+ * });
+ * await Effect.runPromise(program);
+ * // "u-1" is no longer mentioned (its edge is gone); "u-2" is new.
+ * deepStrictEqual(
+ *   Arr.map(edges.rows(), (row) => [row.nodeId, row.accountId]),
+ *   [["p-1", "u-2"]],
+ * );
+ * ```
+ *
+ * @since 0.7.0
+ */
+export const mentionEdgesHook = <Document, E, R>(
+  declaration: MentionEdgesDeclaration<Document, E, R>,
+): BeforeWriteHook<E, R> => {
+  const { fields, documents, extract, edges, nodeColumn, accountColumn } = declaration;
+  const accountsOf = mentionsOf(extract);
+
+  /** Every stored edge the `where` admits, in pages of `MAX_PAGE_LIMIT` (the total is read once, from the first page's window). */
+  const listAll = (where: ListFilter): Effect.Effect<ReadonlyArray<EdgeRow>, E, R> => {
+    const go = (
+      offset: number,
+      acc: ReadonlyArray<EdgeRow>,
+    ): Effect.Effect<ReadonlyArray<EdgeRow>, E, R> =>
+      Effect.flatMap(edges.list({ where, limit: MAX_PAGE_LIMIT, offset }), (page) => {
+        const rows = Arr.appendAll(acc, page.rows);
+        return Arr.isReadonlyArrayNonEmpty(page.rows) && rows.length < (page.total ?? rows.length)
+          ? go(offset + page.rows.length, rows)
+          : Effect.succeed(rows);
+      });
+    return go(0, []);
+  };
+
+  return {
+    name: "mentions.edges",
+    run: (event) =>
+      Effect.gen(function* () {
+        const before = Arr.dedupe(
+          Arr.flatMap(priorStates(event), (state) => hashesIn(fields, state)),
+        );
+        const after = Arr.dedupe(
+          Arr.flatMap(afterStates(event), (state) => hashesIn(fields, state)),
+        );
+        const changed = Arr.filter(after, (hash) => !Arr.contains(before, hash));
+        const dropped = Arr.filter(before, (hash) => !Arr.contains(after, hash));
+        // A write whose resulting documents are all the head's reads nothing.
+        if (!Arr.isReadonlyArrayNonEmpty(changed) && !Arr.isReadonlyArrayNonEmpty(dropped)) {
+          return event.patch;
+        }
+        const found = yield* documents.getMany(Arr.dedupe(Arr.appendAll(before, after)));
+        const mentionedIn = (hashes: ReadonlyArray<DocumentHash>) =>
+          Arr.flatMap(hashes, (hash) =>
+            Option.match(HashMap.get(found, hash), { onNone: () => [], onSome: accountsOf }),
+          );
+        const known = HashSet.fromIterable(mentionedIn(before));
+        const resulting = mentionedIn(after);
+        const toAdd = Arr.filter(Arr.dedupe(resulting), (id) => !HashSet.has(known, id));
+        const toRemove = Arr.filter(
+          Arr.dedupe(mentionedIn(before)),
+          (id) => !Arr.contains(resulting, id),
+        );
+        // New mentions: one edge each, idempotent on the family's unique key.
+        yield* Effect.forEach(
+          toAdd,
+          (accountId) => edges.insert({ [nodeColumn]: event.id, [accountColumn]: accountId }),
+          { concurrency: 1, discard: true },
+        );
+        // Removed mentions: hard-delete the node's edges to them (EDGE-002).
+        if (Arr.isReadonlyArrayNonEmpty(toRemove)) {
+          const stored = yield* listAll(
+            and(eq(nodeColumn, event.id), anyOf(accountColumn, toRemove)),
+          );
+          yield* Effect.forEach(stored, (row) => edges.delete(row.id), {
+            concurrency: 1,
+            discard: true,
+          });
+        }
+        return event.patch;
+      }),
+    locales: (event) => Effect.succeed(event.locales ?? {}),
+  };
 };
 
 // ── Fan-out and the inbox ─────────────────────────────────────────────
