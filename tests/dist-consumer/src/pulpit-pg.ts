@@ -195,6 +195,8 @@ export type _Root = Assert<
     | "Reports"
     | "Budgets"
     | "Memberships"
+    | "WorkingCopy"
+    | "Notifications"
   >
 >;
 export type _RootChains = Assert<

@@ -28,8 +28,10 @@ Each module's state, and what comes next:
 - **Landed:** the erasure seams, `PurgeStore` and `AccountErasureStore` ([`./Erasure`](#erasure)), checked against the kernel's in-memory stores on PostgreSQL, the purge as the whole chain or nothing and the redaction marker.
 - **Landed:** the `ReportStore` ([`./Reports`](#reports)), checked against the kernel's in-memory store on PostgreSQL, its lock against a second transaction and the purge cascade.
 - **Landed:** the `WriteCountStore` ([`./Budgets`](#budgets)), with its advisory lock checked by `limit + 1` concurrent spends on a PostgreSQL server.
+- **Landed:** the `WorkingCopyStore` ([`./WorkingCopy`](#workingcopy)), checked against the kernel's in-memory store on PostgreSQL.
+- **Landed:** the `OutboxStore`, `InboxStore` and `PreferenceStore` ([`./Notifications`](#notifications)), checked against the kernel's in-memory fakes on PostgreSQL.
 - **Tests:** each store's database suite (`tests/database/`) runs on PGlite, PostgreSQL compiled to WebAssembly, under `test:unit`, and on a PostgreSQL server under `test:integration`; the cases that hold two connections at once run on the server only.
-- **Next:** the other stores that aren't tree-bound (working copies and the notification tables, unranked); dropping the local guards once effect-orm ships them.
+- **Next:** dropping the local guards once effect-orm ships them.
 
 ## End to end
 
@@ -351,6 +353,37 @@ The kernel's `WriteCountStore` ([seams.md → `WriteCountStore`](seams.md#budget
 The database suite checks counts and windows against the kernel's in-memory store. Its server-only case fires `limit + 1` concurrent spends and asserts exactly `limit` succeed and commit rows.
 
 **Entry points:** `makeWriteCountStore`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
+
+## `./WorkingCopy`
+
+The kernel's `WorkingCopyStore` ([seams.md → `WorkingCopyStore`](seams.md#workingcopystoree-r-the-autosave-buffer)): one editor's autosave buffer per `(node_id, user_id)`, outside the version chain, so nothing in it is ever a version.
+
+- **`makeWorkingCopyTable({ schema, identity, accounts?, name? })`** (`working_copy` by default) builds the table: `node_id` references the identity row and cascades (purging a node takes its copies with it), `user_id` references `accounts`, cascading, when given; `patch` (`jsonb`), `base_version` (`bigint`) and `saved_at` (`timestamptz`). Primary key `(node_id, user_id)`, indexed on `user_id`.
+- **`makeWorkingCopyStore({ table, client })`** binds the store, every call in the caller's transaction:
+  - **`put`** is `INSERT … ON CONFLICT (node_id, user_id) DO UPDATE`, replacing any earlier copy under the key.
+  - **`get`** reads the copy, or none; **`discard`** deletes it, idempotently.
+  - **`eraseAccount(userId, limit)`** deletes at most `limit` of the account's copies (by key) and counts them (`PERF-DB-001`).
+- A node id that is no canonical UUID names no node: `put` writes nothing, `get` answers none, `discard` deletes nothing.
+
+The database suite runs the same calls through this store and the kernel's `makeInMemoryWorkingCopyStore` and checks every answer agrees. It also checks the malformed-id behaviour and that purging a node or deleting an account cascades.
+
+**Entry points:** `makeWorkingCopyTable`, `makeWorkingCopyStore`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
+
+## `./Notifications`
+
+The kernel's `OutboxStore`, `InboxStore` and `PreferenceStore` ([seams.md → the notification tables](seams.md#outboxstorekind-e-r-inboxstorekind-e-r-and-preferencestoree-r-the-notification-tables)): an outbox of content events written in the triggering write's own transaction, an inbox keyed by the event's id, and per-account preferences. None applies policy or opens a transaction; each fails only with its `E`.
+
+- **`makeOutboxTable({ schema, accounts?, name? })`** (`outbox` by default) builds the event table: `id` (a random UUID), `kind`, `recipient_id` and `actor_id` (referencing `accounts`, cascading, when given), the subject as `subject_tag` (`Node | Account`), `subject_type` (the leaf type, `NULL` exactly on an `Account` row, CHECKed) and `subject_id`, `at` (`DEFAULT now()`) and `processed_at` (nullable). Indexed on `(processed_at, at, id)` for `pending` and on `(recipient_id, at DESC, id DESC)` for the inbox's reads.
+- **`makeInboxTable({ schema, outbox, name? })`** (`inbox` by default) is keyed by `event_id` (the primary key, referencing the outbox row and cascading) with `read_at` nullable.
+- **`makePreferenceTable({ schema, accounts?, name? })`** (`preference` by default) is keyed by `account_id` (referencing `accounts`, cascading, when given) with `channels` and `muted_kinds` (`text[]`).
+- **`makeOutboxStore({ table, client })`**: **`enqueue(drafts, at)`** inserts one row per draft in one statement, minting each id with `gen_random_uuid()` and stamping `at` — inside the caller's transaction, so a write that rolls back notifies nobody. **`pending(limit)`** reads the unprocessed rows oldest first (`at ASC, id ASC`). **`markProcessed(ids)`** stamps `processed_at`, idempotently.
+- **`makeInboxStore({ outbox, table, client })`**: **`add(event)`** is `INSERT … ON CONFLICT (event_id) DO NOTHING`, answering whether a row went in. **`list`** pages a recipient's entries newest first (`at DESC, id DESC`), optionally unread only, with the unpaged total (a page past the end counts the matching rows again). **`markRead(recipientId, ids, at)`** is one `UPDATE … FROM` the outbox that stamps only that recipient's unread entries among `ids`, answering how many changed. **`unreadCount`** counts the recipient's unread entries.
+- **`makePreferenceStore({ table, client })`**: **`get`** reads the account's stored preferences, or none when it never set any; **`set`** upserts them.
+- An event id that is no canonical UUID names no event: `add` answers `false` and `markRead` counts nothing for it.
+
+The database suite runs the same calls through these stores and the kernel's `makeInMemoryOutbox`, `makeInMemoryInbox` and `makeInMemoryPreferenceStore` and checks every answer, every page and every count agrees. Beyond the fakes, it checks that a write that rolls back enqueues nothing, the malformed-id behaviour, and that deleting an account cascades its outbox rows and inbox entries.
+
+**Entry points:** `makeOutboxTable`, `makeOutboxStore`, `makeInboxTable`, `makeInboxStore`, `makePreferenceTable`, `makePreferenceStore`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
 
 ## `./Edges`
 

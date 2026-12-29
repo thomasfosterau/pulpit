@@ -20,6 +20,11 @@ import { makeEmbeddingTables } from "@thomasfosterau/pulpit-pg/Embeddings";
 import { makeExternalIdTable } from "@thomasfosterau/pulpit-pg/ExternalIds";
 import { makeNodeOwnerTable } from "@thomasfosterau/pulpit-pg/LeafStore";
 import { makeMembershipTable } from "@thomasfosterau/pulpit-pg/Memberships";
+import {
+  makeInboxTable,
+  makeOutboxTable,
+  makePreferenceTable,
+} from "@thomasfosterau/pulpit-pg/Notifications";
 import { makePathTable } from "@thomasfosterau/pulpit-pg/Paths";
 import { makeProposalTable } from "@thomasfosterau/pulpit-pg/Proposals";
 import { makeReactionTable } from "@thomasfosterau/pulpit-pg/Reactions";
@@ -27,6 +32,7 @@ import { makeTagTables } from "@thomasfosterau/pulpit-pg/Tags";
 import { makeReportTable } from "@thomasfosterau/pulpit-pg/Reports";
 import { makeShareLinkTable } from "@thomasfosterau/pulpit-pg/ShareLinks";
 import { makeRelationshipTable } from "@thomasfosterau/pulpit-pg/Social";
+import { makeWorkingCopyTable } from "@thomasfosterau/pulpit-pg/WorkingCopy";
 import { tableRelation, type FilterRelations } from "@thomasfosterau/pulpit-pg/Filter";
 import * as Schema from "effect/Schema";
 import * as Photos from "./photos.ts";
@@ -180,6 +186,22 @@ export const budgetWrites = schema.table("budget_write", {
   createdAt: timestamptz().named("created_at"),
 });
 
+/** The working copy table, its nodes and accounts cascading. */
+const workingCopiesFamily = makeWorkingCopyTable({
+  schema,
+  identity: tables.root.identity,
+  accounts: accounts.id,
+});
+export const workingCopies = workingCopiesFamily.table;
+
+/** The notification outbox, inbox and preference tables, their accounts cascading. */
+const outboxFamily = makeOutboxTable({ schema, accounts: accounts.id });
+export const outbox = outboxFamily.table;
+const inboxFamily = makeInboxTable({ schema, outbox: outboxFamily.table });
+export const inbox = inboxFamily.table;
+const preferencesFamily = makePreferenceTable({ schema, accounts: accounts.id });
+export const preferences = preferencesFamily.table;
+
 /** The block documents' embedding queue and vectors: `double precision[]`, so no extension is needed. */
 export const embeddings = makeEmbeddingTables({
   schema,
@@ -266,6 +288,10 @@ export const fixtureDatabase = Database.make(
   reportsFamily,
   shareLinksFamily,
   budgetWrites,
+  workingCopiesFamily,
+  outboxFamily,
+  inboxFamily,
+  preferencesFamily,
   embeddings.group,
   ownersFamily,
   follows,

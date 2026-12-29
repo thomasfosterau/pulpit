@@ -26,6 +26,9 @@
  * over a member report table (`Reports`, `./Reports`), the `ShareLinkStore`
  * over a share link table (`ShareLinks`, `./ShareLinks`), the `WriteCountStore`
  * over a family's own rows (`Budgets`, `./Budgets`), the
+ * `WorkingCopyStore` over a working copy table (`WorkingCopy`, `./WorkingCopy`),
+ * the `OutboxStore`, `InboxStore` and `PreferenceStore` over the notification
+ * tables (`Notifications`, `./Notifications`), the
  * `SocialStore` over a relationship table (`Social`, `./Social`), the
  * `MembershipStore` and `GroupOwnerStore` over a group membership table and
  * the application's group table (`Memberships`, `./Memberships`), and the
@@ -74,6 +77,12 @@ export * as Reports from "./Reports.ts";
 
 /** The kernel's `WriteCountStore`: a locked count over a family's own rows. */
 export * as Budgets from "./Budgets.ts";
+
+/** The kernel's `WorkingCopyStore`: one editor's autosave buffer per node. */
+export * as WorkingCopy from "./WorkingCopy.ts";
+
+/** The kernel's `OutboxStore`, `InboxStore` and `PreferenceStore`: the notification tables. */
+export * as Notifications from "./Notifications.ts";
 
 /** The kernel's `SocialStore`: follows, mutes and blocks between accounts. */
 export * as Social from "./Social.ts";
