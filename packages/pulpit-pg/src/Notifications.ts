@@ -230,9 +230,6 @@ const StoredEvent = <Kind extends string>() =>
       }),
     ),
   );
-const decodeEvents = <Kind extends string>(rows: ReadonlyArray<unknown>) =>
-  Schema.decodeUnknownEffect(Schema.Array(StoredEvent<Kind>()))(rows);
-
 /** The event columns a read selects, over the outbox table. */
 const eventFields = (outbox: OutboxTable) => ({
   id: sql`${outbox.id}::text`.as(Schema.String),
@@ -345,7 +342,12 @@ export const makeOutboxStore = <I, Kind extends string = string>(config: {
               .where(isNull(table.processedAt))
               .orderBy(asc(table.at), asc(table.id))
               .limit(take);
-            return Arr.map(yield* Effect.orDie(decodeEvents<Kind>(rows)), toEvent<Kind>);
+            return Arr.map(
+              yield* Effect.orDie(
+                Schema.decodeUnknownEffect(Schema.Array(StoredEvent<Kind>()))(rows),
+              ),
+              toEvent<Kind>,
+            );
           });
     },
     markProcessed: (ids) => {
