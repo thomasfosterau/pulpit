@@ -1162,10 +1162,9 @@ describe("the wp/v2 read API — conditional reads", () => {
 const gatedSite = () =>
   Effect.gen(function* () {
     const wp = site({ gated: true });
-    const publication = Option.match(wp.ops.posts.publication, {
-      onNone: () => expect.unreachable("a gated leaf has publication operations"),
-      onSome: (operations) => operations,
-    });
+    const publication = Option.getOrElse(wp.ops.posts.publication, () =>
+      expect.unreachable("a gated leaf has publication operations"),
+    );
     const publishAs = (id: string, options?: { readonly at: Date; readonly version: bigint }) =>
       wp.as(Option.some(member), publication.publish(id, options));
     const live = yield* wp.create("posts", { slug: "live", draft: true });
@@ -1570,10 +1569,9 @@ describe("the wp/v2 read API — search", () => {
   it.effect("shows a scheduled item found by search as future, with its scheduled date", () =>
     Effect.gen(function* () {
       const wp = site({ gated: true, search: "scoped" });
-      const publication = Option.match(wp.ops.posts.publication, {
-        onNone: () => expect.unreachable("a gated leaf has publication operations"),
-        onSome: (operations) => operations,
-      });
+      const publication = Option.getOrElse(wp.ops.posts.publication, () =>
+        expect.unreachable("a gated leaf has publication operations"),
+      );
       const soon = yield* wp.create("posts", { title: "tomato soon", draft: true });
       yield* wp.as(Option.some(member), publication.publish(soon.id, { at: FUTURE, version: 0n }));
       const found = yield* wp.get(
