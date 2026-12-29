@@ -110,14 +110,8 @@ export const ownedFacts = (
     Option.liftPredicate(row[access.visibilityColumn], isVisibility),
     (): Visibility => "private",
   ),
-  draft: Option.match(access.draftColumn, {
-    onNone: () => false,
-    onSome: (column) => row[column] !== false,
-  }),
-  unapproved: Option.match(access.moderationColumn, {
-    onNone: () => false,
-    onSome: (column) => row[column] !== "approved",
-  }),
+  draft: Option.exists(access.draftColumn, (column) => row[column] !== false),
+  unapproved: Option.exists(access.moderationColumn, (column) => row[column] !== "approved"),
   groupId: Option.flatMap(Option.fromUndefinedOr(access.groupColumn), (column) =>
     Option.liftPredicate(row[column], P.isString),
   ),
