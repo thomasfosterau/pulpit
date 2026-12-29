@@ -39,7 +39,10 @@ import {
 } from "../src/testing.ts";
 import type { Viewer } from "../src/Viewer.ts";
 import type { ChainState, VersionSnapshot } from "../src/VersionChain.ts";
-import { gardeneriaPolicy, member, moderator, NOW, otherMember } from "./fixtures.ts";
+import { gardeneriaPolicy, member, moderator, NOW, otherMember, textOf } from "./fixtures.ts";
+
+const failureTag = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
+  Effect.match(effect, { onFailure: (error) => error._tag, onSuccess: () => "success" });
 
 const mentionNode = (id: string): Schema.Json => ({ type: "mention", attrs: { id, label: id } });
 const nodeRefNode = (id: string): Schema.Json => ({ type: "node-ref", attrs: { id } });
@@ -70,9 +73,9 @@ const mentioning = (extraBefore: ReadonlyArray<BeforeWriteHook<never, never>> = 
     now: NOW,
   });
   const accounts = makeInMemoryNodes([]);
-  for (const account of [member, otherMember, moderator]) {
+  Arr.forEach([member, otherMember, moderator], (account) => {
     accounts.put({ id: account.id, version: 0n, action: "create" });
-  }
+  });
   const ends: EdgeEnds<never, never> = {
     node: { column: "nodeId", type: "posts", access: ownedAccess(), nodes: leaves },
     account: {
@@ -146,12 +149,19 @@ const mentioning = (extraBefore: ReadonlyArray<BeforeWriteHook<never, never>> = 
       (value) => value.id,
     );
   const edgePairs = () =>
-    Arr.map(edges.rows(), (row) => `${String(row.nodeId)}->${String(row.accountId)}`);
+    Arr.map(
+      edges.rows(),
+      (row) => `${textOf(row.nodeId ?? null)}->${textOf(row.accountId ?? null)}`,
+    );
   /** "Where was `accountId` mentioned": the family's gated list at the account end. */
   const mentionedWhere = (who: Viewer, accountId: string) =>
     Effect.map(
       as(who, mentions.list({ limit: 100, offset: 0, where: eq("accountId", accountId) })),
-      (page) => Arr.map(page.rows, (row) => `${String(row.nodeId)}->${String(row.accountId)}`),
+      (page) =>
+        Arr.map(
+          page.rows,
+          (row) => `${textOf(row.nodeId ?? null)}->${textOf(row.accountId ?? null)}`,
+        ),
     );
   return {
     hook,
@@ -377,8 +387,6 @@ describe("the mention family's list is gated on the node end (EDGE-001)", () => 
         const hidden = Arr.head(page.rows);
         expect(Option.isSome(hidden)).toBe(true);
         if (Option.isNone(hidden)) return;
-        const failureTag = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
-          Effect.match(effect, { onFailure: (error) => error._tag, onSuccess: () => "success" });
         expect(yield* failureTag(as(Option.some(otherMember), mentions.get(hidden.value.id)))).toBe(
           "EdgeNotFound",
         );

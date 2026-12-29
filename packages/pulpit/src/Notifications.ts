@@ -838,12 +838,12 @@ export interface MentionEdgesDeclaration<Document, E, R> {
 
 /** The states the write leaves behind: its shared columns' and each locale's, the patch applied over the head's (a create's head is none). */
 const afterStates = (event: BeforeWriteEvent): ReadonlyArray<ChainState> => {
-  const base = Option.match(event.prior, {
-    onNone: () => ({}) as ChainState,
+  const base: ChainState = Option.match(event.prior, {
+    onNone: () => ({}),
     onSome: (head) => head.state,
   });
-  const baseLocales = Option.match(event.prior, {
-    onNone: () => ({}) as LocaleStates,
+  const baseLocales: LocaleStates = Option.match(event.prior, {
+    onNone: () => ({}),
     onSome: (head) => localesOf(head),
   });
   return [

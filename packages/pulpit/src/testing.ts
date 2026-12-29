@@ -4422,30 +4422,36 @@ export const jsonMentionExtractor: MentionExtractor<Schema.Json> = (document) =>
           ),
       });
 
+const emptyReferences: DocumentReferences = { accounts: [], nodes: [] };
+
+const mergeReferences = (
+  into: DocumentReferences,
+  refs: DocumentReferences,
+): DocumentReferences => ({
+  accounts: Arr.appendAll(into.accounts, refs.accounts),
+  nodes: Arr.appendAll(into.nodes, refs.nodes),
+});
+
 /** The references of a JSON tree, walked once: mention atoms' string `attrs.id` to `accounts`, `node-ref` atoms' to `nodes`, each in document order at any depth. */
-const jsonReferences = (document: Schema.Json): DocumentReferences => {
-  const empty: DocumentReferences = { accounts: [], nodes: [] };
-  const merge = (into: DocumentReferences, refs: DocumentReferences): DocumentReferences => ({
-    accounts: Arr.appendAll(into.accounts, refs.accounts),
-    nodes: Arr.appendAll(into.nodes, refs.nodes),
-  });
-  return Arr.isArray<Schema.Json>(document)
-    ? Arr.reduce(document, empty, (acc, child) => merge(acc, jsonReferences(child)))
+const jsonReferences = (document: Schema.Json): DocumentReferences =>
+  Arr.isArray<Schema.Json>(document)
+    ? Arr.reduce(document, emptyReferences, (acc, child) =>
+        mergeReferences(acc, jsonReferences(child)),
+      )
     : Option.match(jsonMembers(document), {
-        onNone: () => empty,
+        onNone: () => emptyReferences,
         onSome: (members) => {
           const self: DocumentReferences =
             members["type"] === "mention"
               ? { accounts: mentionId(members), nodes: [] }
               : members["type"] === "node-ref"
                 ? { accounts: [], nodes: mentionId(members) }
-                : empty;
+                : emptyReferences;
           return Arr.reduce(R.values(members), self, (acc, value) =>
-            merge(acc, jsonReferences(value)),
+            mergeReferences(acc, jsonReferences(value)),
           );
         },
       });
-};
 
 /**
  * The reference {@link DocumentReferencesExtractor} over a JSON document
