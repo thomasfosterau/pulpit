@@ -31,6 +31,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { loose, type ClientKey, type StoreError } from "./internal/client.ts";
 import { countOf } from "./internal/count.ts";
@@ -207,7 +208,7 @@ export type PreferenceTable = ReturnType<typeof makePreferenceTable>["table"];
 /** A stored outbox row's fields as a read selects them; `Kind` is the caller's notification-kind union (the `kind` column holds text). */
 const StoredEventFields = <Kind extends string>() => ({
   id: Schema.String,
-  kind: Schema.declare((u): u is Kind => typeof u === "string"),
+  kind: Schema.declare((u): u is Kind => P.isString(u)),
   recipientId: Schema.String,
   actorId: Schema.Option(Schema.String),
   subjectTag: Schema.Literals(["Node", "Account"]),
@@ -229,8 +230,8 @@ const StoredEvent = <Kind extends string>() =>
       }),
     ),
   );
-const decodeEvents = <Kind extends string>() =>
-  Schema.decodeUnknownEffect(Schema.Array(StoredEvent<Kind>()));
+const decodeEvents = <Kind extends string>(rows: ReadonlyArray<unknown>) =>
+  Schema.decodeUnknownEffect(Schema.Array(StoredEvent<Kind>()))(rows);
 
 /** The event columns a read selects, over the outbox table. */
 const eventFields = (outbox: OutboxTable) => ({
@@ -263,13 +264,9 @@ const subjectOf = <Kind extends string>(
     Match.when("Account", () => ({ _tag: "Account", id: row.subjectId })),
     Match.when("Node", () => ({
       _tag: "Node",
-      // The row schema's filter holds a Node's type, so `none` is unreachable here.
-      type: Option.match(row.subjectType, {
-        onNone: () => {
-          throw new Error("pulpit-pg: a Node outbox row without its leaf type");
-        },
-        onSome: (type) => type,
-      }),
+      // The row schema's filter defects a Node row without its type first,
+      // so the fallback here is unreachable.
+      type: Option.getOrElse(row.subjectType, () => ""),
       id: row.subjectId,
     })),
     Match.exhaustive,
@@ -348,7 +345,7 @@ export const makeOutboxStore = <I, Kind extends string = string>(config: {
               .where(isNull(table.processedAt))
               .orderBy(asc(table.at), asc(table.id))
               .limit(take);
-            return Arr.map(yield* Effect.orDie(decodeEvents<Kind>()(rows)), toEvent<Kind>);
+            return Arr.map(yield* Effect.orDie(decodeEvents<Kind>(rows)), toEvent<Kind>);
           });
     },
     markProcessed: (ids) => {

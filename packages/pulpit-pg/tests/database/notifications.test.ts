@@ -338,7 +338,7 @@ describe("beyond the in-memory fakes", () => {
       yield* enqueueBoth([repliedDraft], at(1));
       const pending = yield* run(outboxStore.pending(10));
       const present = yield* Option.match(Arr.head(pending), {
-        onNone: () => Effect.die(new Error("expected a pending event")),
+        onNone: () => Effect.die("expected a pending event"),
         onSome: (event) => Effect.succeed(event),
       });
       expect(yield* run(inboxStore.add({ ...present, id: "nope" }))).toBe(false);
