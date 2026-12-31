@@ -8,7 +8,7 @@
  * @module tests/notifications
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";
@@ -120,7 +120,7 @@ describe("the outbox is written inside the write (a rollback notifies nobody)", 
           posts.create({ id: Option.none(), state: { body: "Hi", visibility: "public" } }),
         ),
       );
-      expect(Arr.map(outbox.events(), (event) => event.recipientId)).toEqual([otherMember.id]);
+      expect(Array.map(outbox.events(), (event) => event.recipientId)).toEqual([otherMember.id]);
     }),
   );
 
@@ -278,7 +278,7 @@ describe("each kernel kind is derived from its module's write", () => {
         hook,
         at("approved", head({ moderationState: "approved", ownerId: member.id })),
       );
-      expect(Arr.map(outbox.events(), (stored) => stored.recipientId)).toEqual([
+      expect(Array.map(outbox.events(), (stored) => stored.recipientId)).toEqual([
         member.id,
         member.id,
       ]);
@@ -369,7 +369,7 @@ describe("each kernel kind is derived from its module's write", () => {
 
   it("mention.created: one draft per mentioned account", () => {
     expect(
-      Arr.map(
+      Array.map(
         mentionDrafts({
           mentioned: [member.id, moderator.id, member.id],
           actorId: Option.some(otherMember.id),
@@ -449,13 +449,14 @@ const fanOut = (preferences: ReadonlyArray<readonly [string, NotificationPrefere
     const prefs = makeInMemoryPreferenceStore();
     const social = makeInMemorySocialStore();
     yield* Effect.forEach(preferences, ([id, value]) => prefs.set(id, value), { concurrency: 1 });
+
     const { posts, as } = postsLeaf([]);
     const asRecipient =
       (recipientId: string) =>
       <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         Effect.suspend(() =>
           as(
-            Arr.findFirst(accounts, (account) => account.id === recipientId),
+            Array.findFirst(accounts, (account) => account.id === recipientId),
             Effect.void,
           ).pipe(Effect.andThen(effect)),
         );
@@ -565,7 +566,7 @@ describe("fan-out tells a recipient only what they may read", () => {
         suppressed: 0,
       });
       expect(inbox.entries().length).toBe(1);
-      expect(Arr.map(delivery.deliveries(), (delivered) => delivered.channel)).toEqual([
+      expect(Array.map(delivery.deliveries(), (delivered) => delivered.channel)).toEqual([
         "push",
         "email",
       ]);
@@ -578,7 +579,9 @@ describe("fan-out tells a recipient only what they may read", () => {
       const hidden = yield* post("private");
       yield* notify([toOther(hidden), { ...toOther(hidden), recipientId: moderator.id }]);
       expect(yield* notifications.sweep(10)).toMatchObject({ processed: 2, suppressed: 1 });
-      expect(Arr.map(inbox.entries(), (entry) => entry.event.recipientId)).toEqual([moderator.id]);
+      expect(Array.map(inbox.entries(), (entry) => entry.event.recipientId)).toEqual([
+        moderator.id,
+      ]);
     }),
   );
 
@@ -592,7 +595,7 @@ describe("fan-out tells a recipient only what they may read", () => {
           { ...toOther("x"), kind: "follow.created", subject: accountSubject(member.id) },
         ]);
         yield* notifications.sweep(10);
-        expect(Arr.map(inbox.entries(), (entry) => entry.event.kind)).toEqual(["follow.created"]);
+        expect(Array.map(inbox.entries(), (entry) => entry.event.kind)).toEqual(["follow.created"]);
       }),
   );
 
@@ -608,7 +611,7 @@ describe("fan-out tells a recipient only what they may read", () => {
         delivered: 0,
         suppressed: 1,
       });
-      expect(Arr.map(inbox.entries(), (entry) => entry.event.kind)).toEqual(["comment.replied"]);
+      expect(Array.map(inbox.entries(), (entry) => entry.event.kind)).toEqual(["comment.replied"]);
       expect(delivery.deliveries()).toEqual([]);
     }),
   );
@@ -670,6 +673,7 @@ const seeded = () =>
     const id = yield* harness.post("public");
     yield* harness.notify([toOther(id), toOther(id), toOther(id)]);
     yield* harness.notifications.sweep(10);
+
     return harness;
   });
 
@@ -685,14 +689,14 @@ describe("the inbox is the viewer's own", () => {
         notifications.inbox({ unreadOnly: false, limit: 2, offset: 0 }),
       );
       expect(page.total).toBe(3);
-      expect(Arr.map(page.rows, (entry) => entry.event.id)).toEqual(["n-000003", "n-000002"]);
+      expect(Array.map(page.rows, (entry) => entry.event.id)).toEqual(["n-000003", "n-000002"]);
       yield* Effect.forEach(
         [Number.NaN, Number.POSITIVE_INFINITY],
         (value) =>
           Effect.map(
             viewAs(other, notifications.inbox({ unreadOnly: false, limit: value, offset: value })),
             (nonFinite) => {
-              expect(Arr.map(nonFinite.rows, (entry) => entry.event.id)).toEqual([
+              expect(Array.map(nonFinite.rows, (entry) => entry.event.id)).toEqual([
                 "n-000003",
                 "n-000002",
                 "n-000001",
@@ -702,16 +706,16 @@ describe("the inbox is the viewer's own", () => {
         { concurrency: 1, discard: true },
       );
       expect(yield* viewAs(other, notifications.unreadCount)).toBe(3);
-      const ids = Arr.map(outbox.events(), (stored) => stored.id);
+      const ids = Array.map(outbox.events(), (stored) => stored.id);
       expect(yield* viewAs(Option.some(member), notifications.markRead(ids))).toBe(0);
-      expect(yield* viewAs(other, notifications.markRead(Arr.take(ids, 2)))).toBe(2);
-      expect(yield* viewAs(other, notifications.markRead(Arr.take(ids, 2)))).toBe(0);
+      expect(yield* viewAs(other, notifications.markRead(Array.take(ids, 2)))).toBe(2);
+      expect(yield* viewAs(other, notifications.markRead(Array.take(ids, 2)))).toBe(0);
       expect(yield* viewAs(other, notifications.unreadCount)).toBe(1);
       const unread = yield* viewAs(
         other,
         notifications.inbox({ unreadOnly: true, limit: 50, offset: 0 }),
       );
-      expect(Arr.map(unread.rows, (entry) => entry.event.id)).toEqual(["n-000003"]);
+      expect(Array.map(unread.rows, (entry) => entry.event.id)).toEqual(["n-000003"]);
     }),
   );
 
@@ -784,7 +788,7 @@ const mentioning = () => {
     <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       Effect.andThen(
         as(
-          Arr.findFirst(accounts, (account) => account.id === recipientId),
+          Array.findFirst(accounts, (account) => account.id === recipientId),
           Effect.void,
         ),
         effect,
@@ -804,7 +808,7 @@ const mentioning = () => {
     Effect.map(
       documents.put({
         type: "doc",
-        content: [{ type: "paragraph", content: Arr.map(ids, mentionNode) }],
+        content: [{ type: "paragraph", content: Array.map(ids, mentionNode) }],
       }),
       (put) => put.hash,
     );
@@ -814,7 +818,7 @@ const mentioning = () => {
       write(posts.create({ id: Option.none(), state: { visibility: "public", ...state } })),
       (value) => value.id,
     );
-  const recipients = () => Arr.map(outbox.events(), (queued) => queued.recipientId);
+  const recipients = () => Array.map(outbox.events(), (queued) => queued.recipientId);
   return {
     outbox,
     inbox,
@@ -919,7 +923,10 @@ describe("mention.created: only the mentions a write adds", () => {
         extract: jsonMentionExtractor,
       });
       const put = (...ids: ReadonlyArray<string>) =>
-        Effect.map(documents.put({ content: Arr.map(ids, mentionNode) }), (stored) => stored.hash);
+        Effect.map(
+          documents.put({ content: Array.map(ids, mentionNode) }),
+          (stored) => stored.hash,
+        );
       const prior: VersionSnapshot = {
         version: 0n,
         action: "create",
@@ -945,7 +952,7 @@ describe("mention.created: only the mentions a write adds", () => {
       };
       expect(yield* hook.run(write)).toEqual({});
       expect(yield* hook.locales?.(write) ?? Effect.succeed({})).toEqual(write.locales);
-      expect(Arr.map(outbox.events(), (stored) => stored.recipientId)).toEqual([moderator.id]);
+      expect(Array.map(outbox.events(), (stored) => stored.recipientId)).toEqual([moderator.id]);
     }),
   );
 
@@ -954,7 +961,9 @@ describe("mention.created: only the mentions a write adds", () => {
       const { create, doc, inbox, notifications } = mentioning();
       yield* create({ visibility: "private", body: yield* doc(otherMember.id, moderator.id) });
       expect(yield* notifications.sweep(10)).toMatchObject({ processed: 2, suppressed: 1 });
-      expect(Arr.map(inbox.entries(), (entry) => entry.event.recipientId)).toEqual([moderator.id]);
+      expect(Array.map(inbox.entries(), (entry) => entry.event.recipientId)).toEqual([
+        moderator.id,
+      ]);
     }),
   );
 

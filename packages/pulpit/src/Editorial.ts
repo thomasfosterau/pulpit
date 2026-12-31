@@ -9,9 +9,9 @@
  */
 
 import { Resource } from "@thomasfosterau/effect-jsonapi";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type { ChainPatch, VersionChange } from "./VersionChain.ts";
 
@@ -82,12 +82,12 @@ export const editorialViolation = (
   facet: EditorialFacet,
   patch: ChainPatch,
 ): Option.Option<string> =>
-  Arr.findFirst(EDITORIAL_COLUMNS, (column) => {
+  Array.findFirst(EDITORIAL_COLUMNS, (column) => {
     const value = patch[column];
     return (
       value !== undefined &&
       value !== null &&
-      (!P.isString(value) || !Arr.contains(vocabulary(facet, column), value))
+      (!Predicate.isString(value) || !Array.contains(vocabulary(facet, column), value))
     );
   }).pipe(
     Option.map(
@@ -119,8 +119,8 @@ export const editorialMetadata = (
   change: VersionChange,
 ): EditorialMetadata => {
   const value = (column: EditorialColumn) =>
-    Option.filter(Option.liftPredicate(change.state[column], P.isString), (candidate) =>
-      Arr.contains(vocabulary(facet, column), candidate),
+    Option.filter(Option.liftPredicate(change.state[column], Predicate.isString), (candidate) =>
+      Array.contains(vocabulary(facet, column), candidate),
     );
   return {
     status: value("status"),

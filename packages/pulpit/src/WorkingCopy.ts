@@ -26,7 +26,7 @@
 
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import type { WriteRejected } from "./Hooks.ts";
 import { nowDate } from "./internal/plain-rows.ts";
@@ -158,7 +158,7 @@ export const defineWorkingCopy = <Resource, E, R>(definition: {
         // An absent (or `undefined`) key in the new patch keeps the copy's own.
         onSome: (existing): ChainPatch => ({
           ...existing.patch,
-          ...R.filter(patch, (value) => value !== undefined),
+          ...Record.filter(patch, (value) => value !== undefined),
         }),
       }),
       baseVersion: Option.match(earlier, {
@@ -168,6 +168,7 @@ export const defineWorkingCopy = <Resource, E, R>(definition: {
       savedAt: yield* nowDate,
     };
     yield* store.put(key, copy);
+
     return copy;
   });
 
@@ -189,6 +190,7 @@ export const defineWorkingCopy = <Resource, E, R>(definition: {
       expectedVersion: copy.value.baseVersion,
     });
     yield* store.discard(key);
+
     return written;
   });
 

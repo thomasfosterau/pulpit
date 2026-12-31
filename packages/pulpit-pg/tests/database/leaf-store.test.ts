@@ -37,13 +37,13 @@ import type { ListOrder } from "@thomasfosterau/pulpit/Subtype";
 import type { AccessPolicy, FollowerSeam, Viewer } from "@thomasfosterau/pulpit/Viewer";
 import { makeInMemoryLeafStore, makeInMemoryVersionChain } from "@thomasfosterau/pulpit/testing";
 import type { ChainState } from "@thomasfosterau/pulpit/VersionChain";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
-import * as Str from "effect/String";
+import * as Record from "effect/Record";
+import * as String from "effect/String";
 import { beforeAll, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeLeafStores } from "../../src/LeafStore.ts";
@@ -78,7 +78,8 @@ const memory = makeInMemoryLeafStore(memoryChain, {
   columns: ["title", "visibility", "draft", "groupId", "rank", "score", "publishedAt"],
 });
 
-const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const id = (count: number) =>
+  `00000000-0000-4000-8000-${globalThis.String(count).padStart(12, "0")}`;
 const instant = (iso: string) => DateTime.toDate(DateTime.makeUnsafe(iso));
 const PAST = instant("2020-01-01T00:00:00.000Z");
 const LATER = instant("2024-06-01T12:00:00.000Z");
@@ -94,12 +95,12 @@ interface Seed {
 
 /** A post's columns beside `visibility`; every one it leaves out is `null` (`draft`: `false`). */
 const post = (
-  n: number,
+  count: number,
   owner: Option.Option<string>,
   state: ChainState,
   deleted = false,
 ): Seed => ({
-  n,
+  n: count,
   owner,
   state: {
     title: null,
@@ -158,18 +159,19 @@ const groupsOf = {
 const lookup = (
   table: Readonly<Record<string, ReadonlyArray<string>>>,
   key: string,
-): ReadonlyArray<string> => R.get(table, key).pipe(Option.getOrElse(() => []));
+): ReadonlyArray<string> => Record.get(table, key).pipe(Option.getOrElse(() => []));
 
 const sqlSeam: FollowerSeam<never, unknown> = {
-  isFollower: (follower, owner) => Effect.succeed(Arr.contains(lookup(followsOf, follower), owner)),
+  isFollower: (follower, owner) =>
+    Effect.succeed(Array.contains(lookup(followsOf, follower), owner)),
   following: (follower) => membersWhere("follows", eq("followerId", follower)),
-  isMember: (account, group) => Effect.succeed(Arr.contains(lookup(groupsOf, account), group)),
+  isMember: (account, group) => Effect.succeed(Array.contains(lookup(groupsOf, account), group)),
   groups: (account) => membersWhere("groupMembers", eq("accountId", account)),
 };
 const memorySeam: FollowerSeam<never, unknown> = {
   isFollower: sqlSeam.isFollower,
   following: (follower) => memberValues(lookup(followsOf, follower)),
-  isMember: (account, group) => Effect.succeed(Arr.contains(lookup(groupsOf, account), group)),
+  isMember: (account, group) => Effect.succeed(Array.contains(lookup(groupsOf, account), group)),
   groups: (account) => memberValues(lookup(groupsOf, account)),
 };
 
@@ -194,7 +196,7 @@ beforeAll(() =>
       Effect.gen(function* () {
         yield* truncate;
         yield* Effect.forEach(
-          R.toEntries(followsOf),
+          Record.toEntries(followsOf),
           ([follower, followed]) =>
             Effect.forEach(
               followed,
@@ -205,7 +207,7 @@ beforeAll(() =>
           { concurrency: 1 },
         );
         yield* Effect.forEach(
-          R.toEntries(groupsOf),
+          Record.toEntries(groupsOf),
           ([account, groups]) =>
             Effect.forEach(
               groups,
@@ -252,9 +254,10 @@ const listBoth = (
   Effect.gen(function* () {
     const fromSql = yield* run(store.list({ where: sqlWhere, orderBy, ...page }));
     const fromMemory = yield* memory.list({ where: memoryWhere, orderBy, ...page });
+
     return {
-      sql: { ids: Arr.map(fromSql.rows, (row) => row.id), total: fromSql.total },
-      memory: { ids: Arr.map(fromMemory.rows, (row) => row.id), total: fromMemory.total },
+      sql: { ids: Array.map(fromSql.rows, (row) => row.id), total: fromSql.total },
+      memory: { ids: Array.map(fromMemory.rows, (row) => row.id), total: fromMemory.total },
     };
   });
 
@@ -263,8 +266,8 @@ const plain = (filter: ListFilter) => listBoth(filter, filter);
 
 describe("LeafStore over PostgreSQL agrees with the in-memory store", () => {
   describe("every row × viewer through the kernel's read scope", () => {
-    const matrix = Arr.flatMap(viewers, ([name, viewer]) =>
-      Arr.map([false, true], (includeDeleted) => [name, includeDeleted, viewer] as const),
+    const matrix = Array.flatMap(viewers, ([name, viewer]) =>
+      Array.map([false, true], (includeDeleted) => [name, includeDeleted, viewer] as const),
     );
     it.live.each(matrix)("%s, includeDeleted %s", (cell) =>
       Effect.gen(function* () {
@@ -299,7 +302,7 @@ describe("LeafStore over PostgreSQL agrees with the in-memory store", () => {
         const anonymous = yield* run(
           store.list({ where: scope(Option.none(), false), orderBy: [], limit: 100, offset: 0 }),
         );
-        expect(Arr.map(anonymous.rows, (row) => row.id)).toEqual([id(1)]);
+        expect(Array.map(anonymous.rows, (row) => row.id)).toEqual([id(1)]);
         const admin = yield* run(
           store.list({
             where: scope(Option.some({ id: "u-9", role: "admin" }), true),
@@ -318,7 +321,13 @@ describe("LeafStore over PostgreSQL agrees with the in-memory store", () => {
           }),
         );
         // Own rows (1, 2, 11), u-2's published followers row (3), g-1's group row (6).
-        expect(Arr.map(member.rows, (row) => row.id)).toEqual([id(1), id(2), id(3), id(6), id(11)]);
+        expect(Array.map(member.rows, (row) => row.id)).toEqual([
+          id(1),
+          id(2),
+          id(3),
+          id(6),
+          id(11),
+        ]);
       }),
     );
 
@@ -460,11 +469,11 @@ describe("LeafStore over PostgreSQL agrees with the in-memory store", () => {
               const fromSql = yield* run(store.list(query));
               const fromMemory = yield* memory.list(query);
               expect({
-                ids: Arr.map(fromSql.rows, (row) => row.id),
+                ids: Array.map(fromSql.rows, (row) => row.id),
                 total: fromSql.total,
                 more: fromSql.more,
               }).toEqual({
-                ids: Arr.map(fromMemory.rows, (row) => row.id),
+                ids: Array.map(fromMemory.rows, (row) => row.id),
                 total: fromMemory.total,
                 more: fromMemory.more,
               });
@@ -558,9 +567,9 @@ describe("LeafStore over PostgreSQL agrees with the in-memory store", () => {
       Effect.gen(function* () {
         const rows = yield* run(store.getMany([id(1), id(2), id(1), "nope", id(99)]));
         expect(
-          Arr.sort(
-            Arr.map(rows, (row) => row.id),
-            Str.Order,
+          Array.sort(
+            Array.map(rows, (row) => row.id),
+            String.Order,
           ),
         ).toEqual([id(1), id(2)]);
         expect(yield* run(store.getMany([]))).toEqual([]);

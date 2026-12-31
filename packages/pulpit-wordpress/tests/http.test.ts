@@ -10,7 +10,7 @@ import * as Formatter from "effect/Formatter";
 import * as HashMap from "effect/HashMap";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { defineWordPress, type WordPressConfig, type WordPressRequest } from "../src/Api.ts";
 import { wordPressHttp, wordPressRoutes } from "../src/Http.ts";
 import { stringIds } from "../src/Ids.ts";
@@ -28,7 +28,7 @@ const config: WordPressConfig<never> = {
   },
   render: (requests) =>
     Effect.succeed(
-      requests.map(({ value }) => (P.isString(value) ? value : Formatter.format(value))),
+      requests.map(({ value }) => (Predicate.isString(value) ? value : Formatter.format(value))),
     ),
   link: (_, fields) => `https://example.org/${fields.slug}`,
   types: {},

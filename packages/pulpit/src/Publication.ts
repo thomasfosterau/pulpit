@@ -62,7 +62,7 @@ import * as Effect from "effect/Effect";
 import { Cacheability, OwnedAccess } from "@thomasfosterau/effect-auth";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import type * as Schema from "effect/Schema";
 import { always, and, gt, lte, notPublished, published, type ListFilter } from "./Filter.ts";
 import { ModerationState as States } from "./internal/moderation-rules.ts";
@@ -166,7 +166,7 @@ export interface ServeabilityOptions {
  * that does not parse to a finite instant is refused rather than guessed at.
  */
 const hasArrivedStamp = (publishedAt: Date | string, options: ServeabilityOptions): boolean => {
-  const instant = P.isString(publishedAt)
+  const instant = Predicate.isString(publishedAt)
     ? Option.match(DateTime.make(publishedAt), {
         onNone: () => Number.NaN,
         onSome: DateTime.toEpochMillis,
@@ -184,7 +184,7 @@ const hasArrivedStamp = (publishedAt: Date | string, options: ServeabilityOption
 const ownedServeable = Cacheability.publiclyServeable(OwnedAccess.serveableAxes);
 
 /** A serialised stamp's two forms: a string on a KV hit, a `Date` on populate. */
-const isStamp = P.or(P.isDate, P.isString);
+const isStamp = Predicate.or(Predicate.isDate, Predicate.isString);
 
 /**
  * What {@link isPubliclyServeable} has established of a resource it admits:
@@ -211,10 +211,10 @@ export const isPubliclyServeable = (
   resource: unknown,
   options: ServeabilityOptions = {},
 ): resource is PubliclyServeableResource => {
-  if (!P.isObject(resource)) return false;
+  if (!Predicate.isObject(resource)) return false;
   const attributes = resource["attributes"];
   // No attributes block to inspect: refuse rather than guess.
-  if (!P.isObject(attributes)) return false;
+  if (!Predicate.isObject(attributes)) return false;
   // A `publishedAt` that is neither a `Date` nor a string (absent included)
   // names no instant, so the publish gate refuses it.
   const stamp = Option.liftPredicate(attributes["publishedAt"], isStamp);

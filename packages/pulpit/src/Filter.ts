@@ -65,14 +65,14 @@
  */
 
 import type * as Query from "@thomasfosterau/effect-ext/Query";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as HashSet from "effect/HashSet";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import { byCodePoint } from "./internal/list-order.ts";
 import type { ColumnValue } from "./VersionChain.ts";
 
@@ -141,7 +141,7 @@ export const never: ListFilter = { _tag: "Or", filters: [] };
  *
  * @since 0.5.0
  */
-export const isAlways = (filter: ListFilter): boolean => P.isTagged(filter, "All");
+export const isAlways = (filter: ListFilter): boolean => Predicate.isTagged(filter, "All");
 
 /**
  * Whether `filter` is {@link never}, so a list can answer without a query.
@@ -149,7 +149,7 @@ export const isAlways = (filter: ListFilter): boolean => P.isTagged(filter, "All
  * @since 0.5.0
  */
 export const isNever = (filter: ListFilter): boolean =>
-  P.isTagged(filter, "Or") && Arr.isReadonlyArrayEmpty(filter.filters);
+  Predicate.isTagged(filter, "Or") && Array.isReadonlyArrayEmpty(filter.filters);
 
 /**
  * The query's own clock, as a comparand: SQL's `now()`, one instant per
@@ -169,11 +169,12 @@ export const now = { _tag: "Now" } as const;
 export const comparandOf = (
   value: Query.Compare["value"],
 ): Option.Option<string | number | bigint | boolean | Date | typeof now> => {
-  if (P.isTagged(value, "Now")) return Option.some(now);
+  if (Predicate.isTagged(value, "Now")) return Option.some(now);
   if (DateTime.isDateTime(value)) return Option.some(DateTime.toDateUtc(value));
-  if (P.isDate(value)) return Number.isNaN(value.getTime()) ? Option.none() : Option.some(value);
-  if (P.isNumber(value)) return Number.isNaN(value) ? Option.none() : Option.some(value);
-  return P.isString(value) || P.isBoolean(value) || P.isBigInt(value)
+  if (Predicate.isDate(value))
+    return Number.isNaN(value.getTime()) ? Option.none() : Option.some(value);
+  if (Predicate.isNumber(value)) return Number.isNaN(value) ? Option.none() : Option.some(value);
+  return Predicate.isString(value) || Predicate.isBoolean(value) || Predicate.isBigInt(value)
     ? Option.some(value)
     : Option.none();
 };
@@ -181,7 +182,7 @@ export const comparandOf = (
 /** Whether a usable comparand is {@link now}. */
 const isNow = (
   value: string | number | bigint | boolean | Date | typeof now,
-): value is typeof now => P.isTagged(value, "Now");
+): value is typeof now => Predicate.isTagged(value, "Now");
 
 /** `column <op> value`, or {@link never} for a value with no place in the order SQL and {@link evaluate} share. */
 const comparison = (op: Query.CompareOp, column: string, value: Scalar | Comparable): ListFilter =>
@@ -191,7 +192,7 @@ const comparison = (op: Query.CompareOp, column: string, value: Scalar | Compara
       _tag: "Compare",
       field: column,
       op,
-      value: P.isDate(comparand) ? DateTime.makeUnsafe(comparand) : comparand,
+      value: Predicate.isDate(comparand) ? DateTime.makeUnsafe(comparand) : comparand,
     }),
   });
 
@@ -257,7 +258,8 @@ export const lte = (column: string, value: Comparable): ListFilter =>
 
 /** Whether a literal set is one no filter may hold: past {@link MAX_SET_VALUES}, or holding an unusable value. */
 const isOutOfBounds = (values: ReadonlyArray<Scalar>): boolean =>
-  values.length > MAX_SET_VALUES || Arr.some(values, (value) => Option.isNone(comparandOf(value)));
+  values.length > MAX_SET_VALUES ||
+  Array.some(values, (value) => Option.isNone(comparandOf(value)));
 
 /**
  * `column IN (values)`: the column equals one of a literal set, each tested
@@ -269,7 +271,7 @@ const isOutOfBounds = (values: ReadonlyArray<Scalar>): boolean =>
  * @since 0.1.0
  */
 export const anyOf = (column: string, values: ReadonlyArray<Scalar>): ListFilter =>
-  Arr.isReadonlyArrayEmpty(values) || isOutOfBounds(values)
+  Array.isReadonlyArrayEmpty(values) || isOutOfBounds(values)
     ? never
     : { _tag: "In", field: column, values: [...values] };
 
@@ -284,7 +286,7 @@ export const anyOf = (column: string, values: ReadonlyArray<Scalar>): ListFilter
  * @since 0.1.0
  */
 export const noneOf = (column: string, values: ReadonlyArray<Scalar>): ListFilter =>
-  Arr.isReadonlyArrayEmpty(values)
+  Array.isReadonlyArrayEmpty(values)
     ? always
     : isOutOfBounds(values)
       ? never
@@ -337,7 +339,7 @@ export type MemberSet =
  */
 export const memberValues = (values: Iterable<string>): MemberSet => ({
   _tag: "Values",
-  values: Arr.fromIterable(values),
+  values: Array.fromIterable(values),
 });
 
 /**
@@ -401,7 +403,7 @@ export const relationshipOf = (
  * @since 0.1.0
  */
 export const isIn = (column: string, set: MemberSet): ListFilter => {
-  if (P.isTagged(set, "Values")) return anyOf(column, set.values);
+  if (Predicate.isTagged(set, "Values")) return anyOf(column, set.values);
   return isNever(set.filter)
     ? never
     : {
@@ -432,7 +434,7 @@ export const isIn = (column: string, set: MemberSet): ListFilter => {
  * @since 0.1.0
  */
 export const isNotIn = (column: string, set: MemberSet): ListFilter => {
-  if (P.isTagged(set, "Values") && isOutOfBounds(set.values)) return never;
+  if (Predicate.isTagged(set, "Values") && isOutOfBounds(set.values)) return never;
   const member = isIn(column, set);
   return isNever(member) ? always : not(member);
 };
@@ -475,12 +477,12 @@ const collapse = (
   identity: ListFilter,
   combine: (parts: ReadonlyArray<ListFilter>) => ListFilter,
 ): ListFilter =>
-  Arr.match(parts, {
+  Array.match(parts, {
     onEmpty: () => identity,
     onNonEmpty: (nonEmpty) =>
-      Arr.isReadonlyArrayNonEmpty(Arr.tailNonEmpty(nonEmpty))
+      Array.isReadonlyArrayNonEmpty(Array.tailNonEmpty(nonEmpty))
         ? combine(nonEmpty)
-        : Arr.headNonEmpty(nonEmpty),
+        : Array.headNonEmpty(nonEmpty),
   });
 
 /**
@@ -491,10 +493,10 @@ const collapse = (
  * @since 0.1.0
  */
 export const and = (...filters: ReadonlyArray<ListFilter>): ListFilter =>
-  Arr.some(filters, isNever)
+  Array.some(filters, isNever)
     ? never
     : collapse(
-        Arr.filter(filters, (filter) => !isAlways(filter)),
+        Array.filter(filters, (filter) => !isAlways(filter)),
         always,
         (parts) => ({ _tag: "And", filters: parts }),
       );
@@ -506,10 +508,10 @@ export const and = (...filters: ReadonlyArray<ListFilter>): ListFilter =>
  * @since 0.1.0
  */
 export const or = (...filters: ReadonlyArray<ListFilter>): ListFilter =>
-  Arr.some(filters, isAlways)
+  Array.some(filters, isAlways)
     ? always
     : collapse(
-        Arr.filter(filters, (filter) => !isNever(filter)),
+        Array.filter(filters, (filter) => !isNever(filter)),
         never,
         (parts) => ({ _tag: "Or", filters: parts }),
       );
@@ -560,13 +562,16 @@ const compareWith = (
   column: NonNullable<ColumnValue>,
   value: string | number | bigint | boolean | Date,
 ): Option.Option<number> => {
-  if (P.isString(column) && P.isString(value)) return Option.some(byCodePoint(column, value));
-  if (P.isBoolean(column) && P.isBoolean(value)) return Option.some(Order.Boolean(column, value));
-  if (P.isBigInt(column) && P.isBigInt(value)) return Option.some(Order.BigInt(column, value));
-  if (P.isNumber(column) && P.isNumber(value)) {
+  if (Predicate.isString(column) && Predicate.isString(value))
+    return Option.some(byCodePoint(column, value));
+  if (Predicate.isBoolean(column) && Predicate.isBoolean(value))
+    return Option.some(Order.Boolean(column, value));
+  if (Predicate.isBigInt(column) && Predicate.isBigInt(value))
+    return Option.some(Order.BigInt(column, value));
+  if (Predicate.isNumber(column) && Predicate.isNumber(value)) {
     return Number.isNaN(column) ? Option.none() : Option.some(Order.Number(column, value));
   }
-  return P.isDate(column) && P.isDate(value) && !Number.isNaN(column.getTime())
+  return Predicate.isDate(column) && Predicate.isDate(value) && !Number.isNaN(column.getTime())
     ? Option.some(Order.Date(column, value))
     : Option.none();
 };
@@ -591,8 +596,8 @@ const isAmong = (
   column: NonNullable<ColumnValue>,
   comparands: ReadonlyArray<string | number | bigint | boolean | Date>,
 ): Option.Option<boolean> => {
-  const orders = Arr.map(comparands, (value) => compareWith(column, value));
-  return Arr.some(orders, Option.exists(holds.eq))
+  const orders = Array.map(comparands, (value) => compareWith(column, value));
+  return Array.some(orders, Option.exists(holds.eq))
     ? Option.some(true)
     : Option.map(Option.all(orders), () => false);
 };
@@ -643,7 +648,7 @@ const holdsFor = (
         }),
       In: ({ field, values }) =>
         Option.match(
-          values.length > MAX_SET_VALUES ? Option.none() : Option.all(Arr.map(values, comparand)),
+          values.length > MAX_SET_VALUES ? Option.none() : Option.all(Array.map(values, comparand)),
           {
             onNone: () => unanswerable,
             onSome: (known) => leaf(field, (column) => isAmong(column, known)),
@@ -651,13 +656,13 @@ const holdsFor = (
         ),
       Text: ({ field, op, value }) =>
         leaf(field, (column) =>
-          P.isString(column) ? Option.some(textTests[op](column, value)) : Option.none(),
+          Predicate.isString(column) ? Option.some(textTests[op](column, value)) : Option.none(),
         ),
       Present: ({ field }) => leaf(field, () => Option.some(true)),
       Exists: ({ relationship, filter: members }) =>
         Option.match(
           Option.flatMap(relationshipOf(relationship), ({ column, relation }) =>
-            Option.map(R.get(relations, relation), (source) => ({ column, source })),
+            Option.map(Record.get(relations, relation), (source) => ({ column, source })),
           ),
           {
             onNone: () => unanswerable,

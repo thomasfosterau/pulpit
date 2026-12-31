@@ -7,7 +7,7 @@
 
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
@@ -165,7 +165,7 @@ describe("makeInMemoryEdgeStore", () => {
         });
         nodes.put({ id: "n-1", version: 0n, action: "create" });
         // Sequential: each insert mints the next id and instant.
-        yield* Effect.forEach(Arr.range(1, 6), () => edges.insert({ fromId: "n-1" }), {
+        yield* Effect.forEach(Array.range(1, 6), () => edges.insert({ fromId: "n-1" }), {
           concurrency: 1,
         });
         const stamp = NOW.getTime();

@@ -20,11 +20,11 @@ import * as Decision from "@thomasfosterau/effect-domain/Decision";
 import * as Errors from "@thomasfosterau/effect-domain/Errors";
 import * as Trait from "@thomasfosterau/effect-domain/Trait";
 import * as Type from "@thomasfosterau/effect-domain/Type";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { Visibility } from "./Content.ts";
 import type { EditorialFacet } from "./Editorial.ts";
@@ -208,15 +208,15 @@ export const editorial = <
 // ── Declarations ──────────────────────────────────────────────────────
 
 const includes = (type: Type.Any, trait: Trait.Any): boolean =>
-  Arr.some(type.traits, ({ name }) => name === trait.name);
+  Array.some(type.traits, ({ name }) => name === trait.name);
 
 const isModerated = (
   trait: Trait.Any,
 ): trait is Trait.Any & { readonly reReviewOn: ReadonlyArray<string> } =>
-  trait.name === Moderated.name && P.hasProperty(trait, "reReviewOn");
+  trait.name === Moderated.name && Predicate.hasProperty(trait, "reReviewOn");
 
 const isEditorial = (trait: Trait.Any): trait is Trait.Any & { readonly facet: EditorialFacet } =>
-  trait.name === "Editorial" && P.hasProperty(trait, "facet");
+  trait.name === "Editorial" && Predicate.hasProperty(trait, "facet");
 
 /**
  * The moderation declaration of a type that includes {@link moderated}, for
@@ -226,8 +226,8 @@ const isEditorial = (trait: Trait.Any): trait is Trait.Any & { readonly facet: E
  * @since 0.5.0
  */
 export const moderationOf = (type: Type.Any): Option.Option<ModerationDeclaration> =>
-  Option.map(Arr.findFirst(type.traits, isModerated), ({ reReviewOn }) => {
-    const unknown = Arr.findFirst(reReviewOn, (field) => !R.has(type.fields, field));
+  Option.map(Array.findFirst(type.traits, isModerated), ({ reReviewOn }) => {
+    const unknown = Array.findFirst(reReviewOn, (field) => !Record.has(type.fields, field));
     if (Option.isSome(unknown)) {
       throw new Errors.DeclarationError({
         type: type.name,
@@ -255,7 +255,7 @@ const accessOf = (type: Type.Any): LeafAccess => {
       ...group,
     };
   }
-  const ungated = Arr.findFirst([Drafted, Moderated], has);
+  const ungated = Array.findFirst([Drafted, Moderated], has);
   if (Option.isSome(ungated)) {
     throw new Errors.DeclarationError({
       type: type.name,
@@ -303,7 +303,7 @@ export const declarationOf = <T extends Type.Any>(
   readonly access: LeafAccess;
   readonly editorial?: EditorialFacet;
 } =>
-  Option.match(Arr.findFirst(type.traits, isEditorial), {
+  Option.match(Array.findFirst(type.traits, isEditorial), {
     onNone: () => ({ type: type.name, access: accessOf(type) }),
     onSome: ({ facet }) => ({ type: type.name, access: accessOf(type), editorial: facet }),
   });

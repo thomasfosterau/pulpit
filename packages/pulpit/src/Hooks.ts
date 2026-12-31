@@ -17,7 +17,7 @@
  * @since 0.5.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -190,11 +190,11 @@ export const composeHooks = <Resource, E, R>(
   ...sets: ReadonlyArray<LifecycleHooks<Resource, E, R>>
 ): LifecycleHooks<Resource, E, R> => {
   const composed: LifecycleHooks<Resource, E, R> = {
-    before: Arr.flatMap(sets, (set) => set.before),
-    after: Arr.flatMap(sets, (set) => set.after),
+    before: Array.flatMap(sets, (set) => set.before),
+    after: Array.flatMap(sets, (set) => set.after),
   };
   return Option.match(
-    Arr.findFirst(sets, (set) => Option.fromUndefinedOr(set.afterFailure)),
+    Array.findFirst(sets, (set) => Option.fromUndefinedOr(set.afterFailure)),
     {
       onNone: () => composed,
       onSome: (afterFailure) => ({ ...composed, afterFailure }),

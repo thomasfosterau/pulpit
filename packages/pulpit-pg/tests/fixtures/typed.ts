@@ -14,7 +14,7 @@ import * as Leaf from "@thomasfosterau/pulpit/Leaf";
 import { makeNodeOwnerTable } from "@thomasfosterau/pulpit-pg/LeafStore";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 
 /** Text that may be cleared: a state may leave it out, and it then reads as `null`. */
@@ -65,7 +65,7 @@ export const owners = ownersFamily.table;
 
 /** The rows of an article's own level, one per version. */
 export const articleVersions = Option.getOrElse(
-  Option.map(R.get(stored.tables.levels, "article"), ({ version }) => version),
+  Option.map(Record.get(stored.tables.levels, "article"), ({ version }) => version),
   () => stored.tables.root.version,
 );
 

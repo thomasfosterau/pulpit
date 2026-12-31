@@ -16,7 +16,7 @@ import { blobKey, isActiveMediaType, type Upload } from "@thomasfosterau/pulpit/
 import { defineMediaUploads } from "@thomasfosterau/pulpit/Media";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { expect } from "vite-plus/test";
 import { identifyMediaType, imageExtractor, withoutLocation } from "../src/Uploads.ts";
 import { blank, cameraExif, imageLeaf, photo, turnedAvif } from "./fixtures/images.ts";
@@ -137,7 +137,7 @@ layer(WasmNode.layer)("withoutLocation", (it) => {
 
       const row = yield* ops.get(written.id);
       expect(row["exif"]).toHaveProperty("cameraModel", "X100V");
-      expect(P.hasProperty(row["exif"], "location")).toBe(recorded);
+      expect(Predicate.hasProperty(row["exif"], "location")).toBe(recorded);
     }),
   );
 

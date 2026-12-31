@@ -19,7 +19,7 @@ import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import * as Column from "@thomasfosterau/effect-orm-pg/Column";
 import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
 import { ShareScope, type ShareLink, type ShareLinkStore } from "@thomasfosterau/pulpit/ShareLinks";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { ClientKey, StoreError } from "./internal/client.ts";
@@ -79,9 +79,12 @@ export const makeShareLinkTable = (options: {
       createdAt: timestamptz().named("created_at"),
       expiresAt: timestamptz().named("expires_at").nullable(),
     },
-    (t) => [
-      Constraint.unique(`${name}_token`).on(t.tokenHash),
-      Constraint.check(`${name}_shows`, sql`${t.shows} IN ('content', 'metadata', 'originals')`),
+    (target) => [
+      Constraint.unique(`${name}_token`).on(target.tokenHash),
+      Constraint.check(
+        `${name}_shows`,
+        sql`${target.shows} IN ('content', 'metadata', 'originals')`,
+      ),
     ],
   );
   return storeTable(
@@ -140,7 +143,8 @@ export const makeShareLinkStore = <I>(config: {
     Effect.gen(function* () {
       const db = yield* client;
       const rows = yield* db.select(columns).from(table).where(where).limit(1);
-      return Arr.head(yield* Effect.orDie(decodeLinks(rows)));
+
+      return Array.head(yield* Effect.orDie(decodeLinks(rows)));
     });
 
   return {
@@ -153,7 +157,7 @@ export const makeShareLinkStore = <I>(config: {
     byId: (id) => (isNodeId(id) ? one(eq(table.id, id)) : Effect.succeedNone),
     list: ({ by, limit, offset }) => {
       if ("targetId" in by && !isNodeId(by.targetId)) {
-        return Effect.succeed({ rows: Arr.empty<ShareLink>(), total: 0 });
+        return Effect.succeed({ rows: Array.empty<ShareLink>(), total: 0 });
       }
       const where =
         "sharerId" in by
@@ -172,6 +176,7 @@ export const makeShareLinkStore = <I>(config: {
           .select({ n: sql`count(*)::int`.as(Schema.Int) })
           .from(table)
           .where(where);
+
         return { rows: yield* Effect.orDie(decodeLinks(rows)), total: yield* countOf(total) };
       });
     },
@@ -191,7 +196,8 @@ export const makeShareLinkStore = <I>(config: {
               .deleteFrom(table)
               .where(eq(table.id, id))
               .returning({ id: table.id });
-            return Arr.isReadonlyArrayNonEmpty(gone);
+
+            return Array.isReadonlyArrayNonEmpty(gone);
           }),
     eraseAccount: (accountId, limit) =>
       Effect.flatMap(client, (db) =>

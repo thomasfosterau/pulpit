@@ -22,13 +22,13 @@
 
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { blobKey, defineFileWrites, eraseBytes, sha256Hex, type Upload } from "../src/Blobs.ts";
 import {
@@ -67,8 +67,9 @@ import { decodes, gardeneriaPolicy, member, moderator, NOW, otherMember } from "
 const tagOf = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const exit = yield* Effect.exit(effect);
+
     return Exit.isFailure(exit)
-      ? Option.map(Exit.findErrorOption(exit), (e) => e._tag)
+      ? Option.map(Exit.findErrorOption(exit), (value) => value._tag)
       : Option.none();
   });
 const bytesOf = (text: string) => new TextEncoder().encode(text);
@@ -141,7 +142,7 @@ const rung: Viewer = Option.some(moderator);
 
 describe("mediaResourceFields", () => {
   it("names the editorial and extracted fields", () => {
-    expect(R.keys(mediaResourceFields)).toEqual([
+    expect(Record.keys(mediaResourceFields)).toEqual([
       "mediaKind",
       "altText",
       "caption",
@@ -423,9 +424,9 @@ describe("defineMediaUploads", () => {
       });
       const state = images.chain.rows()[0]?.state ?? {};
       expect(state).toMatchObject({ width: 4000, height: 3000 });
-      expect(R.keys(state)).not.toContain("mediaKind");
-      expect(R.keys(state)).not.toContain("durationSeconds");
-      expect(R.keys(state)).not.toContain("capturedOffset");
+      expect(Record.keys(state)).not.toContain("mediaKind");
+      expect(Record.keys(state)).not.toContain("durationSeconds");
+      expect(Record.keys(state)).not.toContain("capturedOffset");
     }),
   );
 
@@ -503,7 +504,7 @@ const renditions = () => {
         ops: images.ops,
         fileOf: (row: LeafRow) => {
           const { contentHash, bytesPending } = row;
-          return P.isString(contentHash)
+          return Predicate.isString(contentHash)
             ? Option.some({ contentHash, bytesPending: bytesPending !== false })
             : Option.none();
         },
@@ -525,6 +526,7 @@ const renditions = () => {
         owner,
         files.create({ id: Option.none(), state: { visibility }, upload: upload(text) }),
       );
+
       references.add(written.contentHash, { type: "images", id: written.id });
       return written;
     });
@@ -757,7 +759,7 @@ describe("defineRenditions", () => {
       const node = { type: "images", id };
       references.removeNode(node);
       const hide = (from: number, to: number) =>
-        Arr.forEach(Arr.range(from, to), (index) =>
+        Array.forEach(Array.range(from, to), (index) =>
           references.add(contentHash, { type: "images", id: `hidden-${index}` }),
         );
       const serve = (found: FoundOn) =>
@@ -837,6 +839,7 @@ const cache = () =>
     const contentHash = yield* sha256Hex(original);
     const head = { byteSize: original.length, mediaType: "image/jpeg" };
     yield* blobs.put(blobKey(contentHash), original, head);
+
     const rendered: Array<string> = [];
     const cached = (options: {
       readonly version?: string;
@@ -850,6 +853,7 @@ const cache = () =>
           render: ({ width, format }) =>
             Effect.gen(function* () {
               yield* options.during ?? Effect.void;
+
               rendered.push(`${width} ${format}`);
               const rendition = { bytes: bytesOf(`${width} ${format}`), mediaType: format };
               return { rendition, size: sizeOf() };
@@ -980,7 +984,7 @@ const albums = () => {
     );
   const listed = (albumId: string, who: Viewer) =>
     Effect.gen(function* () {
-      return Arr.map(
+      return Array.map(
         (yield* as(who, album.list(albumId, { limit: 50, offset: 0 }))).rows,
         (row) => [row.memberId, row.resource.type] as const,
       );

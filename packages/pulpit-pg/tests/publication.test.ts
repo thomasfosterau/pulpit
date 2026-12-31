@@ -7,9 +7,9 @@
 
 import { Table } from "@thomasfosterau/effect-orm";
 import { VersionTreeError } from "@thomasfosterau/effect-orm-domain/VersionTree";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
-import * as Str from "effect/String";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
+import * as String from "effect/String";
 import { describe, expect, it } from "vite-plus/test";
 import { makePublications } from "../src/Publication.ts";
 import { Db, owners, tables, views } from "./fixtures/tree.ts";
@@ -34,14 +34,14 @@ const buildKeyed = (keyed: { readonly views: Views; readonly live: Views }) => (
 
 describe("makePublications", () => {
   it("binds one gated leaf per pointer leaf, with the gated store's columns", () => {
-    expect(R.keys(publications)).toEqual(["posts", "notes"]);
-    expect(Arr.sort([...publications.posts.leaves.columns], Str.Order)).toContain("draft");
+    expect(Record.keys(publications)).toEqual(["posts", "notes"]);
+    expect(Array.sort([...publications.posts.leaves.columns], String.Order)).toContain("draft");
     expect([...publications.posts.leaves.columns]).toContain("publishedAt");
   });
 
   it("refuses a pointer name its views do not carry, and a leaf with no view", () => {
     expect(buildFromLeaves("draft", views.leaves)).toThrow(/no draftAt column/u);
-    expect(buildFromLeaves("live", R.empty())).toThrow(VersionTreeError);
+    expect(buildFromLeaves("live", Record.empty())).toThrow(VersionTreeError);
   });
 });
 
@@ -61,10 +61,10 @@ describe("a localised gated leaf", () => {
   });
 
   it("refuses a leaf keyed on one side only", () => {
-    expect(buildKeyed({ views: views.keyed, live: R.empty() })).toThrow(
+    expect(buildKeyed({ views: views.keyed, live: Record.empty() })).toThrow(
       /keyed view on one side only/u,
     );
-    expect(buildKeyed({ views: R.empty(), live: views.pointers.live.keyed })).toThrow(
+    expect(buildKeyed({ views: Record.empty(), live: views.pointers.live.keyed })).toThrow(
       VersionTreeError,
     );
   });

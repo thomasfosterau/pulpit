@@ -25,14 +25,14 @@
 
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import {
   canViewEndpoint,
   defineEdgeOps,
@@ -240,6 +240,7 @@ const family = (
   const listed = (who: Viewer, where: Parameters<typeof ops.list>[0]["where"] = always) =>
     Effect.gen(function* () {
       const page = yield* actAs(who, ops.list({ limit: 1000, offset: 0, where }));
+
       return { ids: page.rows.map((row) => row.id), total: page.total };
     });
   return { edges, seen, ops, actAs, listed };
@@ -539,7 +540,7 @@ const observationsAndDisorders = () => {
       { type: "observations", id },
       Effect.map(
         observations.get(id),
-        Option.flatMap((row) => Option.liftPredicate(row["ownerId"], P.isString)),
+        Option.flatMap((row) => Option.liftPredicate(row["ownerId"], Predicate.isString)),
       ),
     );
   };
@@ -678,7 +679,7 @@ const joinedRow = (alias: string, column: string, row: LeafRow): FilterRow => ({
   id: "edge",
   createdAt: NOW,
   [column]: row.id,
-  ...R.mapKeys(row, (key): string => endpointColumn(alias, key)),
+  ...Record.mapKeys(row, (key): string => endpointColumn(alias, key)),
 });
 
 const evaluationContext = {
@@ -715,7 +716,7 @@ const drafts: ReadonlyArray<ColumnValue | typeof ABSENT> = [false, true, null, "
 
 /** A draft for a row id: a string quoted, so `"false"` never collides with `false`. */
 const showDraft = (draft: ColumnValue | typeof ABSENT): string =>
-  draft === ABSENT ? "absent" : P.isString(draft) ? `"${draft}"` : showValue(draft);
+  draft === ABSENT ? "absent" : Predicate.isString(draft) ? `"${draft}"` : showValue(draft);
 /** Whether the viewer holds both read rungs, and so reads every row of a declared view. */
 const seesEverything = (viewer: Viewer, policy: AccessPolicy) =>
   Option.exists(viewer, policy.canViewPrivate) && Option.exists(viewer, policy.canViewDeleted);
@@ -737,10 +738,10 @@ const curatedEnd = (
 const revived = (row: LeafRow): LeafRow => ({ ...row, action: "update" });
 
 describe("EDGE-001: the endpoint filter never disagrees with the endpoint predicate", () => {
-  const ownedRows = Arr.flatMap(actions, (action) =>
-    Arr.flatMap(["public", "followers", "private", "unknown", null], (visibility) =>
-      Arr.flatMap(drafts, (draft) =>
-        Arr.map([member.id, otherMember.id, null], (ownerId) =>
+  const ownedRows = Array.flatMap(actions, (action) =>
+    Array.flatMap(["public", "followers", "private", "unknown", null], (visibility) =>
+      Array.flatMap(drafts, (draft) =>
+        Array.map([member.id, otherMember.id, null], (ownerId) =>
           node(
             `${action}-${String(visibility)}-${showDraft(draft)}-${String(ownerId)}`,
             draft === ABSENT ? { ownerId, visibility } : { ownerId, visibility, draft },
@@ -753,13 +754,13 @@ describe("EDGE-001: the endpoint filter never disagrees with the endpoint predic
   const ownedNodes = makeInMemoryNodes(["ownerId", "visibility", "draft"]);
 
   /** Every viewer (and the admin) under each policy: the split one tells the two read rungs apart. */
-  const viewersByPolicy = Arr.flatMap(
+  const viewersByPolicy = Array.flatMap(
     [
       ["gardeneria's policy", gardeneriaPolicy],
       ["the split policy", splitPolicy],
     ] as const,
     ([policyName, policy]) =>
-      Arr.map(
+      Array.map(
         [...viewers, ["an admin", as(admin)] as const],
         ([name, viewer]) => [`${name}, under ${policyName}`, viewer, policy] as const,
       ),
@@ -783,8 +784,8 @@ describe("EDGE-001: the endpoint filter never disagrees with the endpoint predic
     }),
   );
 
-  const referenceRows = Arr.flatMap(actions, (action) =>
-    Arr.map(["public", "followers", "private", "unknown", null], (visibility) =>
+  const referenceRows = Array.flatMap(actions, (action) =>
+    Array.map(["public", "followers", "private", "unknown", null], (visibility) =>
       node(`${action}-${String(visibility)}`, { visibility }, action),
     ),
   );
@@ -842,11 +843,11 @@ describe("EDGE-001: the endpoint filter never disagrees with the endpoint predic
       // What `String` makes of a `NULL`: a string, so it is an account id like any other.
       "null",
     ];
-    const curatedRows = Arr.flatMap(actions, (action) =>
-      Arr.flatMap(["public", "followers", "private", "unknown", null], (visibility) =>
-        Arr.map(curators, (curatorId) =>
+    const curatedRows = Array.flatMap(actions, (action) =>
+      Array.flatMap(["public", "followers", "private", "unknown", null], (visibility) =>
+        Array.map(curators, (curatorId) =>
           node(
-            `${action}-${String(visibility)}-${curatorId === ABSENT ? "absent" : P.isString(curatorId) ? `"${curatorId}"` : showValue(curatorId)}`,
+            `${action}-${String(visibility)}-${curatorId === ABSENT ? "absent" : Predicate.isString(curatorId) ? `"${curatorId}"` : showValue(curatorId)}`,
             curatorId === ABSENT ? { visibility } : { visibility, curatorId },
             action,
           ),
@@ -861,8 +862,8 @@ describe("EDGE-001: the endpoint filter never disagrees with the endpoint predic
     ] as const;
 
     it.effect.each(
-      Arr.flatMap(variants, ([variant, columns, column]) =>
-        Arr.map(viewersByPolicy, ([name, viewer, policy]) => ({
+      Array.flatMap(variants, ([variant, columns, column]) =>
+        Array.map(viewersByPolicy, ([name, viewer, policy]) => ({
           variant,
           columns,
           column,
@@ -885,7 +886,7 @@ describe("EDGE-001: the endpoint filter never disagrees with the endpoint predic
           seen.map(({ id, readable }) => [id, readable]),
         );
         // The seam is asked only about a string, and only for a `followers` row.
-        expect(asked.filter((ownerId) => !P.isString(ownerId))).toEqual([]);
+        expect(asked.filter((ownerId) => !Predicate.isString(ownerId))).toEqual([]);
       }),
     );
 
@@ -950,7 +951,7 @@ describe("EDGE-001: the endpoint filter never disagrees with the endpoint predic
           asked.length = 0;
           yield* readings(end, as(follower), live, recording);
           // Once per live `followers` row with a string curator (a `create` and an `update` head each).
-          expect(Arr.dedupe(asked).toSorted()).toEqual(
+          expect(Array.dedupe(asked).toSorted()).toEqual(
             [member.id, otherMember.id, "null"].toSorted(),
           );
         }),
@@ -1004,8 +1005,11 @@ describe("EDGE-001: the endpoint filter never disagrees with the endpoint predic
           nodes: leaves,
         };
         const ids = yield* Effect.forEach(
-          Arr.flatMap(["public", "followers", "private"], (visibility) =>
-            Arr.map([member.id, otherMember.id, null], (curatorId) => ({ visibility, curatorId })),
+          Array.flatMap(["public", "followers", "private"], (visibility) =>
+            Array.map([member.id, otherMember.id, null], (curatorId) => ({
+              visibility,
+              curatorId,
+            })),
           ),
           (state) =>
             Effect.map(
@@ -1121,9 +1125,9 @@ describe("EDGE-001: the endpoint filter never disagrees with the endpoint predic
         }),
       following: (followerId) => (strings.includes(followerId) ? memberValues(strings) : noMembers),
     };
-    const unowned = Arr.flatMap([null, ABSENT, 42] as const, (ownerId) =>
-      Arr.flatMap(["public", "followers", "private"], (visibility) =>
-        Arr.map([false, true], (draft) =>
+    const unowned = Array.flatMap([null, ABSENT, 42] as const, (ownerId) =>
+      Array.flatMap(["public", "followers", "private"], (visibility) =>
+        Array.map([false, true], (draft) =>
           node(
             `${visibility}-${String(draft)}-${ownerId === ABSENT ? "absent" : String(ownerId)}`,
             ownerId === ABSENT ? { visibility, draft } : { ownerId, visibility, draft },
@@ -1268,12 +1272,13 @@ const everyPair = () =>
     const subjectIds = ["s-public", "s-private", "s-gone"];
     const entryIds = ["e-public", "e-followers", "e-private", "e-draft", "e-gone", "e-other"];
     yield* Effect.forEach(
-      Arr.flatMap(subjectIds, (subjectId) =>
-        Arr.map(entryIds, (entryId) => ({ subjectId, entryId })),
+      Array.flatMap(subjectIds, (subjectId) =>
+        Array.map(entryIds, (entryId) => ({ subjectId, entryId })),
       ),
       (values) => links.edges.insert(values),
       { concurrency: 1 },
     );
+
     /** The pair an edge joins, as `subject/entry`. */
     const pairOf = (id: string) => {
       const row = links.edges.rows().find((candidate) => candidate.id === id);
@@ -1326,7 +1331,7 @@ describe("EDGE-001: an edge is readable only if every end is", () => {
       const { pairOf, listed } = yield* everyPair();
       const pairs = (viewer: Viewer) =>
         Effect.gen(function* () {
-          return Arr.sort((yield* listed(viewer)).ids.map(pairOf), Order.String);
+          return Array.sort((yield* listed(viewer)).ids.map(pairOf), Order.String);
         });
       expect(yield* pairs(anonymous)).toEqual(["s-public/e-public"]);
       expect(yield* pairs(as(follower))).toEqual(["s-public/e-followers", "s-public/e-public"]);
@@ -1339,8 +1344,8 @@ describe("EDGE-001: an edge is readable only if every end is", () => {
       // The rung (both read rungs, under gardeneria's policy) sees private
       // nodes and tombstoned ones on both ends.
       expect(yield* pairs(as(moderator))).toEqual(
-        Arr.flatMap(["s-gone", "s-private", "s-public"], (subject) =>
-          Arr.map(
+        Array.flatMap(["s-gone", "s-private", "s-public"], (subject) =>
+          Array.map(
             ["e-draft", "e-followers", "e-gone", "e-other", "e-private", "e-public"],
             (entry) => `${subject}/${entry}`,
           ),
@@ -1355,7 +1360,8 @@ describe("EDGE-001: an edge is readable only if every end is", () => {
       const related = (viewer: Viewer, subjectId: string) =>
         Effect.gen(function* () {
           const page = yield* listed(viewer, eq("subjectId", subjectId));
-          return { pairs: Arr.sort(page.ids.map(pairOf), Order.String), total: page.total };
+
+          return { pairs: Array.sort(page.ids.map(pairOf), Order.String), total: page.total };
         });
       // `e-other` is the stranger's own here, so a contributor asks: a stranger to every entry.
       expect(yield* related(as(contributor), "s-public")).toEqual({
@@ -1563,7 +1569,7 @@ describe("EDGE-001 by rung × end state: the view-deleted rung reads an edge who
     Effect.gen(function* () {
       const subjects = makeInMemoryNodes(["visibility"]);
       const parts = makeInMemoryNodes(["visibility"]);
-      R.values(states).forEach((row) => subjects.put(row));
+      Record.values(states).forEach((row) => subjects.put(row));
       parts.put(node("p1", { visibility: "public" }));
       const links = family(
         {
@@ -1576,10 +1582,11 @@ describe("EDGE-001 by rung × end state: the view-deleted rung reads an edge who
         splitPolicy,
       );
       yield* Effect.forEach(
-        R.values(states),
+        Record.values(states),
         (row) => links.edges.insert({ subjectId: row.id, partId: "p1" }),
         { concurrency: 1 },
       );
+
       const idOf = (state: State) =>
         String(links.edges.rows().find((row) => row["subjectId"] === states[state].id)?.id);
       return { ...links, idOf };
@@ -1595,8 +1602,11 @@ describe("EDGE-001 by rung × end state: the view-deleted rung reads an edge who
       ["live", "live and private", "tombstoned", "tombstoned and private"],
     ],
   ];
-  const cases = Arr.flatMap(rungs, ([rung, viewer, reads]) =>
-    Arr.map(R.keys(states), (state) => [rung, state, viewer, reads.includes(state)] as const),
+  const cases = Array.flatMap(rungs, ([rung, viewer, reads]) =>
+    Array.map(
+      Record.keys(states),
+      (state) => [rung, state, viewer, reads.includes(state)] as const,
+    ),
   );
 
   it.effect.each(cases)("%s, an edge whose subject is %s", ([_rung, state, viewer, readable]) =>
@@ -1633,7 +1643,7 @@ describe("EDGE-001 by rung × end state: the view-deleted rung reads an edge who
 const slotWorld = (maxEdges: number, hidden: number) =>
   Effect.gen(function* () {
     const { subjects, parts } = twoReferenceLeaves();
-    const secret = Arr.makeBy(hidden, (index) => `h${String(index + 1)}`);
+    const secret = Array.makeBy(hidden, (index) => `h${String(index + 1)}`);
     secret.forEach((id) => parts.put(node(id, { visibility: "private" })));
     const links = family({
       ends: {
@@ -1644,6 +1654,7 @@ const slotWorld = (maxEdges: number, hidden: number) =>
     yield* Effect.forEach(secret, (partId) => links.edges.insert({ subjectId: "s1", partId }), {
       concurrency: 1,
     });
+
     return links;
   });
 
@@ -2044,12 +2055,12 @@ describe("qualifying a filter with an end's alias renames every node's column", 
   /** Every column a filter names, depth first. */
   const columnsOf = (filter: ListFilter): ReadonlyArray<string> =>
     "filters" in filter
-      ? Arr.flatMap(filter.filters, columnsOf)
+      ? Array.flatMap(filter.filters, columnsOf)
       : "field" in filter
         ? [filter.field]
-        : P.isTagged(filter, "Not")
+        : Predicate.isTagged(filter, "Not")
           ? columnsOf(filter.filter)
-          : P.isTagged(filter, "Exists")
+          : Predicate.isTagged(filter, "Exists")
             ? Option.toArray(
                 Option.map(relationshipOf(filter.relationship), ({ column }) => column),
               )
@@ -2069,10 +2080,10 @@ describe("qualifying a filter with an end's alias renames every node's column", 
   );
 
   it("renames the column of every node kind, the comparison and set arms included", () => {
-    const columns = Arr.dedupe(columnsOf(everyKind));
+    const columns = Array.dedupe(columnsOf(everyKind));
     expect(columns).toEqual(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m"]);
-    expect(Arr.dedupe(columnsOf(qualify("end", everyKind)))).toEqual(
-      Arr.map(columns, (column) => endpointColumn("end", column)),
+    expect(Array.dedupe(columnsOf(qualify("end", everyKind)))).toEqual(
+      Array.map(columns, (column) => endpointColumn("end", column)),
     );
   });
 
@@ -2089,11 +2100,11 @@ describe("qualifying a filter with an end's alias renames every node's column", 
     };
     const bare: FilterRow = { slug: "a", rank: 2 };
     expect(
-      Arr.map(filters, (filter) => [
+      Array.map(filters, (filter) => [
         evaluate(qualify("end", filter), joined, evaluationContext),
         evaluate(qualify("end", filter), bare, evaluationContext),
       ]),
-    ).toEqual(Arr.map(filters, () => [true, false]));
+    ).toEqual(Array.map(filters, () => [true, false]));
   });
 });
 /** Posts (owned, with drafts) × terms (reference, with a followers column), every pair linked. */
@@ -2113,8 +2124,8 @@ const curatedTaxonomy = (policy: AccessPolicy = gardeneriaPolicy) => {
     node("t-followers", { visibility: "followers", curatorId: member.id }),
     node("t-dead", { visibility: "public", curatorId: null }, "delete"),
   ];
-  Arr.forEach(postRows, posts.put);
-  Arr.forEach(termRows, terms.put);
+  Array.forEach(postRows, posts.put);
+  Array.forEach(termRows, terms.put);
   const ends = {
     post: ownedEnd("postId", posts),
     term: {
@@ -2125,8 +2136,8 @@ const curatedTaxonomy = (policy: AccessPolicy = gardeneriaPolicy) => {
     } satisfies EdgeEnd<never, never>,
   };
   const links = family({ ends }, [], policy);
-  const pairs = Arr.flatMap(postRows, (post) =>
-    Arr.map(termRows, (term) => ({ postId: post.id, termId: term.id })),
+  const pairs = Array.flatMap(postRows, (post) =>
+    Array.map(termRows, (term) => ({ postId: post.id, termId: term.id })),
   );
   return { ...links, postRows, termRows, pairs };
 };
@@ -2138,8 +2149,8 @@ describe("memberFilter and countBy: membership and counts never disagree with ED
     ["gardeneria's rungs", gardeneriaPolicy],
     ["split rungs", splitPolicy],
   ] as const;
-  const cases = Arr.flatMap(policies, ([policyName, policy]) =>
-    Arr.map([...viewers, ["an admin", as(admin)] as const], ([name, viewer]) => ({
+  const cases = Array.flatMap(policies, ([policyName, policy]) =>
+    Array.map([...viewers, ["an admin", as(admin)] as const], ([name, viewer]) => ({
       label: `${name}, ${policyName}`,
       policy,
       viewer,
@@ -2173,20 +2184,21 @@ describe("memberFilter and countBy: membership and counts never disagree with ED
               // The per-edge reading: a post is a member when some edge to a
               // named term is one the viewer can `get` (EDGE-001).
               const readable = yield* Effect.filter(
-                Arr.zip(pairs, ids),
+                Array.zip(pairs, ids),
                 ([pair, id]) =>
                   termIds.includes(pair.termId)
                     ? Effect.map(Effect.exit(ops.get(id)), Exit.isSuccess)
                     : Effect.succeed(false),
                 { concurrency: 1 },
               );
-              const expected = Arr.dedupe(readable.map(([pair]) => pair.postId));
+
+              const expected = Array.dedupe(readable.map(([pair]) => pair.postId));
               return [listed.map((post) => post.id), expected] as const;
             }),
           { concurrency: 1 },
         ),
       );
-      Arr.forEach(answers, ([listed, expected]) => expect(listed).toEqual(expected));
+      Array.forEach(answers, ([listed, expected]) => expect(listed).toEqual(expected));
       // Not vacuous: every viewer reads `p-public` through `t-public`.
       expect(answers.some(([listed]) => listed.includes("p-public"))).toBe(true);
     }),
@@ -2200,6 +2212,7 @@ describe("memberFilter and countBy: membership and counts never disagree with ED
       const members = (who: Viewer, termIds: ReadonlyArray<string>) =>
         Effect.gen(function* () {
           const filter = yield* actAs(who, ops.memberFilter("post", termIds));
+
           return postRows
             .filter((post) =>
               evaluate(filter, post, {
@@ -2247,7 +2260,7 @@ describe("memberFilter and countBy: membership and counts never disagree with ED
             }),
         };
         const posts = makeInMemoryNodes(["ownerId", "visibility", "draft"]);
-        Arr.forEach(postRows, posts.put);
+        Array.forEach(postRows, posts.put);
         const over = (ends: EdgeDefinition<EdgeValues, EdgeRow, EdgeRow, never, never>["ends"]) =>
           defineEdgeOps({
             type: "links",
@@ -2261,7 +2274,7 @@ describe("memberFilter and countBy: membership and counts never disagree with ED
           });
         const pair = over({ post: ownedEnd("postId", posts), term: referenceEnd("termId", posts) });
         const lone = over({ post: ownedEnd("postId", posts) });
-        const tooMany = Arr.makeBy(MAX_SET_VALUES + 1, (i) => `t-${i}`);
+        const tooMany = Array.makeBy(MAX_SET_VALUES + 1, (index) => `t-${index}`);
         expect(yield* pair.memberFilter("post", [])).toEqual(never);
         expect(yield* pair.memberFilter("post", tooMany)).toEqual(never);
         expect(yield* pair.memberFilter("nope", ["t-public"])).toEqual(never);
@@ -2295,11 +2308,12 @@ describe("memberFilter and countBy: membership and counts never disagree with ED
           Effect.gen(function* () {
             const counted = yield* ops.countBy("term", [...termIds, ...termIds]);
             const readable = yield* Effect.filter(
-              Arr.zip(pairs, ids),
+              Array.zip(pairs, ids),
               ([, id]) => Effect.map(Effect.exit(ops.get(id)), Exit.isSuccess),
               { concurrency: 1 },
             );
-            const perTerm = Arr.map(
+
+            const perTerm = Array.map(
               termIds,
               (termId) =>
                 [termId, readable.filter(([pair]) => pair.termId === termId).length] as const,
@@ -2307,8 +2321,8 @@ describe("memberFilter and countBy: membership and counts never disagree with ED
             return [counted, perTerm] as const;
           }),
         );
-        expect(Arr.sort(Arr.fromIterable(HashMap.toEntries(counts)), byKey)).toEqual(
-          Arr.sort(expected, byKey),
+        expect(Array.sort(Array.fromIterable(HashMap.toEntries(counts)), byKey)).toEqual(
+          Array.sort(expected, byKey),
         );
         // Not vacuous: every viewer reads `p-public` through `t-public`.
         expect(Option.getOrElse(HashMap.get(counts, "t-public"), () => 0)).toBeGreaterThan(0);
@@ -2343,7 +2357,7 @@ describe("memberFilter and countBy: membership and counts never disagree with ED
       yield* edges.insert({ postId: "p-public", termId: "t-public" });
       const posts = makeInMemoryNodes(["ownerId", "visibility", "draft"]);
       const terms = makeInMemoryNodes(["visibility"]);
-      Arr.forEach(postRows, posts.put);
+      Array.forEach(postRows, posts.put);
       terms.put(node("t-public", { visibility: "public" }));
       const ops = defineEdgeOps({
         type: "links",
@@ -2355,7 +2369,7 @@ describe("memberFilter and countBy: membership and counts never disagree with ED
         values: (input: EdgeValues) => input,
         toResource: (row: EdgeRow) => row,
       });
-      const tooMany = Arr.makeBy(MAX_SET_VALUES + 1, (i) => `t-${i}`);
+      const tooMany = Array.makeBy(MAX_SET_VALUES + 1, (index) => `t-${index}`);
       expect(HashMap.size(yield* ops.countBy("term", []))).toBe(0);
       const over = yield* ops.countBy("term", tooMany);
       expect(HashMap.size(over)).toBe(MAX_SET_VALUES + 1);
@@ -2389,8 +2403,8 @@ const plainTaxonomy = (policy: AccessPolicy = gardeneriaPolicy) => {
     node("t-private", { visibility: "private" }),
     node("t-dead", { visibility: "public" }, "delete"),
   ];
-  Arr.forEach(postRows, posts.put);
-  Arr.forEach(termRows, terms.put);
+  Array.forEach(postRows, posts.put);
+  Array.forEach(termRows, terms.put);
   const links = family(
     { ends: { post: ownedEnd("postId", posts), term: referenceEnd("termId", terms) } },
     [],
@@ -2417,8 +2431,8 @@ describe("nonMemberFilter: the complement of memberFilter under EDGE-001", () =>
     ["gardeneria's rungs", gardeneriaPolicy],
     ["split rungs", splitPolicy],
   ] as const;
-  const cases = Arr.flatMap(policies, ([policyName, policy]) =>
-    Arr.map([...viewers, ["an admin", as(admin)] as const], ([name, viewer]) => ({
+  const cases = Array.flatMap(policies, ([policyName, policy]) =>
+    Array.map([...viewers, ["an admin", as(admin)] as const], ([name, viewer]) => ({
       label: `${name}, ${policyName}`,
       policy,
       viewer,
@@ -2438,6 +2452,7 @@ describe("nonMemberFilter: the complement of memberFilter under EDGE-001", () =>
             Effect.gen(function* () {
               const inSet = yield* ops.memberFilter("post", termIds);
               const outSet = yield* ops.nonMemberFilter("post", termIds);
+
               return postRows.map(
                 (post) =>
                   [evaluate(inSet, post, context), evaluate(outSet, post, context)] as const,
@@ -2447,8 +2462,8 @@ describe("nonMemberFilter: the complement of memberFilter under EDGE-001", () =>
         ),
       );
       // Every row is in exactly one of the two sets.
-      Arr.forEach(answers, (rows) =>
-        Arr.forEach(rows, ([inSet, outSet]) => expect(inSet).not.toBe(outSet)),
+      Array.forEach(answers, (rows) =>
+        Array.forEach(rows, ([inSet, outSet]) => expect(inSet).not.toBe(outSet)),
       );
     }),
   );
@@ -2461,6 +2476,7 @@ describe("nonMemberFilter: the complement of memberFilter under EDGE-001", () =>
       const kept = (who: Viewer, termIds: ReadonlyArray<string>) =>
         Effect.gen(function* () {
           const filter = yield* actAs(who, ops.nonMemberFilter("post", termIds));
+
           return postRows.filter((post) => evaluate(filter, post, context)).map((post) => post.id);
         });
       // Anonymous can't read t-private's edge nor p-private: nothing is excluded.
@@ -2504,7 +2520,7 @@ describe("nonMemberFilter: the complement of memberFilter under EDGE-001", () =>
             }),
         };
         const posts = makeInMemoryNodes(["ownerId", "visibility", "draft"]);
-        Arr.forEach(postRows, posts.put);
+        Array.forEach(postRows, posts.put);
         const over = (ends: EdgeDefinition<EdgeValues, EdgeRow, EdgeRow, never, never>["ends"]) =>
           defineEdgeOps({
             type: "links",
@@ -2518,7 +2534,7 @@ describe("nonMemberFilter: the complement of memberFilter under EDGE-001", () =>
           });
         const pair = over({ post: ownedEnd("postId", posts), term: referenceEnd("termId", posts) });
         const lone = over({ post: ownedEnd("postId", posts) });
-        const tooMany = Arr.makeBy(MAX_SET_VALUES + 1, (i) => `t-${i}`);
+        const tooMany = Array.makeBy(MAX_SET_VALUES + 1, (index) => `t-${index}`);
         expect(yield* pair.nonMemberFilter("post", [])).toEqual(always);
         expect(yield* pair.nonMemberFilter("post", tooMany)).toEqual(always);
         expect(yield* pair.nonMemberFilter("nope", ["t-public"])).toEqual(always);
@@ -2590,6 +2606,7 @@ describe("memberFilter through the member leaf's own list", () => {
                 state: { title: "t", visibility, draft },
               });
               yield* links.create({ postId: id, termId });
+
               return id;
             }),
           { concurrency: 1 },
@@ -2605,15 +2622,17 @@ describe("memberFilter through the member leaf's own list", () => {
             Effect.gen(function* () {
               const shown = yield* Effect.exit(posts.get(id));
               const edges = yield* links.list({ limit: 100, offset: 0, where: eq("postId", id) });
-              return Exit.isSuccess(shown) && Arr.isReadonlyArrayNonEmpty(edges.rows);
+
+              return Exit.isSuccess(shown) && Array.isReadonlyArrayNonEmpty(edges.rows);
             }),
           { concurrency: 1 },
         );
+
         return [page.rows, readable] as const;
       });
       const [rows, readable] = listed;
-      expect(Arr.sort(rows, Order.String)).toEqual(Arr.sort(readable, Order.String));
-      expect(Arr.isReadonlyArrayNonEmpty(rows)).toBe(true);
+      expect(Array.sort(rows, Order.String)).toEqual(Array.sort(readable, Order.String));
+      expect(Array.isReadonlyArrayNonEmpty(rows)).toBe(true);
     }),
   );
 
@@ -2659,7 +2678,7 @@ describe("memberFilter through the member leaf's own list", () => {
         const followingPage = (where: ListFilter) =>
           Effect.map(
             posts.list({ limit: 100, offset: 0, includeDeleted: false, where }),
-            (listed) => Arr.sort(listed.rows, Order.String),
+            (listed) => Array.sort(listed.rows, Order.String),
           );
 
         const [inRows, outRows, allRows] = yield* Effect.gen(function* () {
@@ -2685,6 +2704,7 @@ describe("memberFilter through the member leaf's own list", () => {
               }),
             { concurrency: 1, discard: true },
           );
+
           who = viewer;
           const named = ["t-public"];
           return [
@@ -2693,10 +2713,10 @@ describe("memberFilter through the member leaf's own list", () => {
             yield* followingPage(always),
           ] as const;
         });
-        expect(Arr.sort([...inRows, ...outRows], Order.String)).toEqual(allRows);
-        expect(Arr.intersection(inRows, outRows)).toEqual([]);
+        expect(Array.sort([...inRows, ...outRows], Order.String)).toEqual(allRows);
+        expect(Array.intersection(inRows, outRows)).toEqual([]);
         // Not vacuous: every viewer reads the public post with no term, which is kept.
-        expect(Arr.isReadonlyArrayNonEmpty(outRows)).toBe(true);
+        expect(Array.isReadonlyArrayNonEmpty(outRows)).toBe(true);
       }),
   );
 });
@@ -2732,11 +2752,11 @@ describe("EDGE-001: a `group` end reads to its group's members, filter and predi
     groups: (accountId) => (accountId === follower.id ? memberValues(["g-1"]) : noMembers),
   };
   const groupIds: ReadonlyArray<ColumnValue | typeof ABSENT> = ["g-1", "g-2", null, 7, ABSENT];
-  const ownedRows = Arr.flatMap(actions, (action) =>
-    Arr.flatMap(["public", "group", "private"], (visibility) =>
-      Arr.flatMap([false, true], (draft) =>
-        Arr.flatMap(groupIds, (groupId) =>
-          Arr.map([member.id, otherMember.id], (ownerId) =>
+  const ownedRows = Array.flatMap(actions, (action) =>
+    Array.flatMap(["public", "group", "private"], (visibility) =>
+      Array.flatMap([false, true], (draft) =>
+        Array.flatMap(groupIds, (groupId) =>
+          Array.map([member.id, otherMember.id], (ownerId) =>
             node(
               `${action}-${visibility}-${String(draft)}-${showGroup(groupId)}-${ownerId}`,
               withGroup({ ownerId, visibility, draft }, groupId),
@@ -2747,9 +2767,9 @@ describe("EDGE-001: a `group` end reads to its group's members, filter and predi
       ),
     ),
   );
-  const referenceRows = Arr.flatMap(actions, (action) =>
-    Arr.flatMap(["public", "group", "private"], (visibility) =>
-      Arr.map(groupIds, (groupId) =>
+  const referenceRows = Array.flatMap(actions, (action) =>
+    Array.flatMap(["public", "group", "private"], (visibility) =>
+      Array.map(groupIds, (groupId) =>
         node(
           `${action}-${visibility}-${showGroup(groupId)}`,
           withGroup({ visibility }, groupId),
@@ -2759,7 +2779,7 @@ describe("EDGE-001: a `group` end reads to its group's members, filter and predi
     ),
   );
   const everyone = [...viewers, ["an admin", as(admin)] as const];
-  const cases = Arr.flatMap(
+  const cases = Array.flatMap(
     [
       [
         "an owned end",
@@ -2769,13 +2789,13 @@ describe("EDGE-001: a `group` end reads to its group's members, filter and predi
       ["a reference end", () => referenceGroupEnd(["visibility", "groupId"]), referenceRows],
     ] as const,
     ([kind, end, rows]) =>
-      Arr.flatMap(
+      Array.flatMap(
         [
           ["with the audience seam", audience],
           ["without it", follows],
         ] as const,
         ([seamName, seam]) =>
-          Arr.map(everyone, ([name, viewer]) => ({
+          Array.map(everyone, ([name, viewer]) => ({
             label: `${kind}, ${seamName}, for ${name}`,
             end,
             rows,

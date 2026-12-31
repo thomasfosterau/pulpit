@@ -49,6 +49,7 @@ const none = Option.none();
 const dies = <A, E>(effect: Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const exit = yield* Effect.exit(effect);
+
     return Exit.isFailure(exit) && Cause.hasDies(exit.cause);
   });
 

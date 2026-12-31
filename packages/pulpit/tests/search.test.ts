@@ -15,12 +15,12 @@
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import * as TestClock from "effect/testing/TestClock";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import {
   always,
   eq,
@@ -75,14 +75,14 @@ describe("fuseRankings", () => {
     ]);
     // c: 1/63 + 1/61 beats b: 1/62 + 1/62, and both beat a's lone first place.
     expect(ids(fused)).toEqual(["c", "b", "a"]);
-    const [c, b, a] = fused;
-    expect(b).toEqual({
+    const [firstFusedHit, secondFusedHit, thirdFusedHit] = fused;
+    expect(secondFusedHit).toEqual({
       id: "b",
       score: 1 / (RRF_K + 2) + 1 / (RRF_K + 2),
       ranks: { text: 2, vector: 2 },
     });
-    expect(c?.score).toBeCloseTo(1 / (RRF_K + 3) + 1 / (RRF_K + 1));
-    expect(a).toEqual({ id: "a", score: 1 / (RRF_K + 1), ranks: { text: 1 } });
+    expect(firstFusedHit?.score).toBeCloseTo(1 / (RRF_K + 3) + 1 / (RRF_K + 1));
+    expect(thirdFusedHit).toEqual({ id: "a", score: 1 / (RRF_K + 1), ranks: { text: 1 } });
   });
 
   it("breaks a tie by id in code-point order", () => {
@@ -95,7 +95,7 @@ describe("fuseRankings", () => {
 
   it("weights a branch, and scores nothing for a weight that is not a finite non-negative number", () => {
     expect(ids(fuseRankings(branches(2)))).toEqual(["b", "a"]);
-    Arr.forEach([Number.NaN, -1, Number.POSITIVE_INFINITY], (weight) =>
+    Array.forEach([Number.NaN, -1, Number.POSITIVE_INFINITY], (weight) =>
       expect(fuseRankings(branches(weight)).find((hit) => hit.id === "b")?.score).toBe(0),
     );
   });
@@ -111,7 +111,7 @@ describe("fuseRankings", () => {
     expect(ids(fuseRankings([{ name: "text", hits: hitsOf("a", "b") }], { limit: 1 }))).toEqual([
       "a",
     ]);
-    Arr.forEach([Number.NaN, Number.POSITIVE_INFINITY], (value) => {
+    Array.forEach([Number.NaN, Number.POSITIVE_INFINITY], (value) => {
       expect(
         ids(
           fuseRankings([{ name: "text", hits: hitsOf("a", "b", "c") }], {
@@ -162,7 +162,7 @@ describe("hybridSearch", () => {
     name: "text",
     rows: () => rows,
     score: (row, query) =>
-      Option.filter(Option.liftPredicate(row["title"] ?? null, P.isString), (title) =>
+      Option.filter(Option.liftPredicate(row["title"] ?? null, Predicate.isString), (title) =>
         title.includes(query),
       ).pipe(Option.map((title) => title.length)),
     now: NOW,
@@ -328,11 +328,11 @@ describe("a publish-gated leaf's search ranks what list reads", () => {
             offset: 0,
           }),
           (page) =>
-            Arr.take(
-              Arr.map(
-                Arr.filter(
+            Array.take(
+              Array.map(
+                Array.filter(
                   page.rows,
-                  (row) => P.isString(row["title"]) && row["title"].includes(request.query),
+                  (row) => Predicate.isString(row["title"]) && row["title"].includes(request.query),
                 ),
                 (row) => ({ id: row.id }),
               ),
@@ -361,7 +361,8 @@ describe("a publish-gated leaf's search ranks what list reads", () => {
           limit: 10,
         });
         const shown = yield* hydrateSearchHits(ops, hits);
-        return Arr.map(shown, ({ resource }) => resource);
+
+        return Array.map(shown, ({ resource }) => resource);
       });
     const seed = Effect.fn("seed")(function* () {
       viewer = Option.some(member);
@@ -453,7 +454,7 @@ describe("the embedding pipeline", () => {
   it.effect("embeds one batch in one embedder call, and writes and dequeues it", () =>
     Effect.gen(function* () {
       const { embeddings, documents, calls, pipeline } = setup(2);
-      const [a, b] = yield* Effect.forEach(
+      const [firstDocumentPut, secondDocumentPut] = yield* Effect.forEach(
         ["one", "three", "fifteen"],
         (text) => documents.put({ text }),
         {
@@ -463,8 +464,10 @@ describe("the embedding pipeline", () => {
       const batch = yield* embedPending(pipeline);
       expect(batch).toEqual({ embedded: 2, discarded: 0 });
       expect(calls).toEqual([["one", "three"]]);
-      expect(HashMap.get(embeddings.vectors(), a?.hash ?? "")).toEqual(Option.some([3]));
-      expect(HashMap.has(embeddings.vectors(), b?.hash ?? "")).toBe(true);
+      expect(HashMap.get(embeddings.vectors(), firstDocumentPut?.hash ?? "")).toEqual(
+        Option.some([3]),
+      );
+      expect(HashMap.has(embeddings.vectors(), secondDocumentPut?.hash ?? "")).toBe(true);
       expect(embeddings.queued()).toHaveLength(1);
     }),
   );
@@ -563,11 +566,17 @@ describe("the embedding pipeline", () => {
   it.effect("stores each vector's model, and re-embeds every document when the model changes", () =>
     Effect.gen(function* () {
       const { embeddings, documents, calls, pipeline } = setup(10);
-      const [a, b] = yield* Effect.forEach(["one", "three"], (text) => documents.put({ text }), {
-        concurrency: 1,
-      });
+      const [firstDocumentPut, secondDocumentPut] = yield* Effect.forEach(
+        ["one", "three"],
+        (text) => documents.put({ text }),
+        {
+          concurrency: 1,
+        },
+      );
       yield* sweepEmbeddings(pipeline, 10);
-      expect(HashMap.get(embeddings.models(), a?.hash ?? "")).toEqual(Option.some(model));
+      expect(HashMap.get(embeddings.models(), firstDocumentPut?.hash ?? "")).toEqual(
+        Option.some(model),
+      );
       expect(yield* sweepEmbeddings(pipeline, 10)).toEqual({ embedded: 0, discarded: 0 });
 
       const next = {
@@ -579,7 +588,7 @@ describe("the embedding pipeline", () => {
         ["one", "three"],
         ["one", "three"],
       ]);
-      expect(HashMap.get(embeddings.models(), b?.hash ?? "")).toEqual(
+      expect(HashMap.get(embeddings.models(), secondDocumentPut?.hash ?? "")).toEqual(
         Option.some({ ...model, provider: "gateway" }),
       );
       expect(yield* sweepEmbeddings(next, 10)).toEqual({ embedded: 0, discarded: 0 });

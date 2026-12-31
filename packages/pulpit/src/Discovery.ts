@@ -67,12 +67,12 @@
  * @since 0.2.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { editorialMetadata, type EditorialMetadata } from "./Editorial.ts";
@@ -387,7 +387,7 @@ const keyOf = (
 ): Effect.Effect<Option.Option<Comparable>> => {
   if (Option.isNone(cell) || cell.value === null) return Effect.succeedNone;
   const value = cell.value;
-  return value instanceof Date || P.isString(value) || P.isNumber(value)
+  return value instanceof Date || Predicate.isString(value) || Predicate.isNumber(value)
     ? Effect.succeedSome(value)
     : Effect.die(
         new DiscoveryDeclarationError({
@@ -430,7 +430,7 @@ const afterInFeed = (column: string, localised: boolean, cursor: DiscoveryCursor
 
 /** A row's locale: none for a row with none, or on a view without a locale level. */
 const localeOf = (row: LeafRow): Option.Option<string> =>
-  Option.liftPredicate(row[LOCALE_COLUMN], P.isString);
+  Option.liftPredicate(row[LOCALE_COLUMN], Predicate.isString);
 
 /**
  * Bind a family's discovery reads. Throws whatever {@link defineSubtype}
@@ -461,8 +461,8 @@ export const defineDiscovery = <Row extends LeafRow, Resource, E, R>(
 
   /** The canonical paths of one page's nodes, in one batch when the store provides it. */
   const canonicalPaths = (ids: ReadonlyArray<string>) => {
-    const unique = Arr.dedupe(ids);
-    if (!Arr.isReadonlyArrayNonEmpty(unique)) {
+    const unique = Array.dedupe(ids);
+    if (!Array.isReadonlyArrayNonEmpty(unique)) {
       return Effect.succeed(HashMap.empty<string, string>());
     }
     if (paths.canonicalOfMany !== undefined) return paths.canonicalOfMany(unique);
@@ -475,7 +475,7 @@ export const defineDiscovery = <Row extends LeafRow, Resource, E, R>(
           ),
         { concurrency: 1 },
       ),
-      (found) => HashMap.fromIterable(Arr.getSomes(found)),
+      (found) => HashMap.fromIterable(Array.getSomes(found)),
     );
   };
 
@@ -484,23 +484,23 @@ export const defineDiscovery = <Row extends LeafRow, Resource, E, R>(
       onNone: () => Effect.succeedNone,
       onSome: (facet) =>
         Effect.map(leaf.chain.versions({ id: row.id, version: row.version, limit: 1 }), (page) =>
-          Option.map(Arr.head(page.rows), (change) => editorialMetadata(facet, change)),
+          Option.map(Array.head(page.rows), (change) => editorialMetadata(facet, change)),
         ),
     });
 
   /** One node's listed reads as items: every locale's alternates the others'. */
   const itemsOf = (
-    reads: Arr.NonEmptyReadonlyArray<Read<Row, Resource>>,
+    reads: Array.NonEmptyReadonlyArray<Read<Row, Resource>>,
     alternates: boolean,
     path: Option.Option<string>,
   ): Effect.Effect<ReadonlyArray<DiscoveryItem<Resource>>, E, R> => {
-    const listed = Arr.filter(reads, (read) => serveable(read.resource));
-    if (!Arr.isReadonlyArrayNonEmpty(listed)) {
+    const listed = Array.filter(reads, (read) => serveable(read.resource));
+    if (!Array.isReadonlyArrayNonEmpty(listed)) {
       return Effect.succeed<ReadonlyArray<DiscoveryItem<Resource>>>([]);
     }
     const id = listed[0].row.id;
-    const locales = Arr.sort(
-      Arr.getSomes(Arr.map(listed, (read) => localeOf(read.row))),
+    const locales = Array.sort(
+      Array.getSomes(Array.map(listed, (read) => localeOf(read.row))),
       byCodePoint,
     );
     return Option.match(path, {
@@ -519,7 +519,7 @@ export const defineDiscovery = <Row extends LeafRow, Resource, E, R>(
                 metadata: { ...project(read.resource), editorial: projectedEditorial },
                 locale,
                 alternates: alternates
-                  ? Arr.filter(locales, (tag) => !Option.contains(locale, tag))
+                  ? Array.filter(locales, (tag) => !Option.contains(locale, tag))
                   : [],
               };
             }),
@@ -531,9 +531,9 @@ export const defineDiscovery = <Row extends LeafRow, Resource, E, R>(
   /** The reads grouped into runs of one node each, in page order. */
   const byNode = (
     reads: ReadonlyArray<Read<Row, Resource>>,
-  ): ReadonlyArray<Arr.NonEmptyReadonlyArray<Read<Row, Resource>>> =>
-    Arr.isReadonlyArrayNonEmpty(reads)
-      ? Arr.groupWith(reads, (self, that) => self.row.id === that.row.id)
+  ): ReadonlyArray<Array.NonEmptyReadonlyArray<Read<Row, Resource>>> =>
+    Array.isReadonlyArrayNonEmpty(reads)
+      ? Array.groupWith(reads, (self, that) => self.row.id === that.row.id)
       : [];
 
   const page = (
@@ -565,8 +565,8 @@ export const defineDiscovery = <Row extends LeafRow, Resource, E, R>(
         : [{ column: feedColumn, direction: "desc" }],
       pageWindow({ limit: request.limit, offset: 0 }).limit,
     );
-    const canonical = yield* canonicalPaths(Arr.map(read.rows, (entry) => entry.row.id));
-    const items = Arr.flatten(
+    const canonical = yield* canonicalPaths(Array.map(read.rows, (entry) => entry.row.id));
+    const items = Array.flatten(
       yield* Effect.forEach(
         read.rows,
         (entry) => itemsOf([entry], false, HashMap.get(canonical, entry.row.id)),
@@ -576,7 +576,7 @@ export const defineDiscovery = <Row extends LeafRow, Resource, E, R>(
     const next =
       read.more === true
         ? yield* Effect.transposeOption(
-            Option.map(Arr.last(read.rows), ({ row }) =>
+            Option.map(Array.last(read.rows), ({ row }) =>
               Effect.map(
                 keyOf(type, feedColumn, Option.fromUndefinedOr(row[feedColumn])),
                 (key): DiscoveryCursor =>
@@ -588,6 +588,7 @@ export const defineDiscovery = <Row extends LeafRow, Resource, E, R>(
             ),
           )
         : Option.none<DiscoveryCursor>();
+
     return { items, next };
   });
 
@@ -603,7 +604,7 @@ export const defineDiscovery = <Row extends LeafRow, Resource, E, R>(
     const runs = byNode(read.rows);
     // A localised page that may end part-way through its last node ends
     // before that node; a page holding only that node reads all of it.
-    const complete: ReadonlyArray<Arr.NonEmptyReadonlyArray<Read<Row, Resource>>> =
+    const complete: ReadonlyArray<Array.NonEmptyReadonlyArray<Read<Row, Resource>>> =
       !localised || !more
         ? runs
         : runs.length > 1
@@ -613,16 +614,17 @@ export const defineDiscovery = <Row extends LeafRow, Resource, E, R>(
               (whole) => byNode(whole.rows),
             );
     const canonical = yield* canonicalPaths(
-      Arr.map(Arr.flatten(complete), (entry) => entry.row.id),
+      Array.map(Array.flatten(complete), (entry) => entry.row.id),
     );
-    const items = Arr.flatten(
+    const items = Array.flatten(
       yield* Effect.forEach(
         complete,
         (run) => itemsOf(run, localised, HashMap.get(canonical, run[0].row.id)),
         { concurrency: 1 },
       ),
     );
-    const last = Arr.last(Arr.flatten(complete));
+
+    const last = Array.last(Array.flatten(complete));
     const ended = Option.map(last, ({ row }): DiscoveryCursor => ({
       id: row.id,
       key: Option.none(),
@@ -636,9 +638,10 @@ export const defineDiscovery = <Row extends LeafRow, Resource, E, R>(
     const visible = yield* anonymous.publicVersion(change);
     if (Option.isNone(visible) || !serveable(visible.value.current.resource)) return [];
     const path = yield* paths.canonicalOf(change.id);
+
     if (Option.isNone(path)) return [];
     const projectedEditorial = Option.map(editorial, (facet) => editorialMetadata(facet, change));
-    return Arr.filterMap(visible.value.changes, (read) =>
+    return Array.filterMap(visible.value.changes, (read) =>
       serveable(read.resource.resource)
         ? Result.succeed<RecentChange<Resource>>({
             type,
@@ -680,8 +683,8 @@ export const defineDiscovery = <Row extends LeafRow, Resource, E, R>(
 export const defineRecentChanges = <Resource, E, R>(
   families: ReadonlyArray<DiscoveryOps<Resource, E, R>>,
 ): RecentChangesOps<Resource, E, R> => {
-  const duplicate = Arr.findFirst(families, (family, index) =>
-    Arr.some(families.slice(0, index), (other) => other.type === family.type),
+  const duplicate = Array.findFirst(families, (family, index) =>
+    Array.some(families.slice(0, index), (other) => other.type === family.type),
   );
   if (Option.isSome(duplicate)) {
     throw new DiscoveryDeclarationError({
@@ -719,7 +722,7 @@ export const defineRecentChanges = <Resource, E, R>(
       ...(request.excludeMinor === undefined ? undefined : { excludeMinor: request.excludeMinor }),
     };
     const page = yield* state.family.versions(raw);
-    if (Arr.isReadonlyArrayEmpty(page.rows) && page.more) {
+    if (Array.isReadonlyArrayEmpty(page.rows) && page.more) {
       return yield* Effect.die(
         new DiscoveryDeclarationError({
           message: `${state.family.type}: a raw version page reported more rows but returned none`,
@@ -732,9 +735,9 @@ export const defineRecentChanges = <Resource, E, R>(
   });
 
   const nextCursor = (states: ReadonlyArray<FamilyState>): Option.Option<RecentChangesCursor> =>
-    Arr.some(states, (state) => Arr.isReadonlyArrayNonEmpty(state.buffer) || !state.exhausted)
+    Array.some(states, (state) => Array.isReadonlyArrayNonEmpty(state.buffer) || !state.exhausted)
       ? Option.some({
-          families: Arr.map(states, (state) => ({
+          families: Array.map(states, (state) => ({
             type: state.family.type,
             after: state.after,
           })),
@@ -743,10 +746,10 @@ export const defineRecentChanges = <Resource, E, R>(
 
   const changes = Effect.fn("discovery.recentChanges")(function* (request: RecentChangesRequest) {
     const limit = pageWindow({ limit: request.limit, offset: 0 }).limit;
-    const states: Array<FamilyState> = Arr.map(families, (family) => ({
+    const states: Array<FamilyState> = Array.map(families, (family) => ({
       family: family.recent,
       after: Option.flatMap(
-        Arr.findFirst(request.after?.families ?? [], (cursor) => cursor.type === family.type),
+        Array.findFirst(request.after?.families ?? [], (cursor) => cursor.type === family.type),
         (cursor) => cursor.after,
       ),
       buffer: [],
@@ -755,20 +758,25 @@ export const defineRecentChanges = <Resource, E, R>(
     const items: Array<RecentChange<Resource>> = [];
 
     const loop: () => Effect.Effect<void, E, R> = Effect.fnUntraced(function* () {
-      if (Arr.length(items) >= limit) return;
-      const pending = Arr.filter(
+      if (Array.length(items) >= limit) return;
+      const pending = Array.filter(
         states,
-        (state) => Arr.isReadonlyArrayEmpty(state.buffer) && !state.exhausted,
+        (state) => Array.isReadonlyArrayEmpty(state.buffer) && !state.exhausted,
       );
       yield* Effect.forEach(pending, (state) => fill(state, request, limit), { concurrency: 1 });
 
-      const available = Arr.filter(states, (state) => Arr.isReadonlyArrayNonEmpty(state.buffer));
-      if (!Arr.isReadonlyArrayNonEmpty(available)) return;
-      const chosen = Arr.min(compareHeads)(available);
+      const available = Array.filter(states, (state) =>
+        Array.isReadonlyArrayNonEmpty(state.buffer),
+      );
+      if (!Array.isReadonlyArrayNonEmpty(available)) return;
+      const chosen = Array.min(compareHeads)(available);
       const row = chosen.buffer[0];
       if (row === undefined) return;
       const projected = yield* chosen.family.read(row);
-      if (Arr.isReadonlyArrayNonEmpty(items) && Arr.length(items) + Arr.length(projected) > limit) {
+      if (
+        Array.isReadonlyArrayNonEmpty(items) &&
+        Array.length(items) + Array.length(projected) > limit
+      ) {
         return;
       }
       chosen.buffer.shift();

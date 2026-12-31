@@ -15,7 +15,7 @@
  */
 
 import { describe, expect, it } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
@@ -95,7 +95,7 @@ describe("evaluate — eq / ne against SQL's three-valued reading", () => {
     const handEq: ListFilter = { _tag: "Compare", op: "eq", field: "c", value: Number.NaN };
     const handNe: ListFilter = { _tag: "Compare", op: "ne", field: "c", value: Number.NaN };
     expect(
-      Arr.map([handEq, handNe], (filter) => [
+      Array.map([handEq, handNe], (filter) => [
         run(filter, { c: Number.NaN }),
         run(filter, { c: 1 }),
       ]),
@@ -133,7 +133,7 @@ const owners: ReadonlyArray<FilterRow> = [
   {},
 ];
 const held = (filter: ListFilter, within = people) =>
-  Arr.map(owners, (row) => evaluate(filter, row, within));
+  Array.map(owners, (row) => evaluate(filter, row, within));
 const NOBODY = [false, false, false, false, false];
 
 describe("evaluate — isIn / isNotIn over a member set", () => {
@@ -160,9 +160,9 @@ describe("evaluate — isIn / isNotIn over a member set", () => {
 
   it("isNotIn is the exact complement over the same set, NULL and absent columns included", () => {
     const sets = [memberValues(["a", "c"]), noMembers, mine, membersWhere("follows", never)];
-    Arr.forEach(sets, (set) =>
+    Array.forEach(sets, (set) =>
       expect(held(isNotIn("owner", set))).toEqual(
-        Arr.map(held(isIn("owner", set)), (isMember) => !isMember),
+        Array.map(held(isIn("owner", set)), (isMember) => !isMember),
       ),
     );
   });
@@ -186,7 +186,7 @@ describe("evaluate — isIn / isNotIn over a member set", () => {
   });
 
   it("literal members past MAX_SET_VALUES admit no row, in the set or out of it", () => {
-    const many = memberValues(Arr.makeBy(MAX_SET_VALUES + 1, (i) => `v${i}`));
+    const many = memberValues(Array.makeBy(MAX_SET_VALUES + 1, (index) => `v${index}`));
     expect([isIn("owner", many), isNotIn("owner", many)]).toEqual([never, never]);
   });
 
@@ -212,7 +212,7 @@ const text = (op: "contains" | "startsWith" | "endsWith", value: string): ListFi
 
 describe("evaluate — Not over effect-ext's own nodes", () => {
   const rows: ReadonlyArray<FilterRow> = [{ c: 1 }, { c: 2 }, { c: null }, {}];
-  const over = (filter: ListFilter) => Arr.map(rows, (row) => run(filter, row));
+  const over = (filter: ListFilter) => Array.map(rows, (row) => run(filter, row));
 
   it("a predicate is two-valued: a negated leaf admits a NULL or absent column", () => {
     expect(over(not(eq("c", 1)))).toEqual([false, true, true, true]);
@@ -231,7 +231,7 @@ describe("evaluate — Not over effect-ext's own nodes", () => {
     const nan: ListFilter = { _tag: "Compare", op: "eq", field: "c", value: Number.NaN };
     expect(over(not(nan))).toEqual([false, false, false, false]);
     const curated: EvaluationContext = { now: NOW, columns: HashSet.make("other") };
-    expect(Arr.map(rows, (row) => evaluate(not(eq("c", 1)), row, curated))).toEqual([
+    expect(Array.map(rows, (row) => evaluate(not(eq("c", 1)), row, curated))).toEqual([
       false,
       false,
       false,
@@ -241,7 +241,7 @@ describe("evaluate — Not over effect-ext's own nodes", () => {
 
   it("Text tests the text case-sensitively, and gives % and _ no meaning", () => {
     const titles: ReadonlyArray<FilterRow> = [{ t: "50%_off" }, { t: "Off 50" }, { t: null }];
-    const admits = (filter: ListFilter) => Arr.map(titles, (row) => run(filter, row));
+    const admits = (filter: ListFilter) => Array.map(titles, (row) => run(filter, row));
     expect(admits(text("contains", "%_"))).toEqual([true, false, false]);
     expect(admits(text("startsWith", "Off"))).toEqual([false, true, false]);
     expect(admits(text("endsWith", "off"))).toEqual([true, false, false]);
@@ -263,8 +263,8 @@ describe("evaluate — the other nodes", () => {
 
   it("an absent or NULL stamp is unpublished", () => {
     const rows: ReadonlyArray<FilterRow> = [{}, { at: null }];
-    expect(Arr.map(rows, (row) => run(published("at"), row))).toEqual([false, false]);
-    expect(Arr.map(rows, (row) => run(notPublished("at"), row))).toEqual([true, true]);
+    expect(Array.map(rows, (row) => run(published("at"), row))).toEqual([false, false]);
+    expect(Array.map(rows, (row) => run(notPublished("at"), row))).toEqual([true, true]);
     expect(run(published("at"), { at: NOW })).toBe(true);
     expect(run(notPublished("at"), { at: LATER })).toBe(true);
   });
@@ -278,10 +278,10 @@ describe("evaluate — the other nodes", () => {
 });
 /** Every operator's answer for one row against one comparand, in `gt, gte, lt, lte` order. */
 const answersFor = (row: FilterRow, value: Comparable) =>
-  Arr.map([gt, gte, lt, lte], (op) => run(op("c", value), row));
+  Array.map([gt, gte, lt, lte], (op) => run(op("c", value), row));
 
 const handBuilt = (value: Comparable): ReadonlyArray<ListFilter> =>
-  Arr.map(["gt", "gte", "lt", "lte"] as const, (op) => ({
+  Array.map(["gt", "gte", "lt", "lte"] as const, (op) => ({
     _tag: "Compare",
     op,
     field: "c",
@@ -328,9 +328,9 @@ describe("evaluate — gt / gte / lt / lte against SQL's comparison", () => {
   it("a NULL or absent column satisfies none (`NULL > $v` is NULL)", () => {
     const values: ReadonlyArray<Comparable> = [0, "", NOW];
     const rows: ReadonlyArray<FilterRow> = [{ c: null }, { other: 1 }, {}];
-    expect(Arr.flatMap(values, (value) => Arr.map(rows, (row) => answersFor(row, value)))).toEqual(
-      Arr.makeBy(values.length * rows.length, () => NONE),
-    );
+    expect(
+      Array.flatMap(values, (value) => Array.map(rows, (row) => answersFor(row, value))),
+    ).toEqual(Array.makeBy(values.length * rows.length, () => NONE));
   });
 
   it("a column of another type than the comparand satisfies none", () => {
@@ -346,8 +346,8 @@ describe("evaluate — gt / gte / lt / lte against SQL's comparison", () => {
       [["a"], "a"],
       [{ at: 1 }, 1],
     ];
-    expect(Arr.map(mismatched, ([column, value]) => answers(column, value))).toEqual(
-      Arr.map(mismatched, () => NONE),
+    expect(Array.map(mismatched, ([column, value]) => answers(column, value))).toEqual(
+      Array.map(mismatched, () => NONE),
     );
   });
 
@@ -368,12 +368,12 @@ describe("evaluate — gt / gte / lt / lte against SQL's comparison", () => {
     expect(Number.isNaN(invalid.getTime())).toBe(true);
     // PostgreSQL orders NaN above every number; outside the contract, so the constructors fail closed.
     expect(
-      Arr.flatMap([Number.NaN, invalid], (value) =>
-        Arr.map([gt, gte, lt, lte], (op) => op("c", value)),
+      Array.flatMap([Number.NaN, invalid], (value) =>
+        Array.map([gt, gte, lt, lte], (op) => op("c", value)),
       ),
-    ).toEqual(Arr.makeBy(8, () => never));
+    ).toEqual(Array.makeBy(8, () => never));
     expect(
-      Arr.flatMap(
+      Array.flatMap(
         [
           [Number.NaN, Number.NaN],
           [1, Number.NaN],
@@ -381,9 +381,9 @@ describe("evaluate — gt / gte / lt / lte against SQL's comparison", () => {
           [invalid, NOW],
           [NOW, invalid],
         ] as const,
-        ([column, value]) => Arr.map(handBuilt(value), (filter) => run(filter, { c: column })),
+        ([column, value]) => Array.map(handBuilt(value), (filter) => run(filter, { c: column })),
       ),
-    ).toEqual(Arr.makeBy(20, () => false));
+    ).toEqual(Array.makeBy(20, () => false));
     expect([
       answers(invalid, NOW),
       answers(Number.NaN, 1),
@@ -406,11 +406,11 @@ describe("evaluate — gt / gte / lt / lte against SQL's comparison", () => {
       [Number.NEGATIVE_INFINITY, 0],
     ];
     expect(
-      Arr.map(pairs, ([column, value]) => {
+      Array.map(pairs, ([column, value]) => {
         const [isGt, isGte, isLt, isLte] = answers(column, value);
         return [isGt === !isLte, isGte === !isLt];
       }),
-    ).toEqual(Arr.map(pairs, () => [true, true]));
+    ).toEqual(Array.map(pairs, () => [true, true]));
     // …and a NULL column satisfies neither half, so `or(gt, lte)` drops it as SQL does.
     expect(run(or(gt("c", 1), lte("c", 1)), { c: null })).toBe(false);
     expect(run(or(gt("c", 1), lte("c", 1)), { c: 7 })).toBe(true);
@@ -435,7 +435,7 @@ describe("evaluate — anyOf / noneOf against `= ANY(…)` / `<> ALL(…)`", () 
     { c: null },
     {},
   ];
-  const over = (filter: ListFilter) => Arr.map(rows, (row) => run(filter, row));
+  const over = (filter: ListFilter) => Array.map(rows, (row) => run(filter, row));
 
   it("anyOf matches a member of the set by eq's identity, and nothing of another type", () => {
     expect(over(anyOf("c", ["a", "b", 1]))).toEqual([
@@ -467,14 +467,14 @@ describe("evaluate — anyOf / noneOf against `= ANY(…)` / `<> ALL(…)`", () 
     expect(over(ne("c", 1))).toEqual([false, false, false, false, false, false, false, false]);
     expect(over(ne("c", "1"))).toEqual([true, true, true, false, false, false, false, false]);
     // A mixed set is itself a type mismatch for every column.
-    expect(over(noneOf("c", ["a", 1]))).toEqual(Arr.map(rows, () => false));
+    expect(over(noneOf("c", ["a", 1]))).toEqual(Array.map(rows, () => false));
   });
 
   it("a one-value set reads as eq / ne over every row", () => {
     const values: ReadonlyArray<Scalar> = ["a", 1, true];
     expect(
-      Arr.map(values, (value) => [over(anyOf("c", [value])), over(noneOf("c", [value]))]),
-    ).toEqual(Arr.map(values, (value) => [over(eq("c", value)), over(ne("c", value))]));
+      Array.map(values, (value) => [over(anyOf("c", [value])), over(noneOf("c", [value]))]),
+    ).toEqual(Array.map(values, (value) => [over(eq("c", value)), over(ne("c", value))]));
   });
 
   it("an empty anyOf is never and an empty noneOf is always", () => {
@@ -493,13 +493,13 @@ describe("evaluate — anyOf / noneOf against `= ANY(…)` / `<> ALL(…)`", () 
   it("a hand-built empty set holds nothing, so its negation admits every row, NULL included", () => {
     const emptyAny: ListFilter = { _tag: "In", field: "c", values: [] };
     const emptyNone: ListFilter = { _tag: "Not", filter: emptyAny };
-    expect(over(emptyAny)).toEqual(Arr.map(rows, () => false));
-    expect(over(emptyNone)).toEqual(Arr.map(rows, () => true));
+    expect(over(emptyAny)).toEqual(Array.map(rows, () => false));
+    expect(over(emptyNone)).toEqual(Array.map(rows, () => true));
   });
 
   it(`a set past MAX_SET_VALUES (${MAX_SET_VALUES}) is never, from the constructor and in evaluate`, () => {
-    const atCap = Arr.makeBy(MAX_SET_VALUES, (i) => `v${i}`);
-    const pastCap = Arr.makeBy(MAX_SET_VALUES + 1, (i) => `v${i}`);
+    const atCap = Array.makeBy(MAX_SET_VALUES, (index) => `v${index}`);
+    const pastCap = Array.makeBy(MAX_SET_VALUES + 1, (index) => `v${index}`);
     expect(run(anyOf("c", atCap), { c: "v0" })).toBe(true);
     expect(run(noneOf("c", atCap), { c: "x" })).toBe(true);
     expect(anyOf("c", pastCap)).toBe(never);
@@ -512,7 +512,7 @@ describe("evaluate — anyOf / noneOf against `= ANY(…)` / `<> ALL(…)`", () 
   });
 
   it("MAX_SET_VALUES counts duplicates", () => {
-    const repeated = Arr.makeBy(MAX_SET_VALUES + 1, () => "a");
+    const repeated = Array.makeBy(MAX_SET_VALUES + 1, () => "a");
     expect([anyOf("c", repeated), noneOf("c", repeated)]).toEqual([never, never]);
   });
 
@@ -523,7 +523,7 @@ describe("evaluate — anyOf / noneOf against `= ANY(…)` / `<> ALL(…)`", () 
     const handNone: ListFilter = { _tag: "Not", filter: handAny };
     const nanRows: ReadonlyArray<FilterRow> = [{ c: Number.NaN }, { c: 1 }, { c: 2 }];
     expect(
-      Arr.map([handAny, handNone], (filter) => Arr.map(nanRows, (row) => run(filter, row))),
+      Array.map([handAny, handNone], (filter) => Array.map(nanRows, (row) => run(filter, row))),
     ).toEqual([
       [false, false, false],
       [false, false, false],
@@ -554,20 +554,20 @@ describe("evaluate — isNull against `col IS NULL`", () => {
     expect(run(isNull("parent"), { parent: null })).toBe(true);
     expect(run(isNull("parent"), { other: "x" })).toBe(true);
     const values: ReadonlyArray<ColumnValue> = ["", "p", 0, false, NOW];
-    expect(Arr.map(values, (value) => run(isNull("parent"), { parent: value }))).toEqual(
-      Arr.map(values, () => false),
+    expect(Array.map(values, (value) => run(isNull("parent"), { parent: value }))).toEqual(
+      Array.map(values, () => false),
     );
   });
 
   it("or(isNull, noneOf) keeps an unset column that a bare noneOf drops", () => {
     const excluding = or(isNull("parent"), noneOf("parent", ["a"]));
     const rows: ReadonlyArray<FilterRow> = [{ parent: null }, {}, { parent: "a" }, { parent: "b" }];
-    expect(Arr.map(rows, (row) => run(noneOf("parent", ["a"]), row))).toEqual([
+    expect(Array.map(rows, (row) => run(noneOf("parent", ["a"]), row))).toEqual([
       false,
       false,
       false,
       true,
     ]);
-    expect(Arr.map(rows, (row) => run(excluding, row))).toEqual([true, true, false, true]);
+    expect(Array.map(rows, (row) => run(excluding, row))).toEqual([true, true, false, true]);
   });
 });

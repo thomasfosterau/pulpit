@@ -17,7 +17,7 @@ import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import * as Column from "@thomasfosterau/effect-orm-pg/Column";
 import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
 import type { ReactionRow, ReactionStore } from "@thomasfosterau/pulpit/Reactions";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
@@ -76,7 +76,9 @@ export const makeReactionTable = (options: {
       kind: Column.text(),
       reactedAt: timestamptz().named("reacted_at").defaultSql("now()"),
     },
-    (t) => [Constraint.primaryKey({ name: `${name}_pkey`, columns: [t.nodeId, t.accountId] })],
+    (target) => [
+      Constraint.primaryKey({ name: `${name}_pkey`, columns: [target.nodeId, target.accountId] }),
+    ],
   );
   return storeTable(
     table,
@@ -157,7 +159,8 @@ export const makeReactionStore = <I>(config: {
               Schema.Struct({ kind: Schema.String }),
             );
             const kinds = yield* Effect.orDie(decodeKinds(replaced));
-            return Option.map(Arr.head(kinds), ({ kind }) => kind);
+
+            return Option.map(Array.head(kinds), ({ kind }) => kind);
           }),
     delete: (nodeId, accountId) =>
       !isNodeId(nodeId)
@@ -168,11 +171,12 @@ export const makeReactionStore = <I>(config: {
               .deleteFrom(table)
               .where(and(eq(table.nodeId, nodeId), eq(table.accountId, accountId)))
               .returning({ kind: table.kind });
-            return Arr.isReadonlyArrayNonEmpty(gone);
+
+            return Array.isReadonlyArrayNonEmpty(gone);
           }),
     tally: (nodeIds) => {
-      const named = Arr.dedupe(Arr.filter(nodeIds, isNodeId));
-      if (!Arr.isReadonlyArrayNonEmpty(named)) {
+      const named = Array.dedupe(Array.filter(nodeIds, isNodeId));
+      if (!Array.isReadonlyArrayNonEmpty(named)) {
         return Effect.succeed(HashMap.empty<string, { readonly [kind: string]: number }>());
       }
       return Effect.gen(function* () {
@@ -187,7 +191,8 @@ export const makeReactionStore = <I>(config: {
           .where(inArray(table.nodeId, named))
           .groupBy(table.nodeId, table.kind);
         const counts = yield* Effect.orDie(decodeCounts(rows));
-        return Arr.reduce(
+
+        return Array.reduce(
           counts,
           HashMap.empty<string, { readonly [kind: string]: number }>(),
           (acc, { nodeId, kind, count }) =>
@@ -216,6 +221,7 @@ export const makeReactionStore = <I>(config: {
               .limit(Math.trunc(limit))
               .offset(Math.max(0, Math.trunc(offset)));
             const decoded: ReadonlyArray<ReactionRow> = yield* Effect.orDie(decodeRows(rows));
+
             return decoded;
           }),
     eraseAccount: (accountId, limit) =>

@@ -57,13 +57,13 @@
  * @since 0.2.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { DocumentHash, DocumentStore } from "./Documents.ts";
@@ -316,7 +316,7 @@ export const subjectGateFromGet = <E, R>(
   ) => <A, E1, R1>(effect: Effect.Effect<A, E1, R1>) => Effect.Effect<A, E1, R1>,
 ): SubjectGate<E, R> => {
   const notFound = (error: NodeNotFound | E): error is NodeNotFound =>
-    P.isTagged(error, "NodeNotFound");
+    Predicate.isTagged(error, "NodeNotFound");
   return {
     canRead: (recipientId, id) =>
       Effect.flatMap(Effect.result(asRecipient(recipientId)(get(id))), (result) => {
@@ -361,11 +361,11 @@ const enqueueDrafts = <Kind extends string, E, R>(
   outbox: OutboxStore<Kind, E, R>,
   drafts: ReadonlyArray<NotificationDraft<Kind>>,
 ): Effect.Effect<void, E, R> => {
-  const addressed = Arr.filter(
+  const addressed = Array.filter(
     drafts,
     (draft) => !Option.contains(draft.actorId, draft.recipientId),
   );
-  return Arr.isReadonlyArrayNonEmpty(addressed)
+  return Array.isReadonlyArrayNonEmpty(addressed)
     ? Effect.flatMap(nowDate, (at) => outbox.enqueue(addressed, at))
     : Effect.void;
 };
@@ -417,7 +417,7 @@ const actorOf = (event: BeforeWriteEvent): Option.Option<string> =>
 
 // oxlint-disable-next-line effect/prefer-option-over-null -- reads a `ChainPatch` / `ChainState` cell, whose absent key is `undefined` (the tri-state patch convention)
 const stringColumn = (value: ColumnValue | undefined): Option.Option<string> =>
-  Option.liftPredicate(value, P.isString);
+  Option.liftPredicate(value, Predicate.isString);
 
 /**
  * `comment.replied`: a comment created as a reply notifies the author of
@@ -513,7 +513,7 @@ export const contentFlagged =
         onNone: () => Effect.succeed([]),
         onSome: (report) =>
           Effect.map(options.moderators, (moderators) =>
-            Arr.map(moderators, (recipientId): NotificationDraft => ({
+            Array.map(moderators, (recipientId): NotificationDraft => ({
               kind: "content.flagged",
               recipientId,
               actorId: Option.some(report.reporterId),
@@ -588,7 +588,7 @@ export const mentionDrafts = (options: {
   readonly actorId: Option.Option<string>;
   readonly subject: NotificationSubject;
 }): ReadonlyArray<NotificationDraft> =>
-  Arr.map(Arr.dedupe(options.mentioned), (recipientId): NotificationDraft => ({
+  Array.map(Array.dedupe(options.mentioned), (recipientId): NotificationDraft => ({
     kind: "mention.created",
     recipientId,
     actorId: options.actorId,
@@ -674,19 +674,19 @@ export interface MentionDeclaration<Document, E, R> {
 
 /** The document hashes the declared fields hold in a state or a patch: a string each (`null` clears, absent carries forward). */
 const hashesIn = (fields: ReadonlyArray<string>, cells: ChainPatch): ReadonlyArray<DocumentHash> =>
-  Arr.getSomes(Arr.map(fields, (field) => stringColumn(cells[field])));
+  Array.getSomes(Array.map(fields, (field) => stringColumn(cells[field])));
 
 /** The patches a write sets: its shared columns' and, on a localised leaf, each locale's it writes. */
 const writtenPatches = (event: BeforeWriteEvent): ReadonlyArray<ChainPatch> => [
   event.patch,
-  ...Arr.filter(R.values(event.locales ?? {}), P.isNotNullish),
+  ...Array.filter(Record.values(event.locales ?? {}), Predicate.isNotNullish),
 ];
 
 /** The states the head holds: its shared columns' and each locale's. None for a create. */
 const priorStates = (event: BeforeWriteEvent): ReadonlyArray<ChainState> =>
   Option.match(event.prior, {
     onNone: () => [],
-    onSome: (head) => [head.state, ...R.values(localesOf(head))],
+    onSome: (head) => [head.state, ...Record.values(localesOf(head))],
   });
 
 /**
@@ -717,7 +717,7 @@ const priorStates = (event: BeforeWriteEvent): ReadonlyArray<ChainState> =>
  * @example
  * ```ts
  * import { deepStrictEqual } from "node:assert";
- * import * as Arr from "effect/Array";
+ * import * as Array from "effect/Array";
  * import * as Effect from "effect/Effect";
  * import * as Option from "effect/Option";
  * import { mentionCreatedHook } from "@thomasfosterau/pulpit/Notifications";
@@ -763,7 +763,7 @@ const priorStates = (event: BeforeWriteEvent): ReadonlyArray<ChainState> =>
  * await Effect.runPromise(program);
  * // "u-1" was already mentioned; only "u-2" is told.
  * deepStrictEqual(
- *   Arr.map(outbox.events(), (event) => event.recipientId),
+ *   Array.map(outbox.events(), (event) => event.recipientId),
  *   ["u-2"],
  * );
  * ```
@@ -778,24 +778,24 @@ export const mentionCreatedHook = <Document, E, R>(
     name: "notifications.mentionCreated",
     outbox,
     derive: (event) => {
-      const before = Arr.dedupe(
-        Arr.flatMap(priorStates(event), (state) => hashesIn(fields, state)),
+      const before = Array.dedupe(
+        Array.flatMap(priorStates(event), (state) => hashesIn(fields, state)),
       );
-      const written = Arr.filter(
-        Arr.dedupe(Arr.flatMap(writtenPatches(event), (patch) => hashesIn(fields, patch))),
-        (hash) => !Arr.contains(before, hash),
+      const written = Array.filter(
+        Array.dedupe(Array.flatMap(writtenPatches(event), (patch) => hashesIn(fields, patch))),
+        (hash) => !Array.contains(before, hash),
       );
-      return Arr.match(written, {
+      return Array.match(written, {
         onEmpty: () => Effect.succeed([]),
         onNonEmpty: (added) =>
-          Effect.map(documents.getMany(Arr.appendAll(added, before)), (found) => {
+          Effect.map(documents.getMany(Array.appendAll(added, before)), (found) => {
             const mentionedIn = (hashes: ReadonlyArray<DocumentHash>) =>
-              Arr.flatMap(hashes, (hash) =>
+              Array.flatMap(hashes, (hash) =>
                 Option.match(HashMap.get(found, hash), { onNone: () => [], onSome: extract }),
               );
             const known = HashSet.fromIterable(mentionedIn(before));
             return mentionDrafts({
-              mentioned: Arr.filter(mentionedIn(added), (id) => !HashSet.has(known, id)),
+              mentioned: Array.filter(mentionedIn(added), (id) => !HashSet.has(known, id)),
               actorId: actorOf(event),
               subject: nodeSubject(event.type, event.id),
             });
@@ -848,7 +848,7 @@ const afterStates = (event: BeforeWriteEvent): ReadonlyArray<ChainState> => {
   });
   return [
     applyPatch(base, event.patch),
-    ...R.values(applyLocalePatch(baseLocales, event.locales ?? {})),
+    ...Record.values(applyLocalePatch(baseLocales, event.locales ?? {})),
   ];
 };
 
@@ -890,7 +890,7 @@ const afterStates = (event: BeforeWriteEvent): ReadonlyArray<ChainState> => {
  * @example
  * ```ts
  * import { deepStrictEqual } from "node:assert";
- * import * as Arr from "effect/Array";
+ * import * as Array from "effect/Array";
  * import * as Effect from "effect/Effect";
  * import * as Option from "effect/Option";
  * import { mentionEdgesHook } from "@thomasfosterau/pulpit/Notifications";
@@ -949,7 +949,7 @@ const afterStates = (event: BeforeWriteEvent): ReadonlyArray<ChainState> => {
  * await Effect.runPromise(program);
  * // "u-1" is no longer mentioned (its edge is gone); "u-2" is new.
  * deepStrictEqual(
- *   Arr.map(edges.rows(), (row) => [row.nodeId, row.accountId]),
+ *   Array.map(edges.rows(), (row) => [row.nodeId, row.accountId]),
  *   [["p-1", "u-2"]],
  * );
  * ```
@@ -969,8 +969,8 @@ export const mentionEdgesHook = <Document, E, R>(
       acc: ReadonlyArray<EdgeRow>,
     ): Effect.Effect<ReadonlyArray<EdgeRow>, E, R> =>
       Effect.flatMap(edges.list({ where, limit: MAX_PAGE_LIMIT, offset }), (page) => {
-        const rows = Arr.appendAll(acc, page.rows);
-        return Arr.isReadonlyArrayNonEmpty(page.rows) && rows.length < (page.total ?? rows.length)
+        const rows = Array.appendAll(acc, page.rows);
+        return Array.isReadonlyArrayNonEmpty(page.rows) && rows.length < (page.total ?? rows.length)
           ? go(offset + page.rows.length, rows)
           : Effect.succeed(rows);
       });
@@ -981,29 +981,29 @@ export const mentionEdgesHook = <Document, E, R>(
     name: "mentions.edges",
     run: (event) =>
       Effect.gen(function* () {
-        const before = Arr.dedupe(
-          Arr.flatMap(priorStates(event), (state) => hashesIn(fields, state)),
+        const before = Array.dedupe(
+          Array.flatMap(priorStates(event), (state) => hashesIn(fields, state)),
         );
-        const after = Arr.dedupe(
-          Arr.flatMap(afterStates(event), (state) => hashesIn(fields, state)),
+        const after = Array.dedupe(
+          Array.flatMap(afterStates(event), (state) => hashesIn(fields, state)),
         );
-        const changed = Arr.filter(after, (hash) => !Arr.contains(before, hash));
-        const dropped = Arr.filter(before, (hash) => !Arr.contains(after, hash));
+        const changed = Array.filter(after, (hash) => !Array.contains(before, hash));
+        const dropped = Array.filter(before, (hash) => !Array.contains(after, hash));
         // A write whose resulting documents are all the head's reads nothing.
-        if (!Arr.isReadonlyArrayNonEmpty(changed) && !Arr.isReadonlyArrayNonEmpty(dropped)) {
+        if (!Array.isReadonlyArrayNonEmpty(changed) && !Array.isReadonlyArrayNonEmpty(dropped)) {
           return event.patch;
         }
-        const found = yield* documents.getMany(Arr.dedupe(Arr.appendAll(before, after)));
+        const found = yield* documents.getMany(Array.dedupe(Array.appendAll(before, after)));
         const mentionedIn = (hashes: ReadonlyArray<DocumentHash>) =>
-          Arr.flatMap(hashes, (hash) =>
+          Array.flatMap(hashes, (hash) =>
             Option.match(HashMap.get(found, hash), { onNone: () => [], onSome: accountsOf }),
           );
         const known = HashSet.fromIterable(mentionedIn(before));
         const resulting = mentionedIn(after);
-        const toAdd = Arr.filter(Arr.dedupe(resulting), (id) => !HashSet.has(known, id));
-        const toRemove = Arr.filter(
-          Arr.dedupe(mentionedIn(before)),
-          (id) => !Arr.contains(resulting, id),
+        const toAdd = Array.filter(Array.dedupe(resulting), (id) => !HashSet.has(known, id));
+        const toRemove = Array.filter(
+          Array.dedupe(mentionedIn(before)),
+          (id) => !Array.contains(resulting, id),
         );
         // New mentions: one edge each, idempotent on the family's unique key.
         yield* Effect.forEach(
@@ -1012,7 +1012,7 @@ export const mentionEdgesHook = <Document, E, R>(
           { concurrency: 1, discard: true },
         );
         // Removed mentions: hard-delete the node's edges to them (EDGE-002).
-        if (Arr.isReadonlyArrayNonEmpty(toRemove)) {
+        if (Array.isReadonlyArrayNonEmpty(toRemove)) {
           const stored = yield* listAll(
             and(eq(nodeColumn, event.id), anyOf(accountColumn, toRemove)),
           );
@@ -1021,6 +1021,7 @@ export const mentionEdgesHook = <Document, E, R>(
             discard: true,
           });
         }
+
         return event.patch;
       }),
     locales: (event) => Effect.succeed(event.locales ?? {}),
@@ -1121,7 +1122,7 @@ export const defineNotifications = <Kind extends string, E, R>(
 
   /** Whether the event reaches its recipient; cheapest checks first. */
   const allowed = (event: NotificationEvent<Kind>, prefs: NotificationPreferences) =>
-    Arr.contains(prefs.mutedKinds, event.kind)
+    Array.contains(prefs.mutedKinds, event.kind)
       ? Effect.succeed(false)
       : Effect.flatMap(actorSuppressed(event), (muted) =>
           muted ? Effect.succeed(false) : subjectReadable(event),
@@ -1149,11 +1150,12 @@ export const defineNotifications = <Kind extends string, E, R>(
   const sweep = Effect.fn("notifications.sweep")(function* (limit: number) {
     const events = yield* outbox.pending(pageWindow({ limit, offset: 0 }).limit);
     const outcomes = yield* Effect.forEach(events, fanOut, { concurrency: 1 });
-    yield* outbox.markProcessed(Arr.map(events, (event) => event.id));
-    const reached = Arr.getSomes(outcomes);
+    yield* outbox.markProcessed(Array.map(events, (event) => event.id));
+
+    const reached = Array.getSomes(outcomes);
     return {
       processed: events.length,
-      delivered: Arr.reduce(reached, 0, (total, count) => total + count),
+      delivered: Array.reduce(reached, 0, (total, count) => total + count),
       suppressed: outcomes.length - reached.length,
     };
   });

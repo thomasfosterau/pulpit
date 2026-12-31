@@ -31,12 +31,12 @@ import {
   type VersionWriteMetadata,
 } from "@thomasfosterau/pulpit/VersionChain";
 import * as Pg from "@thomasfosterau/effect-orm-domain/VersionChain";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { isNodeId } from "./node-id.ts";
 import { fromOptions, toOptions } from "./nulls.ts";
@@ -199,15 +199,15 @@ const writeOptions = (actorId: Option.Option<string>, { expectedVersion }: Preco
 
 /** The kernel's locale level as the chain's keyed level, left out when absent. */
 const keyedStates = ({ locales }: { readonly locales?: LocaleStates }) =>
-  locales === undefined ? {} : { keyed: R.map(locales, toOptions) };
+  locales === undefined ? {} : { keyed: Record.map(locales, toOptions) };
 
 /** The kernel's locale patch as the chain's: `null` drops the locale, `undefined` carries it. */
 const keyedPatch = ({ locales }: { readonly locales?: LocalePatch }) =>
   locales === undefined
     ? {}
     : {
-        keyed: R.map(
-          R.filter(locales, (patch) => patch !== undefined),
+        keyed: Record.map(
+          Record.filter(locales, (patch) => patch !== undefined),
           (patch) => Option.map(Option.fromNullishOr(patch), toOptions),
         ),
       };
@@ -234,9 +234,9 @@ const toSnapshot = (
     ...toEntry(snapshot, metadata),
     state: fromOptions(snapshot.state),
   };
-  return R.isEmptyRecord(snapshot.keyed)
+  return Record.isEmptyRecord(snapshot.keyed)
     ? entry
-    : { ...entry, locales: R.map(snapshot.keyed, fromOptions) };
+    : { ...entry, locales: Record.map(snapshot.keyed, fromOptions) };
 };
 
 // The chain's errors carry the kernel's names and fields (effect-orm-domain's
@@ -307,6 +307,7 @@ export const fromLeafChain = <I>(
           new ChangeMetadataUnrecorded({ type: options.type, id, column: "minor" }),
         );
       }
+
       const root: { -readonly [K in keyof RootVersionExtra]: RootVersionExtra[K] } = {};
       let recorded = false;
       if (Option.isSome(proposedBy)) {
@@ -403,7 +404,7 @@ export const fromLeafChain = <I>(
         Effect.flatMap(
           chain.metadata.entries(
             id,
-            Arr.map(entries, (entry) => entry.version),
+            Array.map(entries, (entry) => entry.version),
           ),
           (metadata) =>
             Effect.forEach(
@@ -451,7 +452,7 @@ export const fromLeafChain = <I>(
             { concurrency: 1 },
           ),
           (rows): VersionChangesPage => ({
-            rows: Arr.map(rows, ({ ref, snapshot }): VersionChange => ({
+            rows: Array.map(rows, ({ ref, snapshot }): VersionChange => ({
               ...snapshot,
               id: ref.id,
               type: ref.type,

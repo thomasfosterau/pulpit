@@ -50,13 +50,13 @@
  * @since 0.1.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { MAX_SET_VALUES } from "@thomasfosterau/pulpit/Filter";
 
 // ── The seam ──────────────────────────────────────────────────────────
@@ -184,7 +184,7 @@ const isWordPressInteger = (value: number): boolean => Number.isSafeInteger(valu
  * zeros as decimal, so `007` is 7); a number must already be an integer.
  */
 const toWordPressInteger = (wireId: WireId): Option.Option<number> => {
-  const value = P.isNumber(wireId)
+  const value = Predicate.isNumber(wireId)
     ? wireId
     : decimalDigits.test(wireId)
       ? Number(wireId)
@@ -200,11 +200,14 @@ const toWordPressInteger = (wireId: WireId): Option.Option<number> => {
 const firstSharedInteger = (
   encoded: ReadonlyArray<readonly [string, number]>,
 ): Option.Option<string> => {
-  const holders = Arr.reduce(encoded, HashMap.empty<number, string>(), (held, [nodeId, integer]) =>
-    HashMap.has(held, integer) ? held : HashMap.set(held, integer, nodeId),
+  const holders = Array.reduce(
+    encoded,
+    HashMap.empty<number, string>(),
+    (held, [nodeId, integer]) =>
+      HashMap.has(held, integer) ? held : HashMap.set(held, integer, nodeId),
   );
   return Option.map(
-    Arr.findFirst(encoded, ([nodeId, integer]) =>
+    Array.findFirst(encoded, ([nodeId, integer]) =>
       Option.exists(HashMap.get(holders, integer), (holder) => holder !== nodeId),
     ),
     ([nodeId]) => nodeId,
@@ -263,8 +266,8 @@ export const integerIds = <E, R>(
   mode: "integer",
   encode: (nodeIds) =>
     Effect.suspend(() => {
-      const unique = Arr.dedupe(nodeIds);
-      if (!Arr.isReadonlyArrayNonEmpty(unique)) return Effect.succeed([]);
+      const unique = Array.dedupe(nodeIds);
+      if (!Array.isReadonlyArrayNonEmpty(unique)) return Effect.succeed([]);
       return Effect.flatMap(codec.encode(unique), (found) =>
         Effect.flatMap(
           Effect.forEach(
@@ -281,7 +284,7 @@ export const integerIds = <E, R>(
             { concurrency: 1 },
           ),
           (encoded) =>
-            Option.match(firstSharedInteger(Arr.zip(nodeIds, encoded)), {
+            Option.match(firstSharedInteger(Array.zip(nodeIds, encoded)), {
               onNone: () => Effect.succeed(encoded),
               onSome: (nodeId) =>
                 Effect.fail(new UnencodableNodeId({ nodeId, reason: "duplicate-integer" })),
@@ -293,8 +296,8 @@ export const integerIds = <E, R>(
     Effect.suspend(() => {
       if (isPastCap(wireIds)) return Effect.succeed(wireIds.map(() => Option.none<string>()));
       const integers = wireIds.map(toWordPressInteger);
-      const wanted = Arr.dedupe(Arr.getSomes(integers));
-      if (!Arr.isReadonlyArrayNonEmpty(wanted)) {
+      const wanted = Array.dedupe(Array.getSomes(integers));
+      if (!Array.isReadonlyArrayNonEmpty(wanted)) {
         return Effect.succeed(integers.map(() => Option.none<string>()));
       }
       return Effect.map(codec.decode(wanted), (found) =>
@@ -349,16 +352,16 @@ export interface StringIdsOptions {
  * @since 0.1.0
  */
 export const stringIds = (options?: StringIdsOptions): WireIds<string, never, never, never> => {
-  const isNodeId = options?.isNodeId ?? Str.isNonEmpty;
+  const isNodeId = options?.isNodeId ?? String.isNonEmpty;
   return {
     mode: "string",
-    encode: (nodeIds) => Effect.succeed(Arr.copy(nodeIds)),
+    encode: (nodeIds) => Effect.succeed(Array.copy(nodeIds)),
     decode: (wireIds) =>
       Effect.sync(() =>
         isPastCap(wireIds)
           ? wireIds.map(() => Option.none<string>())
           : wireIds.map((wireId) =>
-              P.isString(wireId) && isNodeId(wireId) ? Option.some(wireId) : Option.none(),
+              Predicate.isString(wireId) && isNodeId(wireId) ? Option.some(wireId) : Option.none(),
             ),
       ),
   };

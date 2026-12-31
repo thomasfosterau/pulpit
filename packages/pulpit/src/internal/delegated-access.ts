@@ -33,12 +33,12 @@
  * @internal
  */
 import { Guard, Ladder, OwnedAccess, ReferenceAccess } from "@thomasfosterau/effect-auth";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { Visibility } from "../Content.ts";
 import type { ColumnValue } from "../VersionChain.ts";
 
@@ -89,7 +89,7 @@ const reference = ReferenceAccess.make({ guards, viewPrivate: "private" });
  * @internal
  */
 export const knownViewer = <A extends Account>(viewer: Option.Option<A>): Option.Option<A> =>
-  Option.filter(viewer, (account) => Str.isNonEmpty(account.id));
+  Option.filter(viewer, (account) => String.isNonEmpty(account.id));
 
 /**
  * A viewer seam read through {@link knownViewer}: what each module's
@@ -172,7 +172,7 @@ const decide = <A extends Account, E, R>(
     );
     if (
       allowed ||
-      (Arr.isReadonlyArrayEmpty(followerQuestions) && Arr.isReadonlyArrayEmpty(memberQuestions))
+      (Array.isReadonlyArrayEmpty(followerQuestions) && Array.isReadonlyArrayEmpty(memberQuestions))
     ) {
       return allowed;
     }

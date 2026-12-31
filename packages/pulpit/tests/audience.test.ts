@@ -10,7 +10,7 @@
  * @module tests/audience
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -31,6 +31,7 @@ const GROUP = "g-1";
 const tagOf = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const exit = yield* Effect.exit(effect);
+
     return Exit.isFailure(exit)
       ? Option.map(Exit.findErrorOption(exit), (error) => error._tag)
       : Option.none();
@@ -60,6 +61,7 @@ const world = () =>
     yield* seed(owner.id, "admin", 0);
     yield* seed(groupAdmin.id, "admin", 1);
     yield* seed(member.id, "member", 2);
+
     const as = (who: Viewer) => {
       viewer = who;
       return audience;
@@ -102,14 +104,14 @@ describe("defineAudience — the managing writes", () => {
     }),
   );
 
-  const refusals = Arr.flatMap(
+  const refusals = Array.flatMap(
     [
       ["anonymous", Option.none(), "Unauthorized"],
       ["a member", Option.some(member), "Forbidden"],
       ["a stranger", Option.some(stranger), "Forbidden"],
     ] as const,
     ([name, who, tag]) =>
-      Arr.map(
+      Array.map(
         [
           [
             "addMember",
@@ -420,14 +422,14 @@ describe("defineAudience — invitations", () => {
       }),
   );
 
-  const refusals = Arr.flatMap(
+  const refusals = Array.flatMap(
     [
       ["anonymous", Option.none(), "Unauthorized"],
       ["a member", Option.some(member), "Forbidden"],
       ["a stranger", Option.some(stranger), "Forbidden"],
     ] as const,
     ([name, who, tag]) =>
-      Arr.map(
+      Array.map(
         [
           [
             "invite",

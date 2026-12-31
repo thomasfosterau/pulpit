@@ -32,7 +32,7 @@ import {
 } from "@thomasfosterau/pulpit/Filter";
 import { Compiler, postgres } from "@thomasfosterau/effect-orm/Dialect";
 import { type Expr, Table } from "@thomasfosterau/effect-orm";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
@@ -115,11 +115,11 @@ describe("renderListFilter — the contract table", () => {
       compare("publishedAt", "lt", invalidDate),
       { _tag: "In", field: "score", values: [1, Number.NaN] },
     ] satisfies ReadonlyArray<ListFilter>;
-    expect(Arr.map(unusable, (filter) => text(filter)?.sql)).toEqual(
-      Arr.map(unusable, () => "false"),
+    expect(Array.map(unusable, (filter) => text(filter)?.sql)).toEqual(
+      Array.map(unusable, () => "false"),
     );
-    expect(Arr.map(unusable, (filter) => text({ _tag: "Not", filter })?.sql)).toEqual(
-      Arr.map(unusable, () => "false"),
+    expect(Array.map(unusable, (filter) => text({ _tag: "Not", filter })?.sql)).toEqual(
+      Array.map(unusable, () => "false"),
     );
   });
 
@@ -133,7 +133,7 @@ describe("renderListFilter — the contract table", () => {
     const many: ListFilter = {
       _tag: "In",
       field: "visibility",
-      values: Arr.makeBy(MAX_SET_VALUES + 1, (i) => `v${i}`),
+      values: Array.makeBy(MAX_SET_VALUES + 1, (index) => `v${index}`),
     };
     expect(text(many)?.sql).toBe("false");
     expect(text({ _tag: "Not", filter: many })?.sql).toBe("false");
@@ -214,7 +214,7 @@ describe("renderListFilter — the contract table", () => {
   });
 });
 const order = (orderBy: Parameters<typeof renderListOrder>[0]) =>
-  Arr.map(renderListOrder(orderBy, all, all.id), (term) => {
+  Array.map(renderListOrder(orderBy, all, all.id), (term) => {
     const { sql } = compiled(term.expr);
     const nulls = term.nulls === undefined ? "" : ` NULLS ${term.nulls.toUpperCase()}`;
     return `${sql} ${term.direction}${nulls}`;

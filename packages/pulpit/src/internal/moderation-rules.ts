@@ -6,8 +6,8 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
-import * as Eq from "effect/Equal";
+import * as Array from "effect/Array";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { ChainPatch } from "../VersionChain.ts";
@@ -26,8 +26,8 @@ export const changesAny = (
   before: ChainPatch,
   after: ChainPatch,
 ): boolean =>
-  Arr.some(
+  Array.some(
     columns,
     (column) =>
-      !Eq.equals(Option.fromNullishOr(before[column]), Option.fromNullishOr(after[column])),
+      !Equal.equals(Option.fromNullishOr(before[column]), Option.fromNullishOr(after[column])),
   );

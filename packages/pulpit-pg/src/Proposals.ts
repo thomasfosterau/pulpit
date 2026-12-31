@@ -27,7 +27,7 @@ import {
   type ProposalStore,
 } from "@thomasfosterau/pulpit/Proposals";
 import type { Page } from "@thomasfosterau/pulpit/Filter";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -104,14 +104,14 @@ export const makeProposalTable = (options: {
       decisionNote: Column.text().named("decision_note").nullable(),
       appliedVersion: Column.bigint().named("applied_version").nullable(),
     },
-    (t) => [
+    (target) => [
       Constraint.check(
         `${name}_state`,
-        sql`${t.status} IN ('pending', 'accepted', 'rejected', 'withdrawn')`,
+        sql`${target.status} IN ('pending', 'accepted', 'rejected', 'withdrawn')`,
       ),
       Constraint.foreignKey({
         name: `${name}_applied_version_fk`,
-        columns: [t.targetId, t.appliedVersion],
+        columns: [target.targetId, target.appliedVersion],
         foreignColumns: [
           refOf<string>(options.root.version, "id"),
           refOf<bigint>(options.root.version, "version"),
@@ -290,7 +290,7 @@ export const makeProposalStore = <I>(config: {
       isNodeId(id)
         ? Effect.gen(function* () {
             const rows = yield* (yield* selectWithHead({})).where(eq(table.id, id)).limit(1);
-            return yield* Effect.transposeOption(Option.map(Arr.head(rows), listingOf));
+            return yield* Effect.transposeOption(Option.map(Array.head(rows), listingOf));
           })
         : Effect.succeedNone,
     lock: (id) =>
@@ -305,7 +305,7 @@ export const makeProposalStore = <I>(config: {
               .limit(1)
               .for("update", { of: [table] });
             return yield* Effect.transposeOption(
-              Option.map(Arr.head(rows), (row) =>
+              Option.map(Array.head(rows), (row) =>
                 Effect.map(Effect.orDie(decodeStored(row)), toRow),
               ),
             );
@@ -370,10 +370,11 @@ export const makeProposalStore = <I>(config: {
           ({ pageTotal: _total, ...row }) => listingOf(row),
           { concurrency: 1 },
         );
+
         return {
           rows: listings,
           total: Option.getOrElse(
-            Option.map(Arr.head(rows), (row) => row.pageTotal),
+            Option.map(Array.head(rows), (row) => row.pageTotal),
             () => 0,
           ),
         } satisfies Page<ProposalListing>;

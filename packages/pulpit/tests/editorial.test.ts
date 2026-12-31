@@ -7,12 +7,12 @@
  */
 
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect } from "vite-plus/test";
@@ -61,7 +61,10 @@ const toResource = (row: LeafRow): Resource => {
 };
 
 const project = (resource: Resource): DiscoveryMetadataProjection => ({
-  title: Option.getOrElse(Option.liftPredicate(resource.attributes["title"], P.isString), () => ""),
+  title: Option.getOrElse(
+    Option.liftPredicate(resource.attributes["title"], Predicate.isString),
+    () => "",
+  ),
   summary: Option.none(),
   image: Option.none(),
   schemaType: "Article",
@@ -139,7 +142,7 @@ describe("editorial metadata", () => {
         where: and(eq("status", "finished"), eq("confidence", "low"), eq("importance", "high")),
         orderBy: [],
       });
-      expect(Arr.map(page.rows, (resource) => resource.id)).toEqual(["a"]);
+      expect(Array.map(page.rows, (resource) => resource.id)).toEqual(["a"]);
     }),
   );
 
@@ -185,7 +188,7 @@ describe("editorial metadata", () => {
           }).feed({ limit: 10 });
         }),
       );
-      const item = Arr.head(page.items);
+      const item = Array.head(page.items);
       expect(Option.map(item, (listed) => listed.metadata.editorial)).toEqual(
         Option.some(
           Option.some({

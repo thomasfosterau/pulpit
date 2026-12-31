@@ -10,7 +10,7 @@
 
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
@@ -36,8 +36,9 @@ import { gardeneriaPolicy, member, moderator, NOW, otherMember } from "./fixture
 const tagOf = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const exit = yield* Effect.exit(effect);
+
     return Exit.isFailure(exit)
-      ? Option.map(Exit.findErrorOption(exit), (e) => e._tag)
+      ? Option.map(Exit.findErrorOption(exit), (value) => value._tag)
       : Option.none();
   });
 
@@ -185,7 +186,9 @@ describe("defineReactions", () => {
       expect(HashMap.has(tally, "missing")).toBe(false);
       // The moderate rung reads it.
       const all = yield* as(Option.some(moderator), reactions.tally([hidden]));
-      expect(Option.map(HashMap.get(all, hidden), (t) => t.total)).toEqual(Option.some(1));
+      expect(Option.map(HashMap.get(all, hidden), (target) => target.total)).toEqual(
+        Option.some(1),
+      );
     }),
   );
 
@@ -193,7 +196,7 @@ describe("defineReactions", () => {
     Effect.gen(function* () {
       const { reactions, as } = setup();
       expect(HashMap.size(yield* as(Option.some(member), reactions.tally([])))).toBe(0);
-      const tooMany = Array.from({ length: 1001 }, (_, index) => `n-${index}`);
+      const tooMany = globalThis.Array.from({ length: 1001 }, (_, index) => `n-${index}`);
       expect(HashMap.size(yield* as(Option.some(member), reactions.tally(tooMany)))).toBe(0);
     }),
   );
@@ -219,11 +222,11 @@ describe("defineReactions", () => {
         });
         const mine = yield* as(Option.some(member), reactions.mine({ limit: 10, offset: 0 }));
         expect(
-          Arr.sort(
+          Array.sort(
             mine.map((row) => row.nodeId),
             Order.String,
           ),
-        ).toEqual(Arr.sort([open, owned], Order.String));
+        ).toEqual(Array.sort([open, owned], Order.String));
         const theirs = yield* as(
           Option.some(otherMember),
           reactions.mine({ limit: 10, offset: 0 }),
@@ -236,11 +239,11 @@ describe("defineReactions", () => {
               as(Option.some(member), reactions.mine({ limit: value, offset: value })),
               (nonFinite) => {
                 expect(
-                  Arr.sort(
+                  Array.sort(
                     nonFinite.map((row) => row.nodeId),
                     Order.String,
                   ),
-                ).toEqual(Arr.sort([open, owned], Order.String));
+                ).toEqual(Array.sort([open, owned], Order.String));
               },
             ),
           { concurrency: 1, discard: true },

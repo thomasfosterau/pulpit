@@ -7,12 +7,12 @@
  */
 
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { describe, expect } from "vite-plus/test";
 import type { ContentHash } from "../src/Blobs.ts";
 import { always, eq, never } from "../src/Filter.ts";
@@ -35,7 +35,7 @@ import {
   scopeCheckedBranch,
 } from "../src/testing.ts";
 
-const hash = (c: string): ContentHash => c.repeat(64);
+const hash = (character: string): ContentHash => character.repeat(64);
 const fern = hash("a");
 const beach = hash("b");
 const secretFern = hash("c");
@@ -64,7 +64,7 @@ const setup = (images: ReadonlyArray<ContentHash> = [fern, beach, secretFern, br
     embedImages: (shown: ReadonlyArray<RenditionImage>) =>
       Effect.sync(() => {
         batches.push(shown.length);
-        return Arr.map(shown, ({ bytes }) => place(decoder.decode(bytes)));
+        return Array.map(shown, ({ bytes }) => place(decoder.decode(bytes)));
       }),
     embedQuery: (query: string) => Effect.succeed(place(query)),
   };
@@ -116,11 +116,13 @@ describe("searching", () => {
         rows: () => rows,
         now: NOW,
         score: (row, query) =>
-          P.isString(row["title"]) && row["title"].includes(query) ? Option.some(1) : Option.none(),
+          Predicate.isString(row["title"]) && row["title"].includes(query)
+            ? Option.some(1)
+            : Option.none(),
       });
       const search = hybridSearch({ branches: [text, branch] });
       const hits = yield* search({ query: "fern", ...publicOnly });
-      expect(Arr.map(hits, ({ id, ranks }) => [id, ranks])).toEqual([
+      expect(Array.map(hits, ({ id, ranks }) => [id, ranks])).toEqual([
         ["photo-fern", { image: 1 }],
         ["post", { text: 1 }],
       ]);
@@ -219,7 +221,7 @@ describe("erasure", () => {
         store,
       );
       expect(yield* purge.unreferencedBlobs([fern, beach])).toEqual([fern]);
-      expect(Arr.fromIterable(HashMap.keys(store.stored()))).toEqual([beach]);
+      expect(Array.fromIterable(HashMap.keys(store.stored()))).toEqual([beach]);
     }),
   );
 });

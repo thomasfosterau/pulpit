@@ -5,7 +5,7 @@
  * @module pulpit/internal/run-hooks
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -45,7 +45,7 @@ export const runBeforeLocales = <E, R>(
     (): LocalePatch => event.locales ?? {},
     (locales, hook) =>
       hook.locales === undefined
-        ? Arr.isReadonlyArrayNonEmpty(writtenKeys(locales))
+        ? Array.isReadonlyArrayNonEmpty(writtenKeys(locales))
           ? Effect.fail(
               new WriteRejected({
                 type: event.type,

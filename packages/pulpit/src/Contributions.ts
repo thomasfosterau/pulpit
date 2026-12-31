@@ -34,12 +34,12 @@
  * @since 0.4.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
-import * as Eq from "effect/Equal";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { nowDate } from "./internal/plain-rows.ts";
 import {
@@ -262,19 +262,19 @@ export const covers = (outer: Scope, inner: Scope): boolean =>
       Scope.guards.Passage(inner) &&
       sameField(passage, inner) &&
       passage.block === inner.block &&
-      Eq.equals(passage.selector, inner.selector),
+      Equal.equals(passage.selector, inner.selector),
   });
 
 const isField = Scope.isAnyOf(["Field", "Passage"]);
 type FieldScope = Extract<Scope, { readonly field: string }>;
-const sameField = (a: FieldScope, b: FieldScope): boolean =>
-  a.locale === b.locale && a.field === b.field;
+const sameField = (left: FieldScope, right: FieldScope): boolean =>
+  left.locale === right.locale && left.field === right.field;
 
 /** A field's (or a passage's field's) content in a snapshot. */
 const fieldContent =
   (snapshot: VersionSnapshot) =>
   ({ locale, field }: FieldScope): ChainState =>
-    R.filter(
+    Record.filter(
       locale === undefined ? snapshot.state : (localesOf(snapshot)[locale] ?? {}),
       (_, column) => column === field,
     );
@@ -283,10 +283,13 @@ const fieldContent =
 const contentOf = (scope: Scope, snapshot: VersionSnapshot): ChainState =>
   Scope.match(scope, {
     Node: () => ({
-      ...R.mapKeys(snapshot.state, (column) => `shared:${column}`),
-      ...R.fromEntries(
-        Arr.flatMap(R.toEntries(localesOf(snapshot)), ([locale, state]) =>
-          Arr.map(R.toEntries(state), ([column, value]) => [`${locale}:${column}`, value] as const),
+      ...Record.mapKeys(snapshot.state, (column) => `shared:${column}`),
+      ...Record.fromEntries(
+        Array.flatMap(Record.toEntries(localesOf(snapshot)), ([locale, state]) =>
+          Array.map(
+            Record.toEntries(state),
+            ([column, value]) => [`${locale}:${column}`, value] as const,
+          ),
         ),
       ),
     }),
@@ -295,8 +298,8 @@ const contentOf = (scope: Scope, snapshot: VersionSnapshot): ChainState =>
     Passage: fieldContent(snapshot),
   });
 
-const byVersion = Order.mapInput(Order.BigInt, (c: Contribution) => c.version);
-const byReviewTime = Order.mapInput(Order.Date, (r: ContributionReview) => r.at);
+const byVersion = Order.mapInput(Order.BigInt, (current: Contribution) => current.version);
+const byReviewTime = Order.mapInput(Order.Date, (result: ContributionReview) => result.at);
 
 /**
  * The records that apply at a version, from a node's records and reviews
@@ -315,14 +318,17 @@ export const effectiveAt = <E, R>(
   },
   read: (version: bigint) => Effect.Effect<Option.Option<VersionSnapshot>, E, R>,
 ): Effect.Effect<ReadonlyArray<Effective>, E, R> => {
-  const applicable = Arr.sort(
-    Arr.filter(records.contributions, (c) => c.version <= version.version),
+  const applicable = Array.sort(
+    Array.filter(records.contributions, (contribution) => contribution.version <= version.version),
     byVersion,
   );
-  const current = Arr.filter(
+  const current = Array.filter(
     applicable,
-    (c) =>
-      !Arr.some(applicable, (later) => later.version > c.version && covers(later.scope, c.scope)),
+    (value) =>
+      !Array.some(
+        applicable,
+        (later) => later.version > value.version && covers(later.scope, value.scope),
+      ),
   );
   return Effect.forEach(
     current,
@@ -335,7 +341,7 @@ export const effectiveAt = <E, R>(
           const changed = Option.match(then, {
             onNone: () => true,
             onSome: (snapshot) =>
-              !R.isEmptyRecord(
+              !Record.isEmptyRecord(
                 diffStates(
                   contentOf(contribution.scope, snapshot),
                   contentOf(contribution.scope, version),
@@ -348,9 +354,9 @@ export const effectiveAt = <E, R>(
               review: { state: "revised", by: Option.none(), at: Option.none() },
             };
           }
-          const latest = Arr.last(
-            Arr.sort(
-              Arr.filter(records.reviews, (r) => r.contributionId === contribution.id),
+          const latest = Array.last(
+            Array.sort(
+              Array.filter(records.reviews, (review) => review.contributionId === contribution.id),
               byReviewTime,
             ),
           );
@@ -362,10 +368,10 @@ export const effectiveAt = <E, R>(
                 by: Option.none(),
                 at: Option.none(),
               }),
-              onSome: (r): ReviewState => ({
-                state: r.outcome,
-                by: Option.some(r.by),
-                at: Option.some(r.at),
+              onSome: (result): ReviewState => ({
+                state: result.outcome,
+                by: Option.some(result.by),
+                at: Option.some(result.at),
               }),
             }),
           };
@@ -428,7 +434,7 @@ const fieldVisible =
 const isVisible = (scope: Scope, locale: Option.Option<string>): boolean =>
   Scope.match(scope, {
     Node: () => true,
-    Locale: (l) => Option.isNone(locale) || Option.contains(locale, l.locale),
+    Locale: (node) => Option.isNone(locale) || Option.contains(locale, node.locale),
     Field: fieldVisible(locale),
     Passage: fieldVisible(locale),
   });
@@ -465,13 +471,16 @@ export const disclosure = (
   options: { readonly locale?: string } = {},
 ): Disclosure => {
   const locale = Option.fromUndefinedOr(options.locale);
-  const visible = Arr.filter(records, (r) => isVisible(r.contribution.scope, locale));
-  const whole = Arr.filter(visible, (r) => isWhole(r.contribution.scope, locale));
-  const mode: DisclosureMode = Arr.some(whole, (r) => r.review.state === "unreviewed")
+  const visible = Array.filter(records, (record) => isVisible(record.contribution.scope, locale));
+  const whole = Array.filter(visible, (effective) => isWhole(effective.contribution.scope, locale));
+  const mode: DisclosureMode = Array.some(
+    whole,
+    (effective) => effective.review.state === "unreviewed",
+  )
     ? "machine-generated"
-    : Arr.isReadonlyArrayNonEmpty(whole)
+    : Array.isReadonlyArrayNonEmpty(whole)
       ? "ai-originated"
-      : Arr.isReadonlyArrayNonEmpty(visible)
+      : Array.isReadonlyArrayNonEmpty(visible)
         ? "ai-modified"
         : "none";
   return { mode, digitalSourceType: sourceTypes[mode] };
@@ -491,7 +500,7 @@ const activityTypes: Record<Activity, string> = {
 };
 
 const fieldJson = (scope: FieldScope): Schema.Json =>
-  R.getSomes({
+  Record.getSomes({
     type: Option.some(Scope.guards.Field(scope) ? "field" : "passage"),
     field: Option.some(scope.field),
     locale: Option.fromUndefinedOr(scope.locale),
@@ -525,10 +534,10 @@ export const toJsonLd = (
   return {
     "@context": { prov: "http://www.w3.org/ns/prov#", schema: "https://schema.org/" },
     "@id": iri,
-    "schema:digitalSourceType": Arr.map(Arr.fromOption(rolled.digitalSourceType), (type) => ({
+    "schema:digitalSourceType": Array.map(Array.fromOption(rolled.digitalSourceType), (type) => ({
       "@id": type,
     })),
-    "prov:wasGeneratedBy": Arr.map(records, ({ contribution, review }) => ({
+    "prov:wasGeneratedBy": Array.map(records, ({ contribution, review }) => ({
       "@type": ["prov:Activity", `schema:${activityTypes[contribution.activity]}`],
       "schema:name": contribution.activity,
       "prov:endedAtTime": contribution.at.toISOString(),
@@ -543,7 +552,7 @@ export const toJsonLd = (
         },
         "prov:hadRole": { "@id": `schema:${contribution.role}` },
       },
-      "schema:review": R.getSomes({
+      "schema:review": Record.getSomes({
         "schema:name": Option.some(review.state),
         "schema:author": review.by,
         "schema:dateCreated": Option.map(review.at, (at) => at.toISOString()),
@@ -614,19 +623,21 @@ export const defineContributions = <E, R>(definition: {
         at: input.at ?? (yield* nowDate),
       };
       yield* store.insert(contribution);
+
       return contribution;
     }),
     review: Effect.fn("contributions.review")(function* (input) {
       const review: ContributionReview = { ...input, at: yield* nowDate };
       yield* store.review(review);
+
       return review;
     }),
     at: Effect.fn("contributions.at")(function* (nodeId: string, version: bigint) {
       const snapshot = yield* chain.getVersion(nodeId, version);
       const records = yield* store.forNode(nodeId, version);
-      return yield* effectiveAt(snapshot, records, (v) =>
+      return yield* effectiveAt(snapshot, records, (value) =>
         Effect.catchTag(
-          Effect.asSome(chain.getVersion(nodeId, v)),
+          Effect.asSome(chain.getVersion(nodeId, value)),
           "VersionNotFound",
           () => Effect.succeedNone,
         ),

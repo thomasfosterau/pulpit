@@ -14,7 +14,7 @@
  * @since 0.5.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -48,7 +48,7 @@ const limitOf = (page: { readonly limit: number }) =>
 
 /** The cursor after a page: its last item, or none when the page wasn't full. */
 const nextAfter = <A>(items: ReadonlyArray<A>, limit: number): Option.Option<A> =>
-  items.length < limit ? Option.none() : Arr.last(items);
+  items.length < limit ? Option.none() : Array.last(items);
 
 // ── The pending sweep ─────────────────────────────────────────────────
 
@@ -130,9 +130,10 @@ export const sweepPending = Effect.fn("blobs.sweepPending")(function* <E, R, E2,
       ),
     { concurrency: 1 },
   );
+
   const those = (wanted: "confirmed" | "missing" | "skipped") =>
-    Arr.map(
-      Arr.filter(outcomes, ({ outcome }) => outcome === wanted),
+    Array.map(
+      Array.filter(outcomes, ({ outcome }) => outcome === wanted),
       ({ file }) => file,
     );
   const report: PendingReport = {
@@ -200,6 +201,7 @@ export const checkBytes = <E, R, E2, R2>(
       );
     }
     const bytes = yield* blobs.get(key);
+
     return Option.isNone(bytes)
       ? Option.none<ContentHash>()
       : Option.some(yield* sha256Hex(bytes.value));
@@ -213,8 +215,9 @@ export const checkBytes = <E, R, E2, R2>(
       (contentHash) => Effect.map(storedHash(contentHash), (stored) => ({ contentHash, stored })),
       { concurrency: page.read === true ? 1 : 8 },
     );
+
     const those = (wrong: (entry: (typeof found)[number]) => boolean) =>
-      Arr.map(Arr.filter(found, wrong), ({ contentHash }) => contentHash);
+      Array.map(Array.filter(found, wrong), ({ contentHash }) => contentHash);
     const report: IntegrityReport = {
       checked: hashes.length,
       missing: those(({ stored }) => Option.isNone(stored)),
@@ -258,12 +261,13 @@ export const findUnreferenced = Effect.fn("blobs.findUnreferenced")(function* <E
 ) {
   const limit = limitOf(page);
   const keys = yield* definition.blobs.list("", { after: page.after, limit });
-  const hashes = Arr.dedupe(Arr.getSomes(Arr.map(keys, hashOfKey)));
+  const hashes = Array.dedupe(Array.getSomes(Array.map(keys, hashOfKey)));
   const report: UnreferencedReport = {
-    unreferenced: Arr.isReadonlyArrayNonEmpty(hashes)
+    unreferenced: Array.isReadonlyArrayNonEmpty(hashes)
       ? yield* definition.store.unreferencedBlobs(hashes)
       : [],
     next: nextAfter(keys, limit),
   };
+
   return report;
 });

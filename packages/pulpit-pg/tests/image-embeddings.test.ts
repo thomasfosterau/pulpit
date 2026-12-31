@@ -54,6 +54,7 @@ const rankOf = (columns: Parameters<SearchRank>[0]) =>
       headFor: never,
       limit: 10,
     });
+
     return ranked;
   });
 

@@ -21,7 +21,7 @@ import {
   makeInMemoryOutbox,
   makeInMemoryPreferenceStore,
 } from "@thomasfosterau/pulpit/testing";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -41,8 +41,8 @@ let memoryOutbox = makeInMemoryOutbox<KernelNotificationKind>();
 let memoryInbox = makeInMemoryInbox<KernelNotificationKind>();
 let memoryPreferences = makeInMemoryPreferenceStore();
 
-const node = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const [n1 = "", n2 = ""] = Arr.map([1, 2], node);
+const node = (count: number) => `00000000-0000-4000-8000-${String(count).padStart(12, "0")}`;
+const [n1 = "", n2 = ""] = Array.map([1, 2], node);
 const at = (minute: number) =>
   DateTime.toDate(DateTime.makeUnsafe(`2026-11-01T12:${String(minute).padStart(2, "0")}:00.000Z`));
 
@@ -100,7 +100,7 @@ const enqueueBoth = (batch: ReadonlyArray<NotificationDraft>, stamp: Date) =>
 /** Seed both stores with the three drafts, each at its own minute. */
 const seedEvents = () =>
   Effect.forEach(
-    Arr.map(drafts, (draft, index) => [draft, at(index + 1)] as const),
+    Array.map(drafts, (draft, index) => [draft, at(index + 1)] as const),
     ([draft, stamp]) => enqueueBoth([draft], stamp),
     { concurrency: 1 },
   );
@@ -112,15 +112,15 @@ describe("OutboxStore over PostgreSQL agrees with the in-memory outbox", () => {
       const pending = (limit: number) =>
         Effect.gen(function* () {
           return {
-            sql: Arr.map(yield* run(outboxStore.pending(limit)), comparable),
-            memory: Arr.map(yield* memoryOutbox.pending(limit), comparable),
+            sql: Array.map(yield* run(outboxStore.pending(limit)), comparable),
+            memory: Array.map(yield* memoryOutbox.pending(limit), comparable),
           };
         });
       expect(yield* pending(10)).toEqual({
-        sql: Arr.map(memoryOutbox.events(), comparable),
-        memory: Arr.map(memoryOutbox.events(), comparable),
+        sql: Array.map(memoryOutbox.events(), comparable),
+        memory: Array.map(memoryOutbox.events(), comparable),
       });
-      expect(Arr.map((yield* pending(10)).sql, (event) => event.kind)).toEqual([
+      expect(Array.map((yield* pending(10)).sql, (event) => event.kind)).toEqual([
         "comment.replied",
         "follow.created",
         "mention.created",
@@ -136,20 +136,20 @@ describe("OutboxStore over PostgreSQL agrees with the in-memory outbox", () => {
   it.live("markProcessed stamps the events, idempotently, and pending leaves them out", () =>
     Effect.gen(function* () {
       yield* seedEvents();
-      const ids = Arr.map(yield* run(outboxStore.pending(10)), (event) => event.id);
-      const memoryIds = Arr.map(yield* memoryOutbox.pending(10), (event) => event.id);
+      const ids = Array.map(yield* run(outboxStore.pending(10)), (event) => event.id);
+      const memoryIds = Array.map(yield* memoryOutbox.pending(10), (event) => event.id);
       const [firstId = ""] = ids;
       const [firstMemoryId = ""] = memoryIds;
       yield* run(outboxStore.markProcessed([firstId]));
       yield* memoryOutbox.markProcessed([firstMemoryId]);
       const after = yield* Effect.gen(function* () {
         return {
-          sql: Arr.map(yield* run(outboxStore.pending(10)), comparable),
-          memory: Arr.map(yield* memoryOutbox.pending(10), comparable),
+          sql: Array.map(yield* run(outboxStore.pending(10)), comparable),
+          memory: Array.map(yield* memoryOutbox.pending(10), comparable),
         };
       });
       expect(after.sql).toEqual(after.memory);
-      expect(Arr.map(after.sql, (event) => event.kind)).toEqual([
+      expect(Array.map(after.sql, (event) => event.kind)).toEqual([
         "follow.created",
         "mention.created",
       ]);
@@ -170,7 +170,7 @@ describe("InboxStore over PostgreSQL agrees with the in-memory inbox", () => {
       const events = yield* run(outboxStore.pending(10));
       const memoryEvents = yield* memoryOutbox.pending(10);
       yield* Effect.forEach(
-        Arr.zip(events, memoryEvents),
+        Array.zip(events, memoryEvents),
         ([sqlEvent, memoryEvent]) =>
           Effect.gen(function* () {
             expect(yield* run(inboxStore.add(sqlEvent))).toBe(true);
@@ -204,16 +204,17 @@ describe("InboxStore over PostgreSQL agrees with the in-memory inbox", () => {
           Effect.gen(function* () {
             const sql = yield* run(inboxStore.list(query));
             const memory = yield* memoryInbox.list(query);
+
             return {
-              sql: { rows: Arr.map(sql.rows, comparableEntry), total: sql.total },
-              memory: { rows: Arr.map(memory.rows, comparableEntry), total: memory.total },
+              sql: { rows: Array.map(sql.rows, comparableEntry), total: sql.total },
+              memory: { rows: Array.map(memory.rows, comparableEntry), total: memory.total },
             };
           });
 
         const all = yield* list({ recipientId: "ana", unreadOnly: false, limit: 10, offset: 0 });
         expect(all.sql).toEqual(all.memory);
         expect(all.sql.total).toBe(3);
-        expect(Arr.map(all.sql.rows, (entry) => entry.event.kind)).toEqual([
+        expect(Array.map(all.sql.rows, (entry) => entry.event.kind)).toEqual([
           "comment.replied",
           "mention.created",
           "comment.replied",
@@ -241,14 +242,14 @@ describe("InboxStore over PostgreSQL agrees with the in-memory inbox", () => {
       const memoryEvents = yield* memoryOutbox.pending(10);
       yield* Effect.forEach(events, (event) => run(inboxStore.add(event)), { concurrency: 1 });
       yield* Effect.forEach(memoryEvents, (event) => memoryInbox.add(event), { concurrency: 1 });
-      const ids = Arr.map(events, (event) => event.id);
-      const memoryIds = Arr.map(memoryEvents, (event) => event.id);
-      const anaIds = Arr.map(
-        Arr.filter(events, (event) => event.recipientId === "ana"),
+      const ids = Array.map(events, (event) => event.id);
+      const memoryIds = Array.map(memoryEvents, (event) => event.id);
+      const anaIds = Array.map(
+        Array.filter(events, (event) => event.recipientId === "ana"),
         (event) => event.id,
       );
-      const anaMemoryIds = Arr.map(
-        Arr.filter(memoryEvents, (event) => event.recipientId === "ana"),
+      const anaMemoryIds = Array.map(
+        Array.filter(memoryEvents, (event) => event.recipientId === "ana"),
         (event) => event.id,
       );
       const [, bensId = ""] = ids;
@@ -289,7 +290,7 @@ describe("InboxStore over PostgreSQL agrees with the in-memory inbox", () => {
       const read = yield* run(
         inboxStore.list({ recipientId: "ana", unreadOnly: false, limit: 10, offset: 0 }),
       );
-      expect(Arr.map(read.rows, (entry) => entry.readAt)).toEqual([
+      expect(Array.map(read.rows, (entry) => entry.readAt)).toEqual([
         Option.some(at(3)),
         Option.some(at(3)),
       ]);
@@ -337,14 +338,14 @@ describe("beyond the in-memory fakes", () => {
     Effect.gen(function* () {
       yield* enqueueBoth([repliedDraft], at(1));
       const pending = yield* run(outboxStore.pending(10));
-      const present = yield* Option.match(Arr.head(pending), {
+      const present = yield* Option.match(Array.head(pending), {
         onNone: () => Effect.die("expected a pending event"),
         onSome: (event) => Effect.succeed(event),
       });
       expect(yield* run(inboxStore.add({ ...present, id: "nope" }))).toBe(false);
       expect(yield* run(inboxStore.markRead("ana", ["nope"], at(2)))).toBe(0);
       yield* run(outboxStore.markProcessed(["nope"]));
-      expect(Arr.map(yield* run(outboxStore.pending(1)), comparable)).toEqual([
+      expect(Array.map(yield* run(outboxStore.pending(1)), comparable)).toEqual([
         comparable(present),
       ]);
       yield* run(inboxStore.add(present));

@@ -11,13 +11,13 @@ import { always, eq, locale, type ListFilter } from "@thomasfosterau/pulpit/Filt
 import type { LeafRow, ListOrder } from "@thomasfosterau/pulpit/Subtype";
 import { makeInMemoryLeafStore, makeInMemoryVersionChain } from "@thomasfosterau/pulpit/testing";
 import type { LocaleStates } from "@thomasfosterau/pulpit/VersionChain";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Order from "effect/Order";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { beforeAll, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeLeafStores } from "../../src/LeafStore.ts";
@@ -36,7 +36,8 @@ const memory = makeInMemoryLeafStore(memoryChain, {
   localised: true,
 });
 
-const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const id = (count: number) =>
+  `00000000-0000-4000-8000-${globalThis.String(count).padStart(12, "0")}`;
 
 /** Each note: its shared title, and its locale level (`{}` for none). */
 const notes: ReadonlyArray<readonly [number, string, LocaleStates]> = [
@@ -53,9 +54,9 @@ beforeAll(() =>
       yield* truncate;
       yield* Effect.forEach(
         notes,
-        ([n, title, locales]) => {
+        ([count, title, locales]) => {
           const input = {
-            id: Option.some(id(n)),
+            id: Option.some(id(count)),
             state: { title, body: null, summary: null },
             locales,
             actorId: Option.none(),
@@ -88,8 +89,8 @@ const agreed = (row: LeafRow) => ({
 });
 
 const byIdThenLocale = Order.combine(
-  Order.mapInput(Str.Order, (row: ReturnType<typeof agreed>) => row.id),
-  Order.mapInput(Str.Order, (row: ReturnType<typeof agreed>) => row.locale ?? ""),
+  Order.mapInput(String.Order, (row: ReturnType<typeof agreed>) => row.id),
+  Order.mapInput(String.Order, (row: ReturnType<typeof agreed>) => row.locale ?? ""),
 );
 
 describe("the localised LeafStore agrees with the in-memory one", () => {
@@ -107,9 +108,9 @@ describe("the localised LeafStore agrees with the in-memory one", () => {
       // The two order ties within a node (its locale rows) differently past the
       // closing id, so the rows are compared as a set when no key orders them.
       const rows = (page: { readonly rows: ReadonlyArray<LeafRow> }) =>
-        Arr.isReadonlyArrayNonEmpty(orderBy)
-          ? Arr.map(page.rows, agreed)
-          : Arr.sort(Arr.map(page.rows, agreed), byIdThenLocale);
+        Array.isReadonlyArrayNonEmpty(orderBy)
+          ? Array.map(page.rows, agreed)
+          : Array.sort(Array.map(page.rows, agreed), byIdThenLocale);
       expect({ total: fromSql.total, rows: rows(fromSql) }).toEqual({
         total: fromMemory.total,
         rows: rows(fromMemory),
@@ -130,9 +131,9 @@ describe("the localised LeafStore agrees with the in-memory one", () => {
       const query = { where, orderBy: [], limit: 100, offset: 0, locales };
       const fromSql = yield* run(store.listLocalised(query));
       const fromMemory = yield* memory.listLocalised(query);
-      expect({ total: fromSql.total, rows: Arr.map(fromSql.rows, agreed) }).toEqual({
+      expect({ total: fromSql.total, rows: Array.map(fromSql.rows, agreed) }).toEqual({
         total: fromMemory.total,
-        rows: Arr.map(fromMemory.rows, agreed),
+        rows: Array.map(fromMemory.rows, agreed),
       });
     }),
   );
@@ -159,11 +160,11 @@ describe("the localised LeafStore agrees with the in-memory one", () => {
             const fromSql = yield* run(store.listLocalised(query));
             const fromMemory = yield* memory.listLocalised(query);
             expect({
-              rows: Arr.map(fromSql.rows, agreed),
+              rows: Array.map(fromSql.rows, agreed),
               total: fromSql.total,
               more: fromSql.more,
             }).toEqual({
-              rows: Arr.map(fromMemory.rows, agreed),
+              rows: Array.map(fromMemory.rows, agreed),
               total: fromMemory.total,
               more: fromMemory.more,
             });
@@ -200,7 +201,7 @@ describe("the localised LeafStore agrees with the in-memory one", () => {
           locales: ["fr", "en"],
         }),
       );
-      expect(Arr.map(chosen.rows, (row) => [row.id, row["locale"]])).toEqual([
+      expect(Array.map(chosen.rows, (row) => [row.id, row["locale"]])).toEqual([
         [id(1), "en"],
         [id(2), "fr"],
         [id(4), "en"],
@@ -219,9 +220,9 @@ describe("the localised LeafStore agrees with the in-memory one", () => {
     Effect.gen(function* () {
       const fromSql = yield* run(store.getMany([id(1), id(2), id(3)]));
       expect(
-        Arr.sort(
-          Arr.map(fromSql, (row) => row.id),
-          Str.Order,
+        Array.sort(
+          Array.map(fromSql, (row) => row.id),
+          String.Order,
         ),
       ).toEqual([id(1), id(2), id(3)]);
       expect(Option.map(yield* run(store.get(id(4))), (row) => row["title"])).toEqual(

@@ -5,7 +5,7 @@
  * @internal
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
@@ -63,7 +63,7 @@ const readable = <R>(api: Context<R>, type: PostType, nodeIds: ReadonlyArray<str
   Option.match(api.bound(type), {
     onNone: () => Effect.succeed(HashMap.empty<string, ShownItem>()),
     onSome: (binding) =>
-      Arr.isReadonlyArrayNonEmpty(nodeIds)
+      Array.isReadonlyArrayNonEmpty(nodeIds)
         ? internal(binding.getMany(nodeIds))
         : Effect.succeed(HashMap.empty<string, ShownItem>()),
   });
@@ -77,11 +77,11 @@ const readTerms = <R>(
     Effect.forEach(
       terms,
       ([taxonomy, byItem]) => {
-        const termIds = Arr.dedupe(Arr.flatten(HashMap.toValues(byItem)));
+        const termIds = Array.dedupe(Array.flatten(HashMap.toValues(byItem)));
         return Option.match(Option.fromNullishOr(api.config.taxonomies?.[taxonomy]), {
           onNone: () => Effect.succeed(HashMap.empty<string, ShownTerm>()),
           onSome: (binding) =>
-            Arr.isReadonlyArrayNonEmpty(termIds)
+            Array.isReadonlyArrayNonEmpty(termIds)
               ? internal(binding.getMany(termIds))
               : Effect.succeed(HashMap.empty<string, ShownTerm>()),
         });
@@ -89,7 +89,7 @@ const readTerms = <R>(
       { concurrency: 1 },
     ),
     (maps) =>
-      Arr.reduce(maps, HashMap.empty<string, ShownTerm>(), (all, map) => HashMap.union(all, map)),
+      Array.reduce(maps, HashMap.empty<string, ShownTerm>(), (all, map) => HashMap.union(all, map)),
   );
 
 /** Read everything a set of items points at, each kind in one batch. */
@@ -104,12 +104,12 @@ export const relate = Effect.fnUntraced(function* <R>(
   const media = yield* readable(
     api,
     "attachment",
-    Arr.dedupe(Arr.getSomes(items.map(({ fields }) => fields.featuredMedia))),
+    Array.dedupe(Array.getSomes(items.map(({ fields }) => fields.featuredMedia))),
   );
   const parents = yield* readable(
     api,
     parentType,
-    Arr.dedupe(Arr.getSomes(items.map(({ fields }) => fields.parent))),
+    Array.dedupe(Array.getSomes(items.map(({ fields }) => fields.parent))),
   );
   const terms = yield* Effect.forEach(
     api.taxonomiesOf(type),
@@ -120,8 +120,8 @@ export const relate = Effect.fnUntraced(function* <R>(
       ),
     { concurrency: 1 },
   );
-  const termIds = Arr.dedupe(
-    Arr.flatMap(terms, ([, byItem]) => Arr.flatten(HashMap.toValues(byItem))),
+  const termIds = Array.dedupe(
+    Array.flatMap(terms, ([, byItem]) => Array.flatten(HashMap.toValues(byItem))),
   );
   const termItems = embed("wp:term")
     ? yield* readTerms(
@@ -131,25 +131,25 @@ export const relate = Effect.fnUntraced(function* <R>(
     : HashMap.empty<string, ShownTerm>();
   const embeddedMedia = embed("wp:featuredmedia") ? HashMap.toValues(media) : [];
   const embeddedParents = embed("up") ? HashMap.toValues(parents) : [];
-  const nodeIds = Arr.dedupe([
+  const nodeIds = Array.dedupe([
     ...items.map(({ fields }) => fields.id),
     ...HashMap.keys(media),
     ...HashMap.keys(parents),
     ...termIds,
   ]);
-  const encoded = Arr.isReadonlyArrayNonEmpty(nodeIds)
+  const encoded = Array.isReadonlyArrayNonEmpty(nodeIds)
     ? yield* internal(api.ids.encode(nodeIds))
     : [];
-  const authorIds = Arr.dedupe(
-    Arr.getSomes(
+  const authorIds = Array.dedupe(
+    Array.getSomes(
       [...items, ...embeddedMedia, ...embeddedParents].map(({ fields }) => fields.author),
     ),
   );
-  const authorEncoded = Arr.isReadonlyArrayNonEmpty(authorIds)
+  const authorEncoded = Array.isReadonlyArrayNonEmpty(authorIds)
     ? yield* internal(api.authors.ids.encode(authorIds))
     : [];
   const profiles =
-    embed("author") && Arr.isReadonlyArrayNonEmpty(authorIds)
+    embed("author") && Array.isReadonlyArrayNonEmpty(authorIds)
       ? yield* internal(api.authors.getMany(authorIds))
       : HashMap.empty<string, Author>();
   const toRender: ReadonlyArray<readonly [PostType, ShownItem]> = [
@@ -157,23 +157,24 @@ export const relate = Effect.fnUntraced(function* <R>(
     ...embeddedMedia.map((item): readonly [PostType, ShownItem] => ["attachment", item]),
     ...embeddedParents.map((item): readonly [PostType, ShownItem] => [parentType, item]),
   ];
-  const requests = Arr.flatMap(toRender, ([itemType, item]) =>
+  const requests = Array.flatMap(toRender, ([itemType, item]) =>
     renderRequests(itemType, item).map((request) => [item.fields.id, request] as const),
   );
-  const html = Arr.isReadonlyArrayNonEmpty(requests)
+  const html = Array.isReadonlyArrayNonEmpty(requests)
     ? yield* internal(api.config.render(requests.map(([, request]) => request)))
     : [];
-  const tags = Arr.dedupe([
+
+  const tags = Array.dedupe([
     ...boundNodeTags(
       api.bound(type),
-      Arr.map(items, (item) => item.fields.id),
+      Array.map(items, (item) => item.fields.id),
     ),
     ...boundNodeTags(api.bound("attachment"), [...HashMap.keys(media)]),
     ...boundNodeTags(api.bound(parentType), [...HashMap.keys(parents)]),
-    ...Arr.flatMap(terms, ([taxonomy, byItem]) =>
+    ...Array.flatMap(terms, ([taxonomy, byItem]) =>
       boundNodeTags(
         Option.fromNullishOr(api.config.taxonomies?.[taxonomy]),
-        Arr.dedupe(Arr.flatten(HashMap.toValues(byItem))),
+        Array.dedupe(Array.flatten(HashMap.toValues(byItem))),
       ),
     ),
   ]);
@@ -181,11 +182,11 @@ export const relate = Effect.fnUntraced(function* <R>(
     tags,
     media,
     parents,
-    wire: HashMap.fromIterable(Arr.zip(nodeIds, encoded)),
-    authorWire: HashMap.fromIterable(Arr.zip(authorIds, authorEncoded)),
+    wire: HashMap.fromIterable(Array.zip(nodeIds, encoded)),
+    authorWire: HashMap.fromIterable(Array.zip(authorIds, authorEncoded)),
     profiles,
     rendered: HashMap.fromIterable(
-      Arr.zip(
+      Array.zip(
         requests.map(([id, request]) => renderKey(id, request.field)),
         html,
       ),
@@ -204,8 +205,8 @@ export const publicly = (
   embed: (rel: string) => boolean,
 ) =>
   Option.isNone(viewer) &&
-  Arr.every(items, (item) => item.serveable) &&
+  Array.every(items, (item) => item.serveable) &&
   (!embed("wp:featuredmedia") ||
-    Arr.every(HashMap.toValues(related.media), (item) => item.serveable)) &&
-  (!embed("up") || Arr.every(HashMap.toValues(related.parents), (item) => item.serveable)) &&
-  (!embed("wp:term") || Arr.every(HashMap.toValues(related.termItems), (term) => term.serveable));
+    Array.every(HashMap.toValues(related.media), (item) => item.serveable)) &&
+  (!embed("up") || Array.every(HashMap.toValues(related.parents), (item) => item.serveable)) &&
+  (!embed("wp:term") || Array.every(HashMap.toValues(related.termItems), (term) => term.serveable));

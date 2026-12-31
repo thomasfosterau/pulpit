@@ -34,7 +34,7 @@ import {
   makeInMemoryVersionChain,
 } from "@thomasfosterau/pulpit/testing";
 import * as Table from "@thomasfosterau/effect-orm/Table";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -42,7 +42,7 @@ import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { beforeEach, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeEdgeStore } from "../../src/Edges.ts";
@@ -100,7 +100,8 @@ const resetMemory = () => {
   });
 };
 
-const node = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const node = (count: number) =>
+  `00000000-0000-4000-8000-${globalThis.String(count).padStart(12, "0")}`;
 const instant = (iso: string) => DateTime.toDate(DateTime.makeUnsafe(iso));
 const EARLY = instant("2020-01-01T00:00:00.000Z");
 const LATE = instant("2024-01-01T00:00:00.000Z");
@@ -157,20 +158,20 @@ beforeEach(() =>
           [4, "u-3"],
           [5, "u-2"],
         ] as const,
-        ([n, owner]) =>
+        ([count, owner]) =>
           Effect.gen(function* () {
             const create = {
-              id: Option.some(node(n)),
+              id: Option.some(node(count)),
               state: postState,
               actorId: Option.some(owner),
             };
             yield* chains.posts.create(create);
             yield* memoryChain.create(create);
-            yield* stores.posts.stampOwner(node(n), owner);
-            yield* memoryPosts.stampOwner(node(n), owner);
-            if (n === 5) {
-              yield* chains.posts.delete(node(n), Option.some(owner));
-              yield* memoryChain.delete(node(n), Option.some(owner));
+            yield* stores.posts.stampOwner(node(count), owner);
+            yield* memoryPosts.stampOwner(node(count), owner);
+            if (count === 5) {
+              yield* chains.posts.delete(node(count), Option.some(owner));
+              yield* memoryChain.delete(node(count), Option.some(owner));
             }
           }),
         { concurrency: 1 },
@@ -216,7 +217,7 @@ const filters: ReadonlyArray<readonly [string, ListFilter]> = [
   ["a conjunction", and(eq("subject.ownerId", "u-1"), eq("role", "cites"))],
 ];
 const ids = (page: { readonly rows: ReadonlyArray<{ readonly id: string }> }) =>
-  Arr.map(page.rows, (row) => row.id);
+  Array.map(page.rows, (row) => row.id);
 
 describe("EdgeStore over PostgreSQL agrees with the in-memory store", () => {
   it.live.each(filters)("list, in order with the window total: %s", ([_name, where]) =>
@@ -224,9 +225,9 @@ describe("EdgeStore over PostgreSQL agrees with the in-memory store", () => {
       const query = { where, limit: 100, offset: 0 };
       const fromSql = yield* run(store.list(query));
       const fromMemory = yield* memory.list(query);
-      expect({ total: fromSql.total, rows: Arr.map(fromSql.rows, columnsOf) }).toEqual({
+      expect({ total: fromSql.total, rows: Array.map(fromSql.rows, columnsOf) }).toEqual({
         total: fromMemory.total,
-        rows: Arr.map(fromMemory.rows, columnsOf),
+        rows: Array.map(fromMemory.rows, columnsOf),
       });
     }),
   );
@@ -235,8 +236,10 @@ describe("EdgeStore over PostgreSQL agrees with the in-memory store", () => {
     Effect.gen(function* () {
       const page = yield* run(store.list({ where: always, limit: 2, offset: 1 }));
       expect(page.total).toBe(7);
-      expect(Arr.map(page.rows, columnsOf)).toEqual(
-        Arr.map(edges.slice(1, 3), (values) => columnsOf({ id: "", createdAt: EARLY, ...values })),
+      expect(Array.map(page.rows, columnsOf)).toEqual(
+        Array.map(edges.slice(1, 3), (values) =>
+          columnsOf({ id: "", createdAt: EARLY, ...values }),
+        ),
       );
       expect(yield* run(store.list({ where: always, limit: 5, offset: 50 }))).toEqual({
         rows: [],
@@ -251,11 +254,11 @@ describe("EdgeStore over PostgreSQL agrees with the in-memory store", () => {
       const fromSql = yield* run(store.list(query));
       const fromMemory = yield* memory.list(query);
       expect({
-        rows: Arr.map(fromSql.rows, columnsOf),
+        rows: Array.map(fromSql.rows, columnsOf),
         total: fromSql.total,
         more: fromSql.more,
       }).toEqual({
-        rows: Arr.map(fromMemory.rows, columnsOf),
+        rows: Array.map(fromMemory.rows, columnsOf),
         total: fromMemory.total,
         more: fromMemory.more,
       });
@@ -270,9 +273,9 @@ describe("EdgeStore over PostgreSQL agrees with the in-memory store", () => {
   it.live.each(filters)("countAt at each node: %s", (filter) =>
     Effect.gen(function* () {
       const [, where] = filter;
-      const nodes = Arr.map([1, 2, 3, 4], node);
+      const nodes = Array.map([1, 2, 3, 4], node);
       const count = (column: string, nodeId: string) => ({ column, nodeId, where });
-      const queries = Arr.flatMap(nodes, (id) => [count("subjectId", id), count("objectId", id)]);
+      const queries = Array.flatMap(nodes, (id) => [count("subjectId", id), count("objectId", id)]);
       expect(yield* run(Effect.forEach(queries, store.countAt, { concurrency: 1 }))).toEqual(
         yield* Effect.forEach(queries, memory.countAt, { concurrency: 1 }),
       );
@@ -281,12 +284,12 @@ describe("EdgeStore over PostgreSQL agrees with the in-memory store", () => {
 
   it.live.each(filters)("countBy, one grouped read: %s", ([_name, where]) =>
     Effect.gen(function* () {
-      const query = { column: "subjectId", ids: Arr.map([1, 2, 3, 4, 9], node), where };
+      const query = { column: "subjectId", ids: Array.map([1, 2, 3, 4, 9], node), where };
       const fromSql = yield* run(store.countBy(query));
       const fromMemory = yield* memory.countBy(query);
-      const byNode = Order.mapInput(Str.Order, ([id]: readonly [string, number]) => id);
-      expect(Arr.sort(HashMap.toEntries(fromSql), byNode)).toEqual(
-        Arr.sort(HashMap.toEntries(fromMemory), byNode),
+      const byNode = Order.mapInput(String.Order, ([id]: readonly [string, number]) => id);
+      expect(Array.sort(HashMap.toEntries(fromSql), byNode)).toEqual(
+        Array.sort(HashMap.toEntries(fromMemory), byNode),
       );
     }),
   );
@@ -316,7 +319,7 @@ describe("EdgeStore over PostgreSQL agrees with the in-memory store", () => {
           (filter) => memoryPosts.list({ ...page, where: filter }),
           { concurrency: 1 },
         );
-        expect(Arr.map(sqlPages, ids)).toEqual(Arr.map(memoryPages, ids));
+        expect(Array.map(sqlPages, ids)).toEqual(Array.map(memoryPages, ids));
       }),
   );
 });
@@ -357,6 +360,7 @@ describe("the unique key, delete and closeValidity", () => {
             yield* store.closeValidity(id, "nope", CLOSE),
           ];
           const deleted = [yield* store.delete(id), yield* store.delete(id)];
+
           return { closed, after, refused, deleted, gone: yield* store.get(id) };
         }),
       );
@@ -391,6 +395,7 @@ describe.runIf(isServer)("countAt locks the node FOR NO KEY UPDATE", () => {
       const outcome = yield* run(
         Effect.gen(function* () {
           yield* store.countAt({ column: "subjectId", nodeId: node(4), where: always });
+
           return {
             lock: yield* elsewhere(lockAgain()),
             insert: yield* elsewhere(store.insert(edge(node(4), node(2), "cites"))),

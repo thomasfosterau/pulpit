@@ -10,7 +10,7 @@
 
 import type { CollectionEntry } from "@thomasfosterau/pulpit/Collections";
 import { makeInMemoryCollectionStore } from "@thomasfosterau/pulpit/testing";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { beforeEach, it } from "@effect/vitest";
@@ -26,8 +26,8 @@ const chains = makeVersionChains({ tree, tables, client: Db });
 const store = makeCollectionStore({ table: collection, client: Db });
 let memory = makeInMemoryCollectionStore();
 
-const node = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const [listA = "", listB = "", m1 = "", m2 = "", m3 = "", m4 = "", m5 = ""] = Arr.map(
+const node = (count: number) => `00000000-0000-4000-8000-${String(count).padStart(12, "0")}`;
+const [listA = "", listB = "", m1 = "", m2 = "", m3 = "", m4 = "", m5 = ""] = Array.map(
   [1, 2, 3, 4, 5, 6, 7],
   node,
 );
@@ -39,10 +39,10 @@ beforeEach(() =>
       yield* truncate;
       yield* Effect.forEach(
         [1, 2, 3, 4, 5, 6, 7],
-        (n) =>
+        (count) =>
           chains.links.create({
-            id: Option.some(node(n)),
-            state: { title: `link ${String(n)}`, href: null },
+            id: Option.some(node(count)),
+            state: { title: `link ${String(count)}`, href: null },
             actorId: Option.none(),
           }),
         { concurrency: 1 },
@@ -52,7 +52,7 @@ beforeEach(() =>
 );
 
 const order = (...members: ReadonlyArray<string>): ReadonlyArray<CollectionEntry> =>
-  Arr.map(members, (memberId, position) => ({ memberId, position, data: Option.none() }));
+  Array.map(members, (memberId, position) => ({ memberId, position, data: Option.none() }));
 
 const replaceBoth = (parentId: string, entries: ReadonlyArray<CollectionEntry>) =>
   Effect.gen(function* () {
@@ -117,10 +117,10 @@ describe("CollectionStore over PostgreSQL agrees with the in-memory store", () =
     Effect.gen(function* () {
       yield* replaceBoth(listB, order(m3, m5));
       yield* replaceBoth(listA, order(m5, m3));
-      const [a, b] = [yield* entriesBoth(listA, 10), yield* entriesBoth(listB, 10)];
-      expect(a.sql).toEqual(a.memory);
-      expect(b.sql).toEqual(b.memory);
-      expect(b.sql).toEqual(order(m3, m5));
+      const [first, second] = [yield* entriesBoth(listA, 10), yield* entriesBoth(listB, 10)];
+      expect(first.sql).toEqual(first.memory);
+      expect(second.sql).toEqual(second.memory);
+      expect(second.sql).toEqual(order(m3, m5));
     }),
   );
 });

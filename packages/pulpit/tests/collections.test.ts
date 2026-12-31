@@ -33,8 +33,9 @@ import { gardeneriaPolicy, member, NOW, otherMember } from "./fixtures.ts";
 const tagOf = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const exit = yield* Effect.exit(effect);
+
     return Exit.isFailure(exit)
-      ? Option.map(Exit.findErrorOption(exit), (e) => e._tag)
+      ? Option.map(Exit.findErrorOption(exit), (value) => value._tag)
       : Option.none();
   });
 
@@ -92,21 +93,21 @@ describe("defineCollection — mutable order (the default)", () => {
     Effect.gen(function* () {
       const { lists, items, collection, as, create, order } = setup();
       const list = yield* create(lists.ops, "public");
-      const [a, b, c] = yield* Effect.all(
+      const [left, right, character] = yield* Effect.all(
         [create(items.ops, "public"), create(items.ops, "public"), create(items.ops, "public")],
         { concurrency: "unbounded" },
       );
       const me = Option.some(member);
-      yield* as(me, collection.append(list, a ?? ""));
-      yield* as(me, collection.append(list, b ?? ""));
-      yield* as(me, collection.append(list, c ?? ""));
-      expect(yield* order(list)).toEqual([a, b, c]);
-      yield* as(me, collection.move(list, c ?? "", 0));
-      expect(yield* order(list)).toEqual([c, a, b]);
-      yield* as(me, collection.move(list, c ?? "", 99));
-      expect(yield* order(list)).toEqual([a, b, c]);
-      yield* as(me, collection.remove(list, b ?? ""));
-      expect(yield* order(list)).toEqual([a, c]);
+      yield* as(me, collection.append(list, left ?? ""));
+      yield* as(me, collection.append(list, right ?? ""));
+      yield* as(me, collection.append(list, character ?? ""));
+      expect(yield* order(list)).toEqual([left, right, character]);
+      yield* as(me, collection.move(list, character ?? "", 0));
+      expect(yield* order(list)).toEqual([character, left, right]);
+      yield* as(me, collection.move(list, character ?? "", 99));
+      expect(yield* order(list)).toEqual([left, right, character]);
+      yield* as(me, collection.remove(list, right ?? ""));
+      expect(yield* order(list)).toEqual([left, character]);
       // The parent's chain never moved: the order lives beside it.
       expect(lists.chain.rows().filter((row) => row.id === list)).toHaveLength(1);
     }),
@@ -116,10 +117,10 @@ describe("defineCollection — mutable order (the default)", () => {
     Effect.gen(function* () {
       const { lists, items, collection, as, create } = setup();
       const list = yield* create(lists.ops, "public");
-      const a = yield* create(items.ops, "public");
+      const createText = yield* create(items.ops, "public");
       const me = Option.some(member);
-      yield* as(me, collection.append(list, a));
-      expect(yield* tagOf(as(me, collection.append(list, a)))).toEqual(
+      yield* as(me, collection.append(list, createText));
+      expect(yield* tagOf(as(me, collection.append(list, createText)))).toEqual(
         Option.some("AlreadyMember"),
       );
       expect(yield* tagOf(as(me, collection.move(list, "nope", 0)))).toEqual(
@@ -173,11 +174,11 @@ describe("defineCollection — mutable order (the default)", () => {
     Effect.gen(function* () {
       const { lists, items, collection, as, create } = setup();
       const list = yield* create(lists.ops, "public");
-      const a = yield* create(items.ops, "public");
-      expect(yield* tagOf(as(Option.some(otherMember), collection.append(list, a)))).toEqual(
-        Option.some("Forbidden"),
-      );
-      expect(yield* tagOf(as(Option.none(), collection.append(list, a)))).toEqual(
+      const createText = yield* create(items.ops, "public");
+      expect(
+        yield* tagOf(as(Option.some(otherMember), collection.append(list, createText))),
+      ).toEqual(Option.some("Forbidden"));
+      expect(yield* tagOf(as(Option.none(), collection.append(list, createText)))).toEqual(
         Option.some("Unauthorized"),
       );
     }),
@@ -235,7 +236,7 @@ describe("defineCollection — mutable order (the default)", () => {
     Effect.gen(function* () {
       const { lists, items, store, collection, as, create } = setup();
       const list = yield* create(lists.ops, "public");
-      const a = yield* create(items.ops, "public");
+      const createText = yield* create(items.ops, "public");
       yield* store.replace(
         list,
         Array.from({ length: MAX_COLLECTION_SIZE }, (_, position) => ({
@@ -244,7 +245,7 @@ describe("defineCollection — mutable order (the default)", () => {
           data: Option.none(),
         })),
       );
-      expect(yield* tagOf(as(Option.some(member), collection.append(list, a)))).toEqual(
+      expect(yield* tagOf(as(Option.some(member), collection.append(list, createText)))).toEqual(
         Option.some("CollectionFull"),
       );
     }),
@@ -256,20 +257,20 @@ describe("defineCollection — order versioned with the parent", () => {
     Effect.gen(function* () {
       const { lists, items, collection, as, create, order } = setup(true);
       const list = yield* create(lists.ops, "public");
-      const a = yield* create(items.ops, "public");
-      const b = yield* create(items.ops, "public");
+      const firstCreateText = yield* create(items.ops, "public");
+      const secondCreateText = yield* create(items.ops, "public");
       const me = Option.some(member);
-      yield* as(me, collection.append(list, a));
-      yield* as(me, collection.append(list, b));
-      yield* as(me, collection.move(list, b, 0));
+      yield* as(me, collection.append(list, firstCreateText));
+      yield* as(me, collection.append(list, secondCreateText));
+      yield* as(me, collection.move(list, secondCreateText, 0));
       const versions = lists.chain.rows().filter((row) => row.id === list);
       expect(versions.map((row) => row.version)).toEqual([0n, 1n, 2n, 3n]);
-      expect(yield* order(list)).toEqual([b, a]);
+      expect(yield* order(list)).toEqual([secondCreateText, firstCreateText]);
       // Restore the version recording [a, b], then resync the store from it.
       yield* as(me, lists.ops.restoreVersion(list, 2n));
-      expect(yield* order(list)).toEqual([b, a]);
+      expect(yield* order(list)).toEqual([secondCreateText, firstCreateText]);
       yield* as(me, collection.resync(list));
-      expect(yield* order(list)).toEqual([a, b]);
+      expect(yield* order(list)).toEqual([firstCreateText, secondCreateText]);
     }),
   );
 
@@ -280,23 +281,26 @@ describe("defineCollection — order versioned with the parent", () => {
         const { lists, items, collection, as, create } = setup(true);
         const me = Option.some(member);
         const list = yield* create(lists.ops, "public");
-        const a = yield* create(items.ops, "public");
-        const b = yield* create(items.ops, "public");
-        yield* as(me, collection.append(list, a));
-        yield* as(me, collection.append(list, b));
-        yield* as(me, collection.setData(list, a, Option.some({ rotate: 90 })));
+        const firstCreateText = yield* create(items.ops, "public");
+        const secondCreateText = yield* create(items.ops, "public");
+        yield* as(me, collection.append(list, firstCreateText));
+        yield* as(me, collection.append(list, secondCreateText));
+        yield* as(me, collection.setData(list, firstCreateText, Option.some({ rotate: 90 })));
         // Moving the member keeps its data, and clearing it is one more version.
-        yield* as(me, collection.move(list, a, 1));
+        yield* as(me, collection.move(list, firstCreateText, 1));
         const kept = lists.chain.rows().findLast((row) => row.id === list);
-        expect(kept?.state["memberOrder"]).toEqual([b, { id: a, data: { rotate: 90 } }]);
-        yield* as(me, collection.setData(list, a, Option.none()));
-        expect(yield* as(me, collection.dataOf(list, a))).toEqual(Option.none());
+        expect(kept?.state["memberOrder"]).toEqual([
+          secondCreateText,
+          { id: firstCreateText, data: { rotate: 90 } },
+        ]);
+        yield* as(me, collection.setData(list, firstCreateText, Option.none()));
+        expect(yield* as(me, collection.dataOf(list, firstCreateText))).toEqual(Option.none());
         yield* as(me, lists.ops.restoreVersion(list, kept?.version ?? 0n));
         yield* as(me, collection.resync(list));
         const { rows } = yield* as(me, collection.list(list, { limit: 10, offset: 0 }));
         expect(rows.map(({ memberId, data }) => [memberId, data])).toEqual([
-          [b, Option.none()],
-          [a, Option.some({ rotate: 90 })],
+          [secondCreateText, Option.none()],
+          [firstCreateText, Option.some({ rotate: 90 })],
         ]);
       }),
   );
@@ -306,7 +310,7 @@ describe("defineCollection — order versioned with the parent", () => {
       const { lists, items, store, collection, as, create } = setup(true);
       const me = Option.some(member);
       const list = yield* create(lists.ops, "public");
-      const a = yield* create(items.ops, "public");
+      const createText = yield* create(items.ops, "public");
       // Another account's private item, which the list's owner can't read.
       const secret = yield* Effect.map(
         as(
@@ -316,13 +320,13 @@ describe("defineCollection — order versioned with the parent", () => {
         ({ id }) => id,
       );
       // Planted through the parent's own generic update of the order column.
-      yield* as(me, lists.ops.update({ id: list, patch: { memberOrder: [a, secret] } }));
+      yield* as(me, lists.ops.update({ id: list, patch: { memberOrder: [createText, secret] } }));
       yield* as(me, collection.resync(list));
       expect(
         Option.map(HashMap.get(store.rows(), list), (entries) =>
           entries.map((entry) => entry.memberId),
         ),
-      ).toEqual(Option.some([a]));
+      ).toEqual(Option.some([createText]));
     }),
   );
 
@@ -356,10 +360,10 @@ describe("defineCollection — order versioned with the parent", () => {
         ).toEqual(Option.some("Forbidden"));
         const mutable = setup();
         const other = yield* mutable.create(mutable.lists.ops, "public");
-        const a = yield* mutable.create(mutable.items.ops, "public");
-        yield* mutable.as(Option.some(member), mutable.collection.append(other, a));
+        const createText = yield* mutable.create(mutable.items.ops, "public");
+        yield* mutable.as(Option.some(member), mutable.collection.append(other, createText));
         yield* mutable.as(Option.some(member), mutable.collection.resync(other));
-        expect(yield* mutable.order(other)).toEqual([a]);
+        expect(yield* mutable.order(other)).toEqual([createText]);
       }),
   );
 });

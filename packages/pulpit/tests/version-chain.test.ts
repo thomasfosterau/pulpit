@@ -9,16 +9,16 @@
 
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Eq from "effect/Equal";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Match from "effect/Match";
 import { identity } from "effect/Function";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import {
   applyPatch,
@@ -101,7 +101,9 @@ describe("diffStates — the field-level change set", () => {
   it("equal states diff to the empty set, and unchanged columns are omitted", () => {
     expect(diffStates(initial, { ...initial })).toStrictEqual({});
     expect(diffStates({}, {})).toStrictEqual({});
-    expect(R.keys(diffStates(initial, { ...initial, title: "Second" }))).toStrictEqual(["title"]);
+    expect(Record.keys(diffStates(initial, { ...initial, title: "Second" }))).toStrictEqual([
+      "title",
+    ]);
   });
 
   it("is directed: swapping the sides swaps added / removed and before / after", () => {
@@ -167,6 +169,7 @@ const created = () =>
     yield* context.run(
       context.chain.create({ id: Option.some(ID), state: initial, actorId: ACTOR }),
     );
+
     return context;
   });
 
@@ -522,6 +525,7 @@ describe("beforeAppend — the kernel's hook layer over the port", () => {
                   actorId: ACTOR,
                 });
               }
+
               return event.patch;
             }),
         });
@@ -567,7 +571,7 @@ describe("beforeAppend — the kernel's hook layer over the port", () => {
         expect(
           Exit.isFailure(missing) &&
             Option.map(Exit.findErrorOption(missing), (error) =>
-              P.isString(error) ? error : error._tag,
+              Predicate.isString(error) ? error : error._tag,
             ),
         ).toEqual(Option.some("NodeNotFound"));
         yield* chain.create({ id: Option.some(ID), state: {}, actorId: ACTOR });
@@ -633,7 +637,7 @@ const Writes = Schema.Array(Write).check(Schema.isMaxLength(10));
 
 /** `diff` read the other way: `added` ↔ `removed`, `before` ↔ `after`. */
 const flipped = (diff: StateDiff): StateDiff =>
-  R.map(diff, (change) =>
+  Record.map(diff, (change) =>
     Match.valueTags(change, {
       added: ({ after }): AttributeChange => ({ _tag: "removed", before: after }),
       removed: ({ before }): AttributeChange => ({ _tag: "added", after: before }),
@@ -647,7 +651,7 @@ const flipped = (diff: StateDiff): StateDiff =>
 
 /** What the chain should hold: each version's state, oldest first, and whether the head is a tombstone. */
 interface Model {
-  readonly states: Arr.NonEmptyReadonlyArray<ChainState>;
+  readonly states: Array.NonEmptyReadonlyArray<ChainState>;
   readonly deleted: boolean;
 }
 const headOf = (model: Model) => BigInt(model.states.length - 1);
@@ -655,7 +659,7 @@ const headOf = (model: Model) => BigInt(model.states.length - 1);
 /** `model` after a write that must land at its head + 1 with `state`. */
 const appended = (model: Model, version: bigint, state: ChainState, deleted: boolean): Model => {
   expect(version).toBe(headOf(model) + 1n);
-  return { states: Arr.append(model.states, state), deleted };
+  return { states: Array.append(model.states, state), deleted };
 };
 
 /** Run one generated write against `chain` and check it against `model`; the model after it. */
@@ -667,7 +671,7 @@ type ChainError =
 const step =
   (chain: Chain) =>
   (model: Model, write: typeof Write.Type): Effect.Effect<Model, ChainError> => {
-    const current = Arr.lastNonEmpty(model.states);
+    const current = Array.lastNonEmpty(model.states);
     return Match.valueTags(write, {
       // Only `restore` / `restoreVersion` write over a tombstone (`VERSION-CHAIN-006`).
       update: ({ patch }) =>
@@ -693,10 +697,11 @@ const step =
         }),
       restoreVersion: ({ pick }) =>
         Effect.gen(function* () {
-          const k = BigInt(pick) % (headOf(model) + 1n);
-          const { version } = yield* chain.restoreVersion(ID, k, ACTOR);
-          const original = yield* chain.getVersion(ID, k);
+          const remainder = BigInt(pick) % (headOf(model) + 1n);
+          const { version } = yield* chain.restoreVersion(ID, remainder, ACTOR);
+          const original = yield* chain.getVersion(ID, remainder);
           const restored = yield* chain.getVersion(ID, version);
+
           expect(diffStates(original.state, restored.state)).toStrictEqual({});
           return appended(model, version, original.state, false);
         }),
@@ -710,7 +715,7 @@ describe("the version-chain laws, by property", () => {
     ({ from, patch }) => {
       // A patch apart over a small domain, so equal pairs are generated too.
       const to = applyPatch(from, patch);
-      expect(R.isEmptyRecord(diffStates(from, to))).toBe(Eq.equals(from, to));
+      expect(Record.isEmptyRecord(diffStates(from, to))).toBe(Equal.equals(from, to));
       expect(diffStates(from, structuredClone(from))).toStrictEqual({});
     },
   );
@@ -733,11 +738,11 @@ describe("the version-chain laws, by property", () => {
         const start: Model = { states: [origin], deleted: false };
         const model = yield* Effect.reduce(writes, () => start, step(chain));
         const history = yield* chain.history(ID);
-        expect(Arr.map(history, (entry) => entry.version)).toStrictEqual(
-          Arr.map(model.states, (_, index) => BigInt(index)),
+        expect(Array.map(history, (entry) => entry.version)).toStrictEqual(
+          Array.map(model.states, (_, index) => BigInt(index)),
         );
         expect(
-          Arr.last(history).pipe(Option.map((entry) => entry.action === "delete")),
+          Array.last(history).pipe(Option.map((entry) => entry.action === "delete")),
         ).toStrictEqual(Option.some(model.deleted));
         yield* Effect.forEach(
           model.states,
@@ -790,7 +795,8 @@ const failures = (broken: (chain: InMemoryVersionChain) => Partial<VersionChain<
       },
     );
     const exits = yield* Effect.forEach(cases, Effect.exit, { concurrency: 1 });
-    const messages = Arr.map(Arr.getSomes(Arr.map(exits, Exit.findErrorOption)), String);
+
+    const messages = Array.map(Array.getSomes(Array.map(exits, Exit.findErrorOption)), String);
     return messages.join("\n");
   });
 

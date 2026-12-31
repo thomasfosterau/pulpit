@@ -36,7 +36,7 @@ import {
 } from "@thomasfosterau/pulpit/testing";
 import type { ChainState } from "@thomasfosterau/pulpit/VersionChain";
 import { sql } from "@thomasfosterau/effect-orm/Expr";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -55,7 +55,7 @@ const { transact: run } = testDatabase();
 const chains = makeVersionChains({ tree, tables, client: Db });
 const stores = makeLeafStores({ tree, tables, views, owners, client: Db });
 
-const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const id = (count: number) => `00000000-0000-4000-8000-${String(count).padStart(12, "0")}`;
 const instant = (iso: string) => DateTime.toDate(DateTime.makeUnsafe(iso));
 const PAST = instant("2020-01-01T00:00:00.000Z");
 const FUTURE = instant("2100-01-01T00:00:00.000Z");
@@ -135,10 +135,10 @@ describe("a leaf view's branch agrees with the in-memory branch under the read s
           yield* db.insert(follows).values({ followerId: "u-1", ownerId: "u-2" });
           yield* Effect.forEach(
             seeds,
-            ([n, owner, columns, deleted]) =>
+            ([count, owner, columns, deleted]) =>
               Effect.gen(function* () {
                 const input = {
-                  id: Option.some(id(n)),
+                  id: Option.some(id(count)),
                   state: {
                     title: null,
                     visibility: null,
@@ -153,11 +153,11 @@ describe("a leaf view's branch agrees with the in-memory branch under the read s
                 };
                 yield* chains.posts.create(input);
                 yield* memoryChain.create(input);
-                yield* stores.posts.stampOwner(id(n), owner);
-                yield* memory.stampOwner(id(n), owner);
+                yield* stores.posts.stampOwner(id(count), owner);
+                yield* memory.stampOwner(id(count), owner);
                 if (deleted) {
-                  yield* chains.posts.delete(id(n), Option.some(owner));
-                  yield* memoryChain.delete(id(n), Option.some(owner));
+                  yield* chains.posts.delete(id(count), Option.some(owner));
+                  yield* memoryChain.delete(id(count), Option.some(owner));
                 }
               }),
             { concurrency: 1 },
@@ -167,9 +167,9 @@ describe("a leaf view's branch agrees with the in-memory branch under the read s
     }),
   );
 
-  const matrix = Arr.flatMap(viewers, ([name, viewer]) =>
-    Arr.flatMap([false, true], (includeDeleted) =>
-      Arr.map(queries, (query) => [name, includeDeleted, query, viewer] as const),
+  const matrix = Array.flatMap(viewers, ([name, viewer]) =>
+    Array.flatMap([false, true], (includeDeleted) =>
+      Array.map(queries, (query) => [name, includeDeleted, query, viewer] as const),
     ),
   );
   it.live.each(matrix)(
@@ -220,7 +220,7 @@ describe("a leaf view's branch agrees with the in-memory branch under the read s
           Option.some({ id: "u-9", role: "admin" }),
           { includeDeleted: false, where: always },
         );
-        const expected = Arr.map([5, 2, 3, 1, 4, 8, 9, 7], (n) => ({ id: id(n) }));
+        const expected = Array.map([5, 2, 3, 1, 4, 8, 9, 7], (count) => ({ id: id(count) }));
         expect(
           yield* run(branch.search({ query: "a", scope: admin, headFor: never, limit: 100 })),
         ).toEqual(expected);
@@ -237,7 +237,7 @@ describe("a leaf view's branch agrees with the in-memory branch under the read s
         );
         expect(
           yield* run(branch.search({ query: "a", scope: admin, headFor: never, limit: 0 })),
-        ).toEqual(Arr.take(expected, 1));
+        ).toEqual(Array.take(expected, 1));
         expect(
           yield* run(branch.search({ query: "a", scope: admin, headFor: never, limit: 2 })),
         ).toEqual([{ id: id(5) }, { id: id(2) }]);
@@ -297,28 +297,28 @@ describe("a gated leaf's branch agrees with the in-memory branch over the live r
       yield* run(
         Effect.forEach(
           stories,
-          ([n, owner, titles, live]) =>
+          ([count, owner, titles, live]) =>
             Effect.gen(function* () {
               const create = {
-                id: Option.some(id(n)),
+                id: Option.some(id(count)),
                 state: titledState(titles[0] ?? ""),
                 actorId: Option.some(owner),
               };
               yield* chains.posts.create(create);
               yield* memoryChain.create(create);
-              yield* gated.leaves.stampOwner(id(n), owner);
-              yield* memoryLeaves.stampOwner(id(n), owner);
+              yield* gated.leaves.stampOwner(id(count), owner);
+              yield* memoryLeaves.stampOwner(id(count), owner);
               yield* Effect.forEach(
-                Arr.drop(titles, 1),
+                Array.drop(titles, 1),
                 (title) => {
-                  const update = { id: id(n), patch: { title }, actorId: Option.some(owner) };
+                  const update = { id: id(count), patch: { title }, actorId: Option.some(owner) };
                   return Effect.andThen(chains.posts.update(update), memoryChain.update(update));
                 },
                 { concurrency: 1 },
               );
               if (Option.isSome(live)) {
                 const fact = {
-                  id: id(n),
+                  id: id(count),
                   version: live,
                   at: PAST,
                   actorId: Option.some(owner),
@@ -329,13 +329,13 @@ describe("a gated leaf's branch agrees with the in-memory branch over the live r
               }
               // A schedule that is not live yet: never searched as live.
               const pending = {
-                id: id(n),
+                id: id(count),
                 version: Option.some(0n),
                 at: FUTURE,
                 actorId: Option.none(),
                 recordedAt: RECORDED,
               };
-              if (n === 3) {
+              if (count === 3) {
                 yield* gated.facts.record(pending);
                 yield* memory.facts.record(pending);
               }
@@ -351,8 +351,8 @@ describe("a gated leaf's branch agrees with the in-memory branch over the live r
     ["u-1's heads", eq("ownerId", "u-1")],
     ["every head", always],
   ];
-  const matrix = Arr.flatMap(heads, ([name, headFor]) =>
-    Arr.map(["a", "p", "e"] as const, (query) => [name, query, headFor] as const),
+  const matrix = Array.flatMap(heads, ([name, headFor]) =>
+    Array.map(["a", "p", "e"] as const, (query) => [name, query, headFor] as const),
   );
   it.live.each(matrix)("%s, query %j", ([_name, query, headFor]) =>
     Effect.gen(function* () {
@@ -394,8 +394,8 @@ describe("a gated leaf's branch agrees with the in-memory branch over the live r
     }),
   );
 });
-const createIn = (leaf: "notes" | "links" | "posts", n: number, state: ChainState) =>
-  chains[leaf].create({ id: Option.some(id(n)), state, actorId: Option.none() });
+const createIn = (leaf: "notes" | "links" | "posts", count: number, state: ChainState) =>
+  chains[leaf].create({ id: Option.some(id(count)), state, actorId: Option.none() });
 
 describe("the full-text rank over the entry branch view", () => {
   const fullText = makeSearchBranch({

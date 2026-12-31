@@ -21,11 +21,11 @@ import * as Pgvector from "@thomasfosterau/effect-orm-pg/Pgvector";
 import { ContentHash } from "@thomasfosterau/pulpit/Blobs";
 import type { ImageEmbeddingStore, ImageRanking } from "@thomasfosterau/pulpit/ImageSearch";
 import type { EmbeddingModel, SearchBranch } from "@thomasfosterau/pulpit/Search";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { modelMatches, vectorLiteral, type VectorKind } from "./Embeddings.ts";
 import { loose, unboundClient, type ClientKey, type StoreError } from "./internal/client.ts";
@@ -128,7 +128,7 @@ const HashRow = Schema.Struct({ hash: ContentHash });
  */
 export const makeImageEmbeddingStore = <I>(config: {
   readonly table: ImageEmbeddingTable;
-  readonly images: Arr.NonEmptyReadonlyArray<ImageColumns>;
+  readonly images: Array.NonEmptyReadonlyArray<ImageColumns>;
   readonly client: ClientKey<I>;
 }): ImageEmbeddingStore<StoreError, I> => {
   const { client, images } = config;
@@ -144,22 +144,22 @@ export const makeImageEmbeddingStore = <I>(config: {
     model: EmbeddingModel,
   ) => {
     // One lock order for every writer: two sweeps over the same images can't deadlock.
-    const rows = Arr.sort(
-      Arr.filter(entries, ({ hash }) => isContentHash(hash)),
+    const rows = Array.sort(
+      Array.filter(entries, ({ hash }) => isContentHash(hash)),
       byHash,
     );
-    if (!Arr.isReadonlyArrayNonEmpty(rows)) return Effect.void;
+    if (!Array.isReadonlyArrayNonEmpty(rows)) return Effect.void;
     return Effect.gen(function* () {
       const raw = rawOf(yield* client);
       const listed = raw.sql.join(", ", false);
-      const hashes = listed(Arr.map(rows, ({ hash }) => raw.sql`${hash}`));
-      const held = Arr.map(images, ({ table, contentHash }, index) => ({
+      const hashes = listed(Array.map(rows, ({ hash }) => raw.sql`${hash}`));
+      const held = Array.map(images, ({ table, contentHash }, index) => ({
         name: raw.sql(`held_${index}`),
         rows: raw.sql`SELECT ${raw.column(contentHash)} AS hash FROM ${raw.table(table)}
             WHERE ${raw.column(contentHash)} IN (${hashes}) FOR KEY SHARE`,
       }));
       const values = listed(
-        Arr.map(
+        Array.map(
           rows,
           ({ hash, vector }) =>
             raw.sql`(${hash}, ${Option.getOrNull(
@@ -168,7 +168,7 @@ export const makeImageEmbeddingStore = <I>(config: {
         ),
       );
       yield* raw.sql`WITH ${listed(
-        Arr.map(held, ({ name, rows: locked }) => raw.sql`${name} AS (${locked})`),
+        Array.map(held, ({ name, rows: locked }) => raw.sql`${name} AS (${locked})`),
       )}
         INSERT INTO ${raw.table(vectors)}
           (hash, embedding, model, provider, dimensions, input_type, embedded_at)
@@ -178,7 +178,7 @@ export const makeImageEmbeddingStore = <I>(config: {
         WHERE ${raw.sql.join(
           " OR ",
           true,
-        )(Arr.map(held, ({ name }) => raw.sql`answered.hash IN (SELECT hash FROM ${name})`))}
+        )(Array.map(held, ({ name }) => raw.sql`answered.hash IN (SELECT hash FROM ${name})`))}
         ORDER BY answered.hash
         ON CONFLICT (hash) DO UPDATE SET embedding = EXCLUDED.embedding, model = EXCLUDED.model,
           provider = EXCLUDED.provider, dimensions = EXCLUDED.dimensions,
@@ -196,7 +196,7 @@ export const makeImageEmbeddingStore = <I>(config: {
               " UNION ALL ",
               false,
             )(
-              Arr.map(images, ({ table, contentHash, bytesPending, mediaKind }) => {
+              Array.map(images, ({ table, contentHash, bytesPending, mediaKind }) => {
                 const kindMatches =
                   mediaKind === undefined
                     ? raw.sql.literal("")
@@ -217,27 +217,28 @@ export const makeImageEmbeddingStore = <I>(config: {
                 GROUP BY image.hash ORDER BY image.hash COLLATE "C" LIMIT ${Math.trunc(limit)}`,
               HashRow,
             );
-            return Arr.map(rows, ({ hash }) => hash);
+
+            return Array.map(rows, ({ hash }) => hash);
           }),
     write: (written, model) =>
       put(
-        Arr.map(written, ({ hash, vector }) => ({ hash, vector: Option.some(vector) })),
+        Array.map(written, ({ hash, vector }) => ({ hash, vector: Option.some(vector) })),
         model,
       ),
     discard: (hashes, model) =>
       put(
-        Arr.map(hashes, (hash) => ({ hash, vector: Option.none() })),
+        Array.map(hashes, (hash) => ({ hash, vector: Option.none() })),
         model,
       ),
     erase: (hashes) => {
-      const named = Arr.dedupe(Arr.filter(hashes, isContentHash));
-      if (!Arr.isReadonlyArrayNonEmpty(named)) return Effect.void;
+      const named = Array.dedupe(Array.filter(hashes, isContentHash));
+      if (!Array.isReadonlyArrayNonEmpty(named)) return Effect.void;
       return Effect.gen(function* () {
         const raw = rawOf(yield* client);
         const keys = raw.sql.join(
           ", ",
           false,
-        )(Arr.map(named, (hash) => raw.sql`decode(${hash}, 'hex')`));
+        )(Array.map(named, (hash) => raw.sql`decode(${hash}, 'hex')`));
         yield* raw.sql`DELETE FROM ${raw.table(vectors)} WHERE ${raw.column(refOf(vectors, "hashId"))} IN (${keys})`;
       });
     },
@@ -326,7 +327,7 @@ export const makeImageRanking = <E, I>(config: {
   return {
     nearest: ({ vector, model, minSimilarity, ...request }) => {
       const rank: SearchRank = (columns) =>
-        Option.map(R.get(columns, column), (contentHash) => {
+        Option.map(Record.get(columns, column), (contentHash) => {
           const key = sql`CASE WHEN ${contentHash} ~ ${HASH_PATTERN} THEN decode(${contentHash}, 'hex') END`;
           const score = scalar(
             loose(unboundClient)

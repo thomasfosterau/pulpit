@@ -8,7 +8,7 @@
  * @module tests/reference-import
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -87,7 +87,7 @@ const batch = (
   authority = "aec",
 ): ImportBatch => ({
   authority,
-  records: Arr.map(records, ([externalId, values]) => ({ externalId, values })),
+  records: Array.map(records, ([externalId, values]) => ({ externalId, values })),
 });
 
 const failure = <A, E>(effect: Effect.Effect<A, E>) =>
@@ -101,7 +101,7 @@ const failure = <A, E>(effect: Effect.Effect<A, E>) =>
 /** The external id's node, as linked. */
 const nodeOf = (ids: ReturnType<typeof world>["ids"], externalId: string): string =>
   Option.match(
-    Arr.findFirst(ids.links(), (link) => link.externalId === externalId),
+    Array.findFirst(ids.links(), (link) => link.externalId === externalId),
     { onNone: () => "unlinked", onSome: (link) => link.nodeId },
   );
 
@@ -163,7 +163,9 @@ describe("the upsert", () => {
         expect(first).toMatchObject({ created: 1, updated: 0, unchanged: 0, conflicts: [] });
         const id = nodeOf(ids, "36");
         expect(first.written).toEqual([{ externalId: "36", id, version: 0n, action: "created" }]);
-        expect(Arr.map(chain.rows(), (version) => version.actorId)).toEqual([Option.some(bot.id)]);
+        expect(Array.map(chain.rows(), (version) => version.actorId)).toEqual([
+          Option.some(bot.id),
+        ]);
         expect(yield* row(id)).toEqual(
           Option.some(expect.objectContaining({ name: "Greens", abbreviation: "GRN" })),
         );
@@ -185,7 +187,7 @@ describe("the upsert", () => {
           batch([["36", { name: "The Greens", notes: "not declared" }]]),
         );
         expect(second).toMatchObject({ updated: 1, unchanged: 0 });
-        expect(Arr.map(chain.rows(), (version) => version.state)).toEqual([
+        expect(Array.map(chain.rows(), (version) => version.state)).toEqual([
           { name: "Greens", abbreviation: "GRN" },
           { name: "The Greens", abbreviation: "GRN" },
         ]);
@@ -259,7 +261,7 @@ describe("a pre-attached id", () => {
           expect.objectContaining({ name: "Greens", abbreviation: "GRN", colour: "#10a020" }),
         ),
       );
-      expect(Arr.dedupe(Arr.map(chain.rows(), (version) => version.id))).toEqual([id]);
+      expect(Array.dedupe(Array.map(chain.rows(), (version) => version.id))).toEqual([id]);
     }),
   );
 
@@ -333,7 +335,7 @@ describe("a batch", () => {
       const { ids, imports } = world();
       yield* imports.run(batch([["36", { name: "AEC party" }]], "aec"));
       yield* imports.run(batch([["36", { name: "Wikidata item" }]], "wikidata"));
-      expect(Arr.map(ids.links(), (link) => link.authority)).toEqual(["aec", "wikidata"]);
+      expect(Array.map(ids.links(), (link) => link.authority)).toEqual(["aec", "wikidata"]);
       expect(ids.links()[0]?.nodeId).not.toBe(ids.links()[1]?.nodeId);
     }),
   );
@@ -345,7 +347,7 @@ describe("a batch", () => {
         "UnknownAuthority",
       );
       const oversized = batch(
-        Arr.makeBy(MAX_IMPORT_BATCH + 1, (index) => [String(index), { name: "x" }] as const),
+        Array.makeBy(MAX_IMPORT_BATCH + 1, (index) => [String(index), { name: "x" }] as const),
       );
       expect(yield* failure(imports.run(oversized))).toContain("ImportBatchTooLarge");
       expect(chain.rows()).toEqual([]);

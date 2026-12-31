@@ -1,8 +1,8 @@
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import type { PostColumns, PostType, Taxonomy } from "../../src/Api.ts";
 import { collectionParams, maxListParameter, termParams } from "../../src/internal/params.ts";
 import { readQuery } from "../../src/internal/wire.ts";
@@ -48,7 +48,7 @@ describe("collectionParams", () => {
           ["status", "publish,unknown"],
         ]);
         expect(code).toBe("rest_invalid_param");
-        expect(R.keys(params)).toEqual([
+        expect(Record.keys(params)).toEqual([
           "context",
           "status",
           "page",
@@ -75,12 +75,12 @@ describe("collectionParams", () => {
     () =>
       Effect.gen(function* () {
         const ofPost = yield* refused("post", [["parent", "1"]]);
-        expect(R.keys(ofPost.params)).toEqual(["parent"]);
+        expect(Record.keys(ofPost.params)).toEqual(["parent"]);
         const ofMedia = yield* refused("attachment", [
           ["media_type", "hologram"],
           ["menu_order", "1"],
         ]);
-        expect(R.keys(ofMedia.params)).toEqual(["menu_order", "media_type"]);
+        expect(Record.keys(ofMedia.params)).toEqual(["menu_order", "media_type"]);
         const unbound = yield* refused(
           "page",
           [
@@ -89,13 +89,13 @@ describe("collectionParams", () => {
           ],
           NARROW,
         );
-        expect(R.keys(unbound.params)).toEqual(["author", "parent"]);
+        expect(Record.keys(unbound.params)).toEqual(["author", "parent"]);
       }),
   );
 
   it.effect("refuses an _exclude list past the cap and a taxonomy the post type doesn't take", () =>
     Effect.gen(function* () {
-      const tooMany = Arr.range(1, maxListParameter + 1).join(",");
+      const tooMany = Array.range(1, maxListParameter + 1).join(",");
       const long = yield* refused("post", [["categories_exclude", tooMany]], COLUMNS, ["category"]);
       expect(long.params).toEqual({
         categories_exclude: "categories_exclude must contain at most 100 items.",
@@ -104,7 +104,7 @@ describe("collectionParams", () => {
         ["categories", "1"],
         ["categories_exclude", "1"],
       ]);
-      expect(R.keys(untaken.params)).toEqual(["categories", "categories_exclude"]);
+      expect(Record.keys(untaken.params)).toEqual(["categories", "categories_exclude"]);
     }),
   );
 });
@@ -122,7 +122,7 @@ describe("termParams", () => {
         termParams(taxonomy, readQuery([[name, value]]), columns, "UTC"),
       );
       expect(error.code).toBe("rest_invalid_param");
-      expect(R.keys(error.params ?? {})).toEqual([name]);
+      expect(Record.keys(error.params ?? {})).toEqual([name]);
     }),
   );
 });

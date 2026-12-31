@@ -5,10 +5,10 @@
  * @module pulpit/internal/locale-level
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import type { LeafAccess } from "../Access.ts";
 import { LOCALE_COLUMN } from "../Filter.ts";
 import type { LocaleLevel } from "../Localisation.ts";
@@ -39,13 +39,13 @@ export const checkLocaleLevel = (
   columns: HashSet.HashSet<string>,
   gated: ReadonlyArray<string>,
 ) => {
-  const gate = Arr.findFirst(level.columns, (column) => gated.includes(column));
+  const gate = Array.findFirst(level.columns, (column) => gated.includes(column));
   if (Option.isSome(gate)) {
     throw new SubtypeDeclarationError({
       message: `locales names '${gate.value}', which the read gate reads: it must be shared`,
     });
   }
-  const undeclared = Arr.findFirst(
+  const undeclared = Array.findFirst(
     [...level.columns, LOCALE_COLUMN],
     (column) => !HashSet.has(columns, column),
   );
@@ -57,8 +57,8 @@ export const checkLocaleLevel = (
 };
 
 /** The keys of a patch that set or clear a value (an `undefined` key carries forward). */
-export const writtenKeys = <A>(patch: R.ReadonlyRecord<string, A>): ReadonlyArray<string> =>
-  Arr.filter(R.keys(patch), (key) => patch[key] !== undefined);
+export const writtenKeys = <A>(patch: Record.ReadonlyRecord<string, A>): ReadonlyArray<string> =>
+  Array.filter(Record.keys(patch), (key) => patch[key] !== undefined);
 
 /**
  * Why a write breaks the locale level, or none: `translated` is the leaf's
@@ -71,24 +71,24 @@ export const localeViolation = (
 ): Option.Option<string> => {
   const tags = writtenKeys(locales);
   if (Option.isNone(translated)) {
-    return Arr.isReadonlyArrayNonEmpty(tags)
+    return Array.isReadonlyArrayNonEmpty(tags)
       ? Option.some("the leaf declares no locale level")
       : Option.none();
   }
   const isTranslated = (column: string) => translated.value.includes(column);
-  const shared = Arr.findFirst(writtenKeys(state), isTranslated);
+  const shared = Array.findFirst(writtenKeys(state), isTranslated);
   if (Option.isSome(shared)) {
     return Option.some(`'${shared.value}' is translated: write it per locale`);
   }
   // Dropping a locale names a tag already stored, whatever its spelling.
-  const misspelt = Arr.findFirst(tags, (tag) =>
+  const misspelt = Array.findFirst(tags, (tag) =>
     locales[tag] === null ? Option.none() : tagViolation(tag),
   );
   if (Option.isSome(misspelt)) return misspelt;
-  return Arr.findFirst(tags, (tag) =>
+  return Array.findFirst(tags, (tag) =>
     Option.fromNullishOr(locales[tag]).pipe(
       Option.flatMap((change) =>
-        Arr.findFirst(writtenKeys(change), (column) => !isTranslated(column)),
+        Array.findFirst(writtenKeys(change), (column) => !isTranslated(column)),
       ),
       Option.map(
         (column) =>

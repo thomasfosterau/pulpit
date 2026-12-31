@@ -169,6 +169,7 @@ const at = (ttlSeconds: number, wait: Duration.Input, tombstoneTtlSeconds?: numb
     yield* cache.delete("p-1", 2n);
     yield* TestClock.adjust(wait);
     yield* cache.set("p-1", post("public"), 1n);
+
     return Option.isSome(yield* cache.get("p-1"));
   });
 
@@ -192,6 +193,7 @@ describe("makeResourceCache — decode, TTL and failures", () => {
         const fresh = yield* cache.get("p-1");
         yield* TestClock.adjust("11 seconds");
         const expired = yield* cache.get("p-1");
+
         return [fresh, expired] as const;
       });
       expect(result).toEqual([Option.some(post("public")), Option.none()]);
@@ -213,6 +215,7 @@ describe("makeResourceCache — decode, TTL and failures", () => {
         // Past the tombstone TTL the bound no longer holds: that is the documented limit.
         yield* cache.set("p-1", post("public", "after"), 1n);
         const after = yield* cache.get("p-1");
+
         return [late, held, after] as const;
       });
       expect(result).toEqual([Option.none(), true, Option.some(post("public", "after"))]);
@@ -496,6 +499,7 @@ describe("makeResourceCache as subtypeHandlers' cache", () => {
           const replayed = yield* cache.get(write.id);
           yield* handlers.update({ id: write.id, patch: { visibility: "private" } });
           const hidden = yield* cache.get(write.id);
+
           return [write.id, edited, hidden, replayed] as const;
         });
         expect(afterEdit).toEqual(Option.some({ id, title: "two", visibility: "public" }));

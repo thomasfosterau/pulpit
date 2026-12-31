@@ -18,9 +18,9 @@ import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import {
   canViewModerated,
   CommentDeclarationError,
@@ -44,6 +44,7 @@ import { follower, gardeneriaPolicy, member, moderator, NOW, otherMember } from 
 const tagOf = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const exit = yield* Effect.exit(effect);
+
     return Exit.isFailure(exit)
       ? Option.map(Exit.findErrorOption(exit), (error) => error._tag)
       : Option.none();
@@ -59,8 +60,8 @@ describe("the moderation gate: canViewModerated ≡ moderationListFilter", () =>
   const viewers = [anonymous, as(author), as(otherMember), as(moderator)];
   it("agrees for every state × author × viewer", () => {
     const context = { now: NOW, contains: () => false };
-    const rows = Arr.flatMap(states, (state) =>
-      Arr.map([author.id, null], (owner): LeafRow => ({
+    const rows = Array.flatMap(states, (state) =>
+      Array.map([author.id, null], (owner): LeafRow => ({
         id: "c",
         version: 0n,
         action: "create",
@@ -68,8 +69,8 @@ describe("the moderation gate: canViewModerated ≡ moderationListFilter", () =>
         ownerId: owner,
       })),
     );
-    const disagreements = Arr.flatMap(rows, (row) =>
-      Arr.filter(
+    const disagreements = Array.flatMap(rows, (row) =>
+      Array.filter(
         viewers,
         (viewer) =>
           canViewModerated(viewer, gardeneriaPolicy, columns, row) !==
@@ -199,6 +200,7 @@ const world = (maxDepth?: number) => {
           commentLeaf.update({ id, patch: { moderationState: "approved" } }),
         );
       }
+
       return id;
     });
   const readers = {
@@ -213,7 +215,7 @@ const world = (maxDepth?: number) => {
   const whoReads = (id: string, targetId: string, targetType = "posts") =>
     Effect.gen(function* () {
       const sightings = yield* Effect.forEach(
-        R.toEntries(readers),
+        Record.toEntries(readers),
         ([name, who]) =>
           Effect.all(
             [
@@ -242,9 +244,10 @@ const world = (maxDepth?: number) => {
           ),
         { concurrency: 1 },
       );
+
       // `get` and `listByTarget` agree for every reader.
       expect(sightings.filter(({ got, listed }) => got !== listed)).toEqual([]);
-      return R.fromEntries(
+      return Record.fromEntries(
         sightings.filter(({ got }) => got).map(({ name }) => [name, true] as const),
       );
     });
@@ -367,7 +370,7 @@ describe("defineComments — the read gates", () => {
         terms.create({ id: Option.none(), state: { name: "Ferns" } }),
       );
       const id = yield* comment(target, { targetType: "terms" });
-      expect(R.keys(yield* whoReads(id, target, "terms"))).toHaveLength(6);
+      expect(Record.keys(yield* whoReads(id, target, "terms"))).toHaveLength(6);
     }),
   );
 

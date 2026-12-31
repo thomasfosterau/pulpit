@@ -10,11 +10,11 @@
 import { always, eq, never, type ListFilter } from "@thomasfosterau/pulpit/Filter";
 import type { CountedTag, Tag, TagBranch, TagStore } from "@thomasfosterau/pulpit/Tags";
 import { makeInMemoryTagBranch, makeInMemoryTagStore } from "@thomasfosterau/pulpit/testing";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { beforeEach, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import type { StoreError } from "../../src/internal/client.ts";
@@ -50,8 +50,9 @@ const gated = makePublications({
 const live = gated.tagBranch(tagTables);
 let memory = makeInMemoryTagStore();
 
-const node = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const [n1 = "", n2 = "", n3 = ""] = Arr.map([1, 2, 3], node);
+const node = (count: number) =>
+  `00000000-0000-4000-8000-${globalThis.String(count).padStart(12, "0")}`;
+const [n1 = "", n2 = "", n3 = ""] = Array.map([1, 2, 3], node);
 const PAST = DateTime.toDate(DateTime.makeUnsafe("2020-01-01T00:00:00.000Z"));
 
 /** Two published-style posts and a private one, with a link that shares their tags. */
@@ -87,7 +88,7 @@ beforeEach(() =>
 );
 
 const named = (...names: ReadonlyArray<string>) =>
-  Arr.map(names, (name) => ({ key: name.toLowerCase(), name }));
+  Array.map(names, (name) => ({ key: name.toLowerCase(), name }));
 
 /** Tag ids differ between the two stores; everything else must agree. */
 const shown = ({ key, name }: Tag) => `${key}: ${name}`;
@@ -99,7 +100,7 @@ const tag = <E, R>(tags: TagStore<E, R>, nodeId: string, ...names: ReadonlyArray
   Effect.flatMap(tags.ensure(named(...names)), (held) =>
     tags.replace(
       nodeId,
-      Arr.map(held, ({ id }) => id),
+      Array.map(held, ({ id }) => id),
     ),
   );
 
@@ -111,13 +112,13 @@ const observe = Effect.fnUntraced(function* <E, R>(
   keys: ReadonlyArray<string> = [],
 ) {
   return {
-    tags: Arr.map(yield* tags.list(all), shown),
-    nodes: Arr.sort(
-      Arr.map(
+    tags: Array.map(yield* tags.list(all), shown),
+    nodes: Array.sort(
+      Array.map(
         yield* tags.ofNodes([n1, n2, n3]),
         ({ nodeId, tag: held }) => `${nodeId} ${held.key}`,
       ),
-      Str.Order,
+      String.Order,
     ),
     keys: yield* Effect.forEach(keys, (key) => Effect.map(tags.byKey(key), Option.map(shown)), {
       concurrency: 1,
@@ -133,6 +134,7 @@ const agree = <A>(script: (tags: Tags) => Effect.Effect<A, StoreError, Db>) =>
   Effect.gen(function* () {
     const fromSql = yield* run(script(store));
     expect(fromSql).toEqual(yield* run(script(memory)));
+
     return fromSql;
   });
 
@@ -143,7 +145,8 @@ describe("TagStore over PostgreSQL agrees with the in-memory store", () => {
         Effect.fnUntraced(function* (tags: Tags) {
           const first = yield* tags.ensure(named("Veg", "Herbs"));
           const again = yield* tags.ensure(named("SOIL", "veg", "HERBS"));
-          return [Arr.map(first, shown), Arr.map(again, shown), yield* observe(tags)];
+
+          return [Array.map(first, shown), Array.map(again, shown), yield* observe(tags)];
         }),
       );
       expect(answers[1]).toEqual(["soil: SOIL", "veg: Veg", "herbs: Herbs"]);
@@ -160,10 +163,11 @@ describe("TagStore over PostgreSQL agrees with the in-memory store", () => {
           yield* tags.replace(n2, [yield* idOf(tags, "a"), node(99), "not-a-uuid"]);
           const kept = yield* observe(tags);
           yield* tags.replace(n1, []);
+
           return [kept, yield* observe(tags)];
         }),
       );
-      expect(Arr.map(seen, ({ nodes }) => nodes)).toEqual([
+      expect(Array.map(seen, ({ nodes }) => nodes)).toEqual([
         [`${n1} b`, `${n1} c`, `${n2} a`],
         [`${n2} a`],
       ]);
@@ -183,12 +187,12 @@ describe("TagStore over PostgreSQL agrees with the in-memory store", () => {
               { ...all, prefix: "a_" },
               { prefix: "a", limit: 2, offset: 1 },
             ],
-            (page) => Effect.map(tags.list(page), Arr.map(shown)),
+            (page) => Effect.map(tags.list(page), Array.map(shown)),
             { concurrency: 1 },
           );
         }),
       );
-      expect(Arr.map(pages, (page) => page.length)).toEqual([7, 5, 1, 1, 2]);
+      expect(Array.map(pages, (page) => page.length)).toEqual([7, 5, 1, 1, 2]);
     }),
   );
 
@@ -208,6 +212,7 @@ describe("TagStore over PostgreSQL agrees with the in-memory store", () => {
             { id: node(99), key: "x", name: "x" },
           ];
           const answers = yield* Effect.forEach(steps, tags.rename, { concurrency: 1 });
+
           return [answers, yield* observe(tags, ["herbs", "culinary", "soil", "x"])] as const;
         }),
       );
@@ -233,18 +238,19 @@ describe("TagStore over PostgreSQL agrees with the in-memory store", () => {
               [from, into],
               [from, into],
             ] as const,
-            ([a, b]) => tags.merge(a, b),
+            ([left, right]) => tags.merge(left, right),
             { concurrency: 1 },
           );
           // A key that follows the survivor coins no second tag.
           yield* tag(tags, n2, "veg");
+
           return [answers, yield* observe(tags, ["veg", "veggies", "vegetables"])] as const;
         }),
       );
       expect(outcomes).toEqual([false, false, false, true, false]);
       expect(seen.tags).toEqual(["soil: soil", "vegetables: vegetables"]);
       expect(seen.keys).toEqual(
-        Arr.replicate(Option.some("vegetables: vegetables"), seen.keys.length),
+        Array.replicate(Option.some("vegetables: vegetables"), seen.keys.length),
       );
     }),
   );
@@ -257,6 +263,7 @@ describe("TagStore over PostgreSQL agrees with the in-memory store", () => {
           const id = yield* idOf(tags, "a");
           yield* tags.rename({ id, key: "c", name: "c" });
           const answers = [yield* tags.delete(id), yield* tags.delete(id)];
+
           return [answers, yield* observe(tags, ["a", "b", "c"])] as const;
         }),
       );
@@ -271,6 +278,7 @@ describe("beyond the fake", () => {
       const answers = yield* run(
         Effect.gen(function* () {
           yield* store.replace("nope", [node(1)]);
+
           const bad = "nope";
           return [
             yield* store.byId(bad),
@@ -309,10 +317,11 @@ describe("beyond the fake", () => {
           Effect.gen(function* () {
             const where = store.tagged(yield* idOf(store, key));
             const page = yield* stores.posts.list({ where, orderBy: [], limit: 10, offset: 0 });
+
             return [
-              Arr.sort(
-                Arr.map(page.rows, ({ id }) => id),
-                Str.Order,
+              Array.sort(
+                Array.map(page.rows, ({ id }) => id),
+                String.Order,
               ),
               page.total,
             ];
@@ -332,15 +341,16 @@ interface Asked {
 }
 
 const counts = (counted: ReadonlyArray<CountedTag>) =>
-  Arr.sort(
-    Arr.map(counted, ({ tag: held, count }) => `${held.key} ${String(count)}`),
-    Str.Order,
+  Array.sort(
+    Array.map(counted, ({ tag: held, count }) => `${held.key} ${globalThis.String(count)}`),
+    String.Order,
   );
 const ask = <E, R>(tags: TagStore<E, R>, on: TagBranch<E, R>, request: Asked) =>
   Effect.gen(function* () {
     const tagId = Option.isSome(request.key)
       ? Option.some(yield* idOf(tags, request.key.value))
       : Option.none<string>();
+
     return counts(
       yield* on.count({ scope: request.scope, headFor: never, tagId, prefix: request.prefix }),
     );

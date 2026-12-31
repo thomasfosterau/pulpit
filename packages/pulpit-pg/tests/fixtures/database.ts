@@ -42,6 +42,7 @@ const bootTemplate = Effect.fn("pulpit-pg/test.bootTemplate")(function* () {
       PgliteClient.fromClient({ liveClient: instance }),
     ),
   ).pipe(Effect.provide(Reactivity.layer));
+
   return instance;
 }, Effect.orDie);
 
@@ -96,9 +97,9 @@ export const truncate = Effect.gen(function* () {
 }).pipe(Effect.orDie);
 
 /** Run `f` with the suites' database client. */
-export const withDb = <A, E, R>(f: (db: Db["Service"]) => Effect.Effect<A, E, R>) =>
+export const withDb = <A, E, R>(transform: (db: Db["Service"]) => Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
-    return yield* f(yield* Db);
+    return yield* transform(yield* Db);
   });
 
 /**

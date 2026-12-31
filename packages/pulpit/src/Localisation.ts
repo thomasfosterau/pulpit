@@ -11,12 +11,12 @@
  * @since 0.5.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { LOCALE_COLUMN } from "./Filter.ts";
 import { SubtypeDeclarationError } from "./internal/declaration-error.ts";
 import { canonicalTag, localeChain } from "./internal/locale-tags.ts";
@@ -47,9 +47,9 @@ import { qOf } from "./internal/qvalue.ts";
 export const acceptLanguage = (header: string | undefined): ReadonlyArray<string> =>
   header === undefined
     ? []
-    : Arr.map(
-        Arr.sort(
-          Arr.filterMap(Arr.map(header.split(","), Str.trim), (range, index) =>
+    : Array.map(
+        Array.sort(
+          Array.filterMap(Array.map(header.split(","), String.trim), (range, index) =>
             weightedRange(range, index),
           ),
           languageOrder,
@@ -65,11 +65,11 @@ interface WeightedRange {
 }
 
 const weightedRange = (range: string, index: number) => {
-  const [tag = "", ...parameters] = Arr.map(range.split(";"), Str.trim);
-  const q = qOf(parameters);
-  return tag === "" || tag === "*" || !(q > 0)
+  const [tag = "", ...parameters] = Array.map(range.split(";"), String.trim);
+  const qOfValue = qOf(parameters);
+  return tag === "" || tag === "*" || !(qOfValue > 0)
     ? Result.failVoid
-    : Result.succeed<WeightedRange>({ tag, q, index });
+    : Result.succeed<WeightedRange>({ tag, q: qOfValue, index });
 };
 
 const languageOrder = Order.combine(
@@ -103,8 +103,8 @@ export const localePreferences = (
   requested: ReadonlyArray<string>,
   defaultLocale: string,
 ): ReadonlyArray<string> =>
-  Arr.dedupe([
-    ...Arr.flatMap(requested, localeChain),
+  Array.dedupe([
+    ...Array.flatMap(requested, localeChain),
     ...Option.toArray(canonicalTag(defaultLocale)),
   ]);
 
@@ -159,16 +159,16 @@ const RESERVED_COLUMNS = HashSet.make("id", "version", "action", LOCALE_COLUMN);
 export const defineLocaleLevel = (declaration: {
   readonly columns: ReadonlyArray<string>;
 }): LocaleLevel => {
-  if (!Arr.isReadonlyArrayNonEmpty(declaration.columns)) {
+  if (!Array.isReadonlyArrayNonEmpty(declaration.columns)) {
     throw new SubtypeDeclarationError({ message: "locales declares no column" });
   }
-  const repeated = Arr.findFirst(declaration.columns, (column, index) =>
+  const repeated = Array.findFirst(declaration.columns, (column, index) =>
     declaration.columns.slice(0, index).includes(column),
   );
   if (Option.isSome(repeated)) {
     throw new SubtypeDeclarationError({ message: `locales names '${repeated.value}' twice` });
   }
-  const reserved = Arr.findFirst(declaration.columns, (column) =>
+  const reserved = Array.findFirst(declaration.columns, (column) =>
     HashSet.has(RESERVED_COLUMNS, column),
   );
   if (Option.isSome(reserved)) {

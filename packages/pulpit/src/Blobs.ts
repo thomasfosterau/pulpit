@@ -45,7 +45,7 @@
  */
 
 import { Resource } from "@thomasfosterau/effect-jsonapi";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
@@ -289,7 +289,7 @@ export const eraseBytes = <E, R>(
       : Effect.gen(function* () {
           const keys = yield* list(prefix, { after, limit: ERASE_PAGE });
           yield* Effect.forEach(keys, blobs.delete, { concurrency: 8, discard: true });
-          if (keys.length === ERASE_PAGE) yield* eraseRenditions(Arr.last(keys));
+          if (keys.length === ERASE_PAGE) yield* eraseRenditions(Array.last(keys));
         });
   // The original first: a rendition being cached meanwhile sees it gone and
   // removes itself (`./Media`'s `cachedRenditions`).
@@ -538,6 +538,7 @@ const commitOrdered = <Resource, E, R>(definition: FileWritesDefinition<Resource
         () => true,
       ),
     );
+
     const columns: FileColumns = {
       contentHash,
       byteSize,
@@ -582,6 +583,7 @@ const commitOrdered = <Resource, E, R>(definition: FileWritesDefinition<Resource
       yield* Effect.logWarning(`${leaf.type} ${written.id}: bytes left pending`, confirmed.cause);
       return { ...written, contentHash, bytesPending: true };
     }
+
     return { ...confirmed.value, contentHash, bytesPending: false };
   });
 
@@ -669,6 +671,7 @@ export const defineFileWrites = <Resource, E, R>(
             onSome: (bytes) => Effect.asSome(sha256Hex(bytes)),
           }),
         );
+
     return Option.contains(hash, contentHash);
   });
 
@@ -679,6 +682,7 @@ export const defineFileWrites = <Resource, E, R>(
   }) {
     if (!(yield* holds(input.contentHash))) return true;
     yield* writes.confirm(input.id, input.version);
+
     return false;
   });
 
@@ -765,6 +769,7 @@ export const defineDirectUploads = <Resource, E, R>(
     const { uploadId, mediaType, filename } = staged;
     const bytes = yield* staging.get(uploadId);
     if (Option.isNone(bytes)) return yield* new UploadNotFound({ uploadId });
+
     return { bytes: bytes.value, mediaType, filename };
   });
 
@@ -777,6 +782,7 @@ export const defineDirectUploads = <Resource, E, R>(
     // the client's address may still be live, so the staged ones can change.
     if (Option.isNone(contentHash)) return yield* inMemory(blobs, yield* read(staged));
     const sample = yield* staging.get(uploadId, SAMPLE_BYTES);
+
     const incoming: Incoming<E, R> = {
       contentHash: contentHash.value,
       byteSize,

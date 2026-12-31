@@ -18,7 +18,7 @@ import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import type { Visibility } from "./Content.ts";
 import { always, and, eq, isIn, ne, never, or, type ListFilter, type MemberSet } from "./Filter.ts";
 import { NodeNotFound } from "./VersionChain.ts";
@@ -151,7 +151,7 @@ export const canViewOwned = <E, R>(
 ): Effect.Effect<boolean, E, R> =>
   canViewOwnedRow(viewer, policy, followers, {
     ...row,
-    ownerId: Option.liftPredicate(row.ownerId, Str.isNonEmpty),
+    ownerId: Option.liftPredicate(row.ownerId, String.isNonEmpty),
     groupId: Option.fromUndefinedOr(row.groupId),
   });
 

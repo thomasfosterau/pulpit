@@ -9,11 +9,11 @@
  * @module tests/pages
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as TestClock from "effect/testing/TestClock";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
@@ -127,6 +127,7 @@ describe("resolveLocalised", () => {
               locales: { en: { title: "About" }, pt: { title: "Sobre" } },
             });
             yield* publish(pageId);
+
             return [
               pageId,
               yield* answer(anonymous, "about", "pt"),
@@ -183,6 +184,7 @@ describe("resolveLocalised", () => {
           });
           yield* pages.update({ id: pageId, patch: { slug: "about-us" } });
           yield* publish(pageId);
+
           return [pageId, yield* answer(anonymous, "about", "xx")] as const;
         }),
       );
@@ -212,7 +214,7 @@ describe("resolveLocalised", () => {
   const hiddenPaths = ["secret", "unpublished", "scheduled", "gone", "never-claimed"] as const;
 
   it.effect.each(
-    Arr.map(
+    Array.map(
       [
         ["anonymous", anonymous],
         ["another member", as(otherMember)],
@@ -232,7 +234,7 @@ describe("resolveLocalised", () => {
             });
           }),
         );
-        expect(outcomes).toEqual(Arr.map(hiddenPaths, () => "PathNotFound"));
+        expect(outcomes).toEqual(Array.map(hiddenPaths, () => "PathNotFound"));
       }),
   );
 
@@ -242,6 +244,7 @@ describe("resolveLocalised", () => {
       const [owner, rung, gone] = yield* runAtNow(
         Effect.gen(function* () {
           yield* hidden(ops);
+
           return [
             yield* Effect.forEach(
               ["secret", "unpublished", "scheduled"],
@@ -258,8 +261,10 @@ describe("resolveLocalised", () => {
         }),
       );
       expect(
-        Arr.map([...owner, ...rung], (outcome) => (P.isString(outcome) ? outcome : outcome.kind)),
-      ).toEqual(Arr.replicate("node", 6));
+        Array.map([...owner, ...rung], (outcome) =>
+          Predicate.isString(outcome) ? outcome : outcome.kind,
+        ),
+      ).toEqual(Array.replicate("node", 6));
       // A tombstone frees its path: it is gone for its owner too.
       expect(gone).toBe("PathNotFound");
     }),

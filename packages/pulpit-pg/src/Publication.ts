@@ -44,11 +44,11 @@ import { countsOver, type TagTables } from "./internal/tags.ts";
 import type { SearchBranch } from "@thomasfosterau/pulpit/Search";
 import type { PublicationFact, PublicationStore } from "@thomasfosterau/pulpit/Publication";
 import type { LeafRow, LeafStore, LiveView } from "@thomasfosterau/pulpit/Subtype";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { renderWhere, type FilterColumns, type FilterRelations } from "./Filter.ts";
 import type { SearchBranchOptions } from "./Search.ts";
@@ -254,7 +254,7 @@ export const makePublications = <Leaf extends string, I>(config: {
   const { log, owners, relations, client } = config;
 
   const gatedOf = (leaf: string, liveView: Table.AnyTable): PublishGated<StoreError, I> => {
-    const headView = Option.getOrElse(R.get(config.views.leaves, leaf), () => {
+    const headView = Option.getOrElse(Record.get(config.views.leaves, leaf), () => {
       throw new VersionTreeError({ message: `makePublications: "${leaf}" has no leaf view` });
     });
     const liveId = viewId(leaf, liveView);
@@ -267,7 +267,7 @@ export const makePublications = <Leaf extends string, I>(config: {
         .from(liveView)
         .where(equal(liveId, viewId(leaf, view)));
       const own = ownedSelection(view, owners, { draft: notExists(live) });
-      return R.has(own, PUBLISHED_AT)
+      return Record.has(own, PUBLISHED_AT)
         ? own
         : { ...own, [PUBLISHED_AT]: sql`NULL::timestamptz`.as(nullable(Schema.Date)) };
     };
@@ -279,7 +279,7 @@ export const makePublications = <Leaf extends string, I>(config: {
      */
     const sourcesOver = (head: Table.AnyTable, pointed: Table.AnyTable) => {
       const pointedFields = ownedSelection(pointed, owners);
-      const pointerAtField = Option.getOrElse(R.get(pointedFields, pointerAt), () => {
+      const pointerAtField = Option.getOrElse(Record.get(pointedFields, pointerAt), () => {
         throw new VersionTreeError({
           message: `makePublications: leaf "${leaf}"'s pointer view has no ${pointerAt} column; is "${config.pointer}" its pointer?`,
         });
@@ -293,16 +293,18 @@ export const makePublications = <Leaf extends string, I>(config: {
       const lives =
         (name: string): Source =>
         (db) => {
-          const keys = R.keys(headSelection(db, head));
+          const keys = Record.keys(headSelection(db, head));
           const fields: FilterColumns = {
-            ...R.remove(pointedFields, pointerAt),
+            ...Record.remove(pointedFields, pointerAt),
             draft: sql`false`.as(Schema.Boolean),
             [PUBLISHED_AT]: pointerAtField,
           };
           // The same keys in the same order as the heads, so the two arms of a union line up.
-          const ordered = R.fromEntries(
-            Arr.flatMap(keys, (key) =>
-              Option.toArray(Option.map(R.get(fields, key), (f) => [key, f] as const)),
+          const ordered = Record.fromEntries(
+            Array.flatMap(keys, (key) =>
+              Option.toArray(
+                Option.map(Record.get(fields, key), (anyExpr) => [key, anyExpr] as const),
+              ),
             ),
           );
           return ownedRows(db, leaf, pointed, owners, ordered, name);
@@ -345,7 +347,7 @@ export const makePublications = <Leaf extends string, I>(config: {
                 .where(notExists(matching(live.id))),
             )
             .as(name);
-          return sourceOf(relation, R.keys(head.columns), leaf);
+          return sourceOf(relation, Record.keys(head.columns), leaf);
         }, relations);
     const chosen = chosenOver(shared, `${leaf}_chosen`);
 
@@ -355,8 +357,8 @@ export const makePublications = <Leaf extends string, I>(config: {
     const headKeys = ownedKeys(headView, ["draft", PUBLISHED_AT]);
 
     /** A localised leaf's keyed pair: its keyed head view and the pointer's keyed view. */
-    const keyedHead = R.get(config.keyed?.views ?? {}, leaf);
-    const keyedLive = R.get(config.keyed?.live ?? {}, leaf);
+    const keyedHead = Record.get(config.keyed?.views ?? {}, leaf);
+    const keyedLive = Record.get(config.keyed?.live ?? {}, leaf);
     if (Option.isSome(keyedHead) !== Option.isSome(keyedLive)) {
       throw new VersionTreeError({
         message: `makePublications: leaf "${leaf}" has a keyed view on one side only; pass both \`views.keyed\` and the pointer's \`keyed\` views`,
@@ -418,7 +420,7 @@ export const makePublications = <Leaf extends string, I>(config: {
     });
   };
 
-  return R.map(config.live, (view, leaf) => gatedOf(leaf, view));
+  return Record.map(config.live, (view, leaf) => gatedOf(leaf, view));
 };
 
 /**
@@ -479,7 +481,8 @@ const factsStore = <I>(
               .where(sql`${id} = ${nodeId} AND ${at} <= now()`.as(Schema.Boolean))
               .orderBy(desc(seq))
               .limit(1);
-            return Option.map(Arr.head(rows), toFact);
+
+            return Option.map(Array.head(rows), toFact);
           })
         : Effect.succeedNone,
     facts: (nodeId, limit) =>
@@ -492,12 +495,13 @@ const factsStore = <I>(
               .where(equal(id, sql`${nodeId}`.as(Schema.String)))
               .orderBy(asc(seq))
               .limit(limit);
-            return Arr.map(rows, toFact);
+
+            return Array.map(rows, toFact);
           })
         : Effect.succeed([]),
     scheduled: (ids) => {
-      const valid = Arr.dedupe(Arr.filter(ids, isNodeId));
-      if (!Arr.isReadonlyArrayNonEmpty(valid)) return Effect.succeed([]);
+      const valid = Array.dedupe(Array.filter(ids, isNodeId));
+      if (!Array.isReadonlyArrayNonEmpty(valid)) return Effect.succeed([]);
       return Effect.gen(function* () {
         const db = yield* client;
         const later = Table.alias(log, "later_fact");
@@ -520,7 +524,8 @@ const factsStore = <I>(
             ),
           )
           .orderBy(asc(id), desc(seq));
-        return Arr.map(rows, toFact);
+
+        return Array.map(rows, toFact);
       });
     },
   };

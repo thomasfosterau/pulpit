@@ -14,7 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { Resource } from "@thomasfosterau/effect-jsonapi";
 import {
@@ -274,7 +274,11 @@ describe("documentRef — the version row's document reference", () => {
   });
 
   it("is optional at update (carry forward) and never cleared", () => {
-    expect(R.keys(NoteResource.updateInput.fields).toSorted()).toEqual(["body", "id", "title"]);
+    expect(Record.keys(NoteResource.updateInput.fields).toSorted()).toEqual([
+      "body",
+      "id",
+      "title",
+    ]);
     expect(decodes(NoteResource.updateInput, { id: UUID })).toBe(true);
     expect(decodes(NoteResource.updateInput, { id: UUID, body: HELLO })).toBe(true);
     expect(decodes(NoteResource.updateInput, { id: UUID, body: null })).toBe(false);
@@ -300,6 +304,7 @@ describe("version rows that reference documents", () => {
             state: { body: hash },
             actorId: ACTOR,
           });
+
           return { hash, id: write.id };
         });
       const first = yield* createWith(body);
@@ -326,6 +331,7 @@ describe("version rows that reference documents", () => {
         const { hash: after } = yield* documents.put(paragraph("Second draft"));
         yield* chain.update({ id, patch: { body: after }, actorId: ACTOR });
         const write = yield* chain.restoreVersion(id, 0n, ACTOR);
+
         return { before, after, write };
       });
       expect(restored.write.version).toBe(2n);
@@ -432,6 +438,7 @@ describe("the grammar check", () => {
             state: { body: good.hash, visibility: "public" },
           });
           const updated = yield* reasonOf(posts.update({ id, patch: { body: bad.hash } }));
+
           return { created, rowsAfterCreate, updated, rows: chain.rows().length };
         });
         expect(outcome).toEqual({
@@ -466,6 +473,7 @@ describe("the grammar check", () => {
           });
           yield* posts.update({ id, patch: { title: "Hi" } });
           yield* posts.update({ id, patch: { body: null } });
+
           return id;
         });
         expect(versions).toBeTypeOf("string");
@@ -548,6 +556,7 @@ describe("the grammar check", () => {
         );
         const { locales: _omitted, ...withoutLocales } = beforeWriteEvent("update", {});
         const none = yield* locales(withoutLocales);
+
         return { passed, refused, exempt, none, good: good.hash, bad: bad.hash };
       });
       expect(outcome).toEqual({

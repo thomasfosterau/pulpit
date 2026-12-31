@@ -6,7 +6,7 @@
  * channel. A query failure keeps its `SqlError`.
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -23,5 +23,5 @@ export const selectRows = <S extends Schema.Decoder<unknown>, E>(
 export const mintUuid = (db: StoreClient) =>
   Effect.flatMap(
     selectRows(db.sql`SELECT gen_random_uuid()::text AS id`, Schema.Struct({ id: Schema.String })),
-    (rows) => Effect.orDie(Effect.fromOption(Option.map(Arr.head(rows), (row) => row.id))),
+    (rows) => Effect.orDie(Effect.fromOption(Option.map(Array.head(rows), (row) => row.id))),
   );

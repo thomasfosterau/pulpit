@@ -15,20 +15,20 @@
  */
 
 // @effect-diagnostics experimentalApiUsage:off -- Effect's own zip encoder, used here alone and never in a public type, so a change to it stays in this file.
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Yaml from "effect/encoding/Yaml";
 import * as Zip from "effect/encoding/Zip";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Stream from "effect/Stream";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { blobKey, ContentHash, type BlobStore, type ListableBlobStore } from "./Blobs.ts";
 import { DocumentHash, type DocumentStore } from "./Documents.ts";
 import {
@@ -62,8 +62,9 @@ const ColumnRecord = Schema.Record(Schema.String, Schema.Json);
 const DateRecord = Schema.Record(Schema.String, Schema.DateFromString);
 const BigIntRecord = Schema.Record(Schema.String, Schema.BigIntFromString);
 
-const isDate = (value: ColumnValue): value is Date => P.isDate(value);
-const isJson = (value: ColumnValue): value is Schema.Json => !isDate(value) && !P.isBigInt(value);
+const isDate = (value: ColumnValue): value is Date => Predicate.isDate(value);
+const isJson = (value: ColumnValue): value is Schema.Json =>
+  !isDate(value) && !Predicate.isBigInt(value);
 
 /**
  * A {@link ChainState} as JSON: its columns, with the two kinds of value JSON
@@ -81,9 +82,9 @@ export const ExportedState = Schema.Struct({
     SchemaTransformation.transform({
       decode: ({ columns, dates, bigints }): ChainState => ({ ...columns, ...dates, ...bigints }),
       encode: (state: ChainState) => ({
-        columns: R.filter(state, isJson),
-        dates: R.filter(state, isDate),
-        bigints: R.filter(state, P.isBigInt),
+        columns: Record.filter(state, isJson),
+        dates: Record.filter(state, isDate),
+        bigints: Record.filter(state, Predicate.isBigInt),
       }),
     }),
   ),
@@ -420,26 +421,32 @@ const isDocumentHash = Schema.is(DocumentHash);
 /** A file's place in the archive: by content, so two nodes with the same bytes share it. */
 const filePath = (hash: ContentHash, filename: Option.Option<string>): string =>
   Option.match(
-    Option.flatMap(filename, (name) => Str.match(/\.[a-z0-9]{1,16}$/i)(name)),
+    Option.flatMap(filename, (name) => String.match(/\.[a-z0-9]{1,16}$/i)(name)),
     {
       onNone: () => `media/${hash}`,
-      onSome: ([extension]) => `media/${hash}${Str.toLowerCase(extension)}`,
+      onSome: ([extension]) => `media/${hash}${String.toLowerCase(extension)}`,
     },
   );
 
 /** The columns every exported version of a node carries, current first. */
 const statesOf = (state: ChainState, locales: LocaleStates): ReadonlyArray<ChainState> => [
   state,
-  ...R.values(locales),
+  ...Record.values(locales),
 ];
 
 const jsonOf = (value: ColumnValue): Schema.Json =>
-  isDate(value) ? value.toISOString() : P.isBigInt(value) ? String(value) : value;
+  isDate(value)
+    ? value.toISOString()
+    : Predicate.isBigInt(value)
+      ? globalThis.String(value)
+      : value;
 
 /** YAML front matter, empty values left out, over the body. */
 const markdownText = (frontMatter: Readonly<Record<string, Schema.Json>>, body: string) =>
   Effect.map(
-    Effect.orDie(Effect.fromResult(Yaml.stringify(R.filter(frontMatter, P.isNotNull)))),
+    Effect.orDie(
+      Effect.fromResult(Yaml.stringify(Record.filter(frontMatter, Predicate.isNotNull))),
+    ),
     (yaml) => `---\n${yaml}---\n${body === "" ? "" : `\n${body.trimEnd()}\n`}`,
   );
 
@@ -461,21 +468,27 @@ export const exportFamily = <Row extends LeafRow, Resource, E, R>(
   const chosen = Option.map(Option.fromUndefinedOr(definition.columns), HashSet.fromIterable);
   const exported = (column: string) =>
     Option.match(chosen, { onNone: () => true, onSome: HashSet.has(column) });
-  const kept = (state: ChainState): ChainState => R.filter(state, (_, column) => exported(column));
+  const kept = (state: ChainState): ChainState =>
+    Record.filter(state, (_, column) => exported(column));
   const documentColumns = definition.documents?.columns ?? [];
 
   /** A node's rows, one per locale, as its shared state and its locales. */
-  const nodeOf = (rows: Arr.NonEmptyReadonlyArray<Row>) => {
+  const nodeOf = (rows: Array.NonEmptyReadonlyArray<Row>) => {
     const { id, version, action, ...columns } = rows[0];
-    const state = R.filter(
+    const state = Record.filter(
       kept(columns),
       (_, column) => column !== LOCALE_COLUMN && !HashSet.has(translated, column),
     );
-    const locales: LocaleStates = R.fromEntries(
-      Arr.flatMap(localised ? rows : [], (row) => {
+    const locales: LocaleStates = Record.fromEntries(
+      Array.flatMap(localised ? rows : [], (row) => {
         const tag = row[LOCALE_COLUMN];
-        return P.isString(tag)
-          ? [[tag, R.filter(kept(row), (_, column) => HashSet.has(translated, column))] as const]
+        return Predicate.isString(tag)
+          ? [
+              [
+                tag,
+                Record.filter(kept(row), (_, column) => HashSet.has(translated, column)),
+              ] as const,
+            ]
           : [];
       }),
     );
@@ -493,8 +506,8 @@ export const exportFamily = <Row extends LeafRow, Resource, E, R>(
         ...(Option.isSome(after) && { after: after.value }),
       }),
       (page) =>
-        page.more && Arr.isReadonlyArrayNonEmpty(page.rows)
-          ? Effect.map(historyOf(id, Option.some(Arr.lastNonEmpty(page.rows))), (older) => [
+        page.more && Array.isReadonlyArrayNonEmpty(page.rows)
+          ? Effect.map(historyOf(id, Option.some(Array.lastNonEmpty(page.rows))), (older) => [
               ...page.rows,
               ...older,
             ])
@@ -502,33 +515,33 @@ export const exportFamily = <Row extends LeafRow, Resource, E, R>(
     );
 
   const documentsOf = (states: ReadonlyArray<ChainState>) => {
-    const hashes = Arr.dedupe(
-      Arr.flatMap(states, (state) =>
-        Arr.filter(
-          Arr.map(documentColumns, (column) => state[column]),
+    const hashes = Array.dedupe(
+      Array.flatMap(states, (state) =>
+        Array.filter(
+          Array.map(documentColumns, (column) => state[column]),
           isDocumentHash,
         ),
       ),
     );
-    return definition.documents === undefined || Arr.isArrayEmpty(hashes)
+    return definition.documents === undefined || Array.isArrayEmpty(hashes)
       ? Effect.succeed({})
       : Effect.map(definition.documents.store.getMany(hashes), (found) =>
-          R.fromEntries(HashMap.toEntries(found)),
+          Record.fromEntries(HashMap.toEntries(found)),
         );
   };
 
   const filesOf = (states: ReadonlyArray<ChainState>): Readonly<Record<string, string>> =>
     definition.files === undefined
       ? {}
-      : R.fromEntries(
+      : Record.fromEntries(
           // Oldest first, so that the current version names the file.
-          Arr.flatMap(Arr.reverse(states), (state) => {
+          Array.flatMap(Array.reverse(states), (state) => {
             const hash = state["contentHash"];
             return isContentHash(hash)
               ? [
                   [
                     hash,
-                    filePath(hash, Option.liftPredicate(state["filename"], P.isString)),
+                    filePath(hash, Option.liftPredicate(state["filename"], Predicate.isString)),
                   ] as const,
                 ]
               : [];
@@ -538,26 +551,29 @@ export const exportFamily = <Row extends LeafRow, Resource, E, R>(
   const render =
     definition.markdown ??
     ((source: MarkdownSource) =>
-      Effect.succeed<ExportedMarkdown>({ frontMatter: R.map(source.columns, jsonOf), body: "" }));
+      Effect.succeed<ExportedMarkdown>({
+        frontMatter: Record.map(source.columns, jsonOf),
+        body: "",
+      }));
 
   const exportNode = Effect.fnUntraced(function* (
-    rows: Arr.NonEmptyReadonlyArray<Row>,
+    rows: Array.NonEmptyReadonlyArray<Row>,
     readHistory: (id: string) => Effect.Effect<ReadonlyArray<VersionChange>, E, R>,
   ) {
     const node = nodeOf(rows);
-    const history = Arr.map(Arr.reverse(yield* readHistory(node.id)), (change) => ({
+    const history = Array.map(Array.reverse(yield* readHistory(node.id)), (change) => ({
       version: change.version,
       action: change.action,
       timestamp: change.timestamp,
       changeNote: change.changeNote,
       isMinor: change.minor,
       state: kept(change.state),
-      locales: R.map(change.locales ?? {}, kept),
+      locales: Record.map(change.locales ?? {}, kept),
     }));
     const current = statesOf(node.state, node.locales);
     const states = [
       ...current,
-      ...Arr.flatMap(history, ({ state, locales }) => statesOf(state, locales)),
+      ...Array.flatMap(history, ({ state, locales }) => statesOf(state, locales)),
     ];
     const documents = yield* documentsOf(states);
     const files = filesOf(states);
@@ -584,35 +600,37 @@ export const exportFamily = <Row extends LeafRow, Resource, E, R>(
           documents,
         });
         const hash = columns["contentHash"];
-        const file = P.isString(hash) ? R.get(files, hash) : Option.none();
+        const file = Predicate.isString(hash) ? Record.get(files, hash) : Option.none();
         const text = yield* markdownText(
           {
             ...rendered.frontMatter,
             id: node.id,
             type,
-            version: String(node.version),
+            version: globalThis.String(node.version),
             ...(Option.isSome(locale) && { locale: locale.value }),
             ...(Option.isSome(file) && { file: `../../${file.value}` }),
           },
           rendered.body,
         );
+
         const suffix = Option.match(locale, {
           onNone: () => "",
           onSome: (tag) => `.${segment(tag)}`,
         });
         return { path: `${base}${suffix}.md`, text };
       });
-    const texts = yield* R.isEmptyRecord(node.locales)
-      ? Effect.map(markdown(Option.none(), node.state), Arr.of)
+    const texts = yield* Record.isEmptyRecord(node.locales)
+      ? Effect.map(markdown(Option.none(), node.state), Array.of)
       : Effect.forEach(
-          R.toEntries(node.locales),
+          Record.toEntries(node.locales),
           ([tag, columns]) => markdown(Option.some(tag), { ...node.state, ...columns }),
           { concurrency: 1 },
         );
+
     return [
       { path: `${base}.json`, text: json },
       ...texts,
-      ...Arr.flatMap(R.toEntries(files), ([hash, path]) =>
+      ...Array.flatMap(Record.toEntries(files), ([hash, path]) =>
         isContentHash(hash) ? [{ path, blob: hash }] : [],
       ),
     ] satisfies ReadonlyArray<StagedEntry>;
@@ -647,8 +665,8 @@ export const exportFamily = <Row extends LeafRow, Resource, E, R>(
       Option.match(request.after, { onNone: () => always, onSome: (id) => gt("id", id) }),
       request.limit,
     );
-    const runs = Arr.isReadonlyArrayNonEmpty(read.rows)
-      ? Arr.groupWith(read.rows, (self, that) => self.id === that.id)
+    const runs = Array.isReadonlyArrayNonEmpty(read.rows)
+      ? Array.groupWith(read.rows, (self, that) => self.id === that.id)
       : [];
     const cut = localised && read.more === true;
     // A page of a localised leaf may end part-way through its last node: that
@@ -656,9 +674,9 @@ export const exportFamily = <Row extends LeafRow, Resource, E, R>(
     const complete = !cut
       ? runs
       : runs.length > 1
-        ? Arr.dropRight(runs, 1)
+        ? Array.dropRight(runs, 1)
         : yield* Effect.map(list(eq("id", read.rows[0]?.id ?? ""), MAX_PAGE_LIMIT), ({ rows }) =>
-            Arr.isReadonlyArrayNonEmpty(rows) ? [rows] : [],
+            Array.isReadonlyArrayNonEmpty(rows) ? [rows] : [],
           );
     const readHistory = (id: string) =>
       request.history
@@ -674,11 +692,12 @@ export const exportFamily = <Row extends LeafRow, Resource, E, R>(
     const entries = yield* Effect.forEach(complete, (rows) => exportNode(rows, readHistory), {
       concurrency: 1,
     });
+
     return {
       nodes: complete.length,
-      entries: Arr.flatten(entries),
+      entries: Array.flatten(entries),
       next:
-        read.more === true ? Option.map(Arr.last(complete), (rows) => rows[0].id) : Option.none(),
+        read.more === true ? Option.map(Array.last(complete), (rows) => rows[0].id) : Option.none(),
     };
   });
 
@@ -689,14 +708,14 @@ export const exportFamily = <Row extends LeafRow, Resource, E, R>(
 
 /** Throw for an export that can't run: no family, a repeated one, or files with nowhere to read them. */
 const checkDeclaration = <E, R>(definition: ExportDefinition<E, R>): void => {
-  const types = Arr.map(definition.families, (family) => family.type);
-  if (Arr.isArrayEmpty(types)) {
+  const types = Array.map(definition.families, (family) => family.type);
+  if (Array.isArrayEmpty(types)) {
     throw new ExportDeclarationError({ message: "an export needs at least one family" });
   }
-  if (Arr.dedupe(types).length !== types.length) {
+  if (Array.dedupe(types).length !== types.length) {
     throw new ExportDeclarationError({ message: "an export names a type more than once" });
   }
-  if (definition.blobs === undefined && Arr.some(definition.families, (family) => family.files)) {
+  if (definition.blobs === undefined && Array.some(definition.families, (family) => family.files)) {
     throw new ExportDeclarationError({ message: "a family with files needs `blobs`" });
   }
 };
@@ -706,7 +725,7 @@ const prefixOf = (account: ViewerAccount, job: string) =>
   `exports/${segment(account.id)}/${segment(job)}/`;
 
 const keyOf = (account: ViewerAccount, job: string, batch: number) =>
-  `${prefixOf(account, job)}${String(batch).padStart(8, "0")}.json`;
+  `${prefixOf(account, job)}${globalThis.String(batch).padStart(8, "0")}.json`;
 
 /** What `manifest.json` adds up while the archive streams. */
 interface Tally {
@@ -810,9 +829,13 @@ export const defineExport = <E, R>(definition: ExportDefinition<E, R>): ExportOp
   ): Option.Option<ExportCursor> =>
     Option.match(after, {
       onSome: (id) =>
-        Option.map(Arr.get(families, index), ({ type }) => ({ batch: batch + 1, type, after: id })),
+        Option.map(Array.get(families, index), ({ type }) => ({
+          batch: batch + 1,
+          type,
+          after: id,
+        })),
       onNone: () =>
-        Option.map(Arr.get(families, index + 1), ({ type }) => ({ batch: batch + 1, type })),
+        Option.map(Array.get(families, index + 1), ({ type }) => ({ batch: batch + 1, type })),
     });
 
   const stage = Effect.fn("export.stage")(function* (request: StageRequest) {
@@ -823,7 +846,7 @@ export const defineExport = <E, R>(definition: ExportDefinition<E, R>): ExportOp
       onSome: (at) => families.findIndex((family) => family.type === at.type),
     });
     const family = yield* Effect.fromOption(
-      Arr.get(families, index),
+      Array.get(families, index),
       () =>
         new UnknownExportFamily({
           type: Option.match(request.after, { onNone: () => "", onSome: (at) => at.type }),
@@ -853,6 +876,7 @@ export const defineExport = <E, R>(definition: ExportDefinition<E, R>): ExportOp
       ...STAGED,
       byteSize: bytes.byteLength,
     });
+
     return report;
   });
 
@@ -878,7 +902,8 @@ export const defineExport = <E, R>(definition: ExportDefinition<E, R>): ExportOp
               exportedAt: Option.orElse(sum.exportedAt, () => Option.some(page.exportedAt)),
               nodes: { ...sum.nodes, [page.type]: (sum.nodes[page.type] ?? 0) + page.nodes },
             }));
-            const entries = Arr.map(page.entries, (entry) => ({ entry, mtime: page.exportedAt }));
+
+            const entries = Array.map(page.entries, (entry) => ({ entry, mtime: page.exportedAt }));
             return [entries, Option.map(page.next, (next) => next.batch)] as const;
           }),
         );
@@ -897,6 +922,7 @@ export const defineExport = <E, R>(definition: ExportDefinition<E, R>): ExportOp
             written: HashSet.add(sum.written, path),
             missing: Option.isSome(bytes) ? sum.missing : [...sum.missing, path],
           }));
+
           return Option.toArray(
             Option.map(bytes, (content) => Zip.file(path, content, { mtime, method: "Store" })),
           );
@@ -907,6 +933,7 @@ export const defineExport = <E, R>(definition: ExportDefinition<E, R>): ExportOp
           const text = yield* Effect.orDie(
             Schema.encodeEffect(Manifest)({ format: 1, exportedAt, nodes, missingFiles: missing }),
           );
+
           return Zip.file(
             "manifest.json",
             text,
@@ -937,7 +964,7 @@ export const defineExport = <E, R>(definition: ExportDefinition<E, R>): ExportOp
     yield* Stream.paginate(Option.none<string>(), (after) =>
       Effect.map(staging.list(prefix, { after, limit: MAX_PAGE_LIMIT }), (keys) => [
         keys,
-        keys.length < MAX_PAGE_LIMIT ? Option.none() : Option.map(Arr.last(keys), Option.some),
+        keys.length < MAX_PAGE_LIMIT ? Option.none() : Option.map(Array.last(keys), Option.some),
       ]),
     ).pipe(Stream.runForEach((key) => staging.delete(key)));
   });

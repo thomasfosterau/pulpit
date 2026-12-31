@@ -25,14 +25,14 @@
  * @since 0.6.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import type { LeafAccess, ReadableRule } from "./Access.ts";
 import type * as HashSet from "effect/HashSet";
 import { always, MAX_SET_VALUES, pageWindow, type ListFilter, type Page } from "./Filter.ts";
@@ -93,7 +93,7 @@ const GAPS = /[\s\p{Cc}]+/gu;
 
 /** A name as it is stored: composed, trimmed, its gaps one space, a leading `#` dropped. */
 const tidyName = (name: string): string =>
-  Str.trim(Str.trim(name.normalize("NFC").replace(GAPS, " ")).replace(/^#+/u, ""));
+  String.trim(String.trim(name.normalize("NFC").replace(GAPS, " ")).replace(/^#+/u, ""));
 
 /**
  * The key two spellings of a tag share: the tidied name under Unicode
@@ -354,7 +354,7 @@ const mostUsed = Order.combine(
 const named = (name: string): Effect.Effect<Pick<Tag, "key" | "name">, InvalidTags> => {
   const tidy = tidyName(name);
   const key = tagKey(tidy);
-  if (Str.isEmpty(key)) return Effect.fail(new InvalidTags({ reason: "blank" }));
+  if (String.isEmpty(key)) return Effect.fail(new InvalidTags({ reason: "blank" }));
   return tidy.length > MAX_TAG_NAME_LENGTH
     ? Effect.fail(new InvalidTags({ reason: "too-long" }))
     : Effect.succeed({ key, name: tidy });
@@ -426,7 +426,7 @@ export const defineTags = <Kind extends string, E, R>(
   const { leaves, tags, policy } = definition;
   const viewer = knownViewerOf(definition.viewer);
   const signedIn = signedInAs(viewer);
-  const bound: ReadonlyArray<TaggedLeaf<E, R>> = R.values(leaves);
+  const bound: ReadonlyArray<TaggedLeaf<E, R>> = Record.values(leaves);
 
   const curator = Effect.filterOrFail(
     signedIn,
@@ -451,8 +451,9 @@ export const defineTags = <Kind extends string, E, R>(
         }),
       { concurrency: "unbounded" },
     );
+
     return HashMap.toValues(
-      Arr.reduce(Arr.flatten(counted), HashMap.empty<string, CountedTag>(), (sums, next) =>
+      Array.reduce(Array.flatten(counted), HashMap.empty<string, CountedTag>(), (sums, next) =>
         HashMap.modifyAt(sums, next.tag.id, (held) =>
           Option.some({
             tag: next.tag,
@@ -484,37 +485,39 @@ export const defineTags = <Kind extends string, E, R>(
   ) {
     yield* leaves[kind].ops.authorize(nodeId);
     if (names.length > MAX_TAGS_PER_NODE) return yield* new InvalidTags({ reason: "too-many" });
-    const wanted = Arr.dedupeWith(
+    const wanted = Array.dedupeWith(
       yield* Effect.forEach(names, named, { concurrency: 1 }),
-      (a, b) => a.key === b.key,
+      (left, right) => left.key === right.key,
     );
-    const held = Arr.dedupeWith(
-      Arr.isReadonlyArrayNonEmpty(wanted) ? yield* tags.ensure(wanted) : [],
-      (a, b) => a.id === b.id,
+    const held = Array.dedupeWith(
+      Array.isReadonlyArrayNonEmpty(wanted) ? yield* tags.ensure(wanted) : [],
+      (left, right) => left.id === right.id,
     );
     yield* tags.replace(
       nodeId,
-      Arr.map(held, (tag) => tag.id),
+      Array.map(held, (tag) => tag.id),
     );
-    return Arr.sort(
+
+    return Array.sort(
       held,
       Order.mapInput(byCodePoint, (tag: Tag) => tag.key),
     );
   });
 
   const ofNodes = Effect.fn("tags.ofNodes")(function* (kind: Kind, nodeIds: ReadonlyArray<string>) {
-    const wanted = Arr.dedupe(nodeIds);
-    if (!Arr.isReadonlyArrayNonEmpty(wanted) || wanted.length > MAX_SET_VALUES) {
+    const wanted = Array.dedupe(nodeIds);
+    if (!Array.isReadonlyArrayNonEmpty(wanted) || wanted.length > MAX_SET_VALUES) {
       return HashMap.empty<string, ReadonlyArray<Tag>>();
     }
     const readable = yield* leaves[kind].ops.getMany(wanted);
-    const shown = Arr.filter(wanted, (id) => HashMap.has(readable, id));
-    if (!Arr.isReadonlyArrayNonEmpty(shown)) return HashMap.empty<string, ReadonlyArray<Tag>>();
-    const byNode = Arr.groupBy(yield* tags.ofNodes(shown), (tagging) => tagging.nodeId);
+    const shown = Array.filter(wanted, (id) => HashMap.has(readable, id));
+    if (!Array.isReadonlyArrayNonEmpty(shown)) return HashMap.empty<string, ReadonlyArray<Tag>>();
+    const byNode = Array.groupBy(yield* tags.ofNodes(shown), (tagging) => tagging.nodeId);
+
     return HashMap.fromIterable(
-      Arr.map(shown, (id) => {
-        const taggings = Option.getOrElse(R.get(byNode, id), () => []);
-        return [id, Arr.map(taggings, ({ tag }) => tag)] as const;
+      Array.map(shown, (id) => {
+        const taggings = Option.getOrElse(Record.get(byNode, id), () => []);
+        return [id, Array.map(taggings, ({ tag }) => tag)] as const;
       }),
     );
   });
@@ -525,7 +528,8 @@ export const defineTags = <Kind extends string, E, R>(
     if (Option.isNone(found)) return yield* missing;
     const tag = found.value;
     const account = yield* viewer;
-    const counted = Arr.head(yield* visible(account, { tagId: Option.some(tag.id), prefix: "" }));
+    const counted = Array.head(yield* visible(account, { tagId: Option.some(tag.id), prefix: "" }));
+
     if (Option.isSome(counted)) return counted.value;
     return curates(account) ? { tag, count: 0 } : yield* missing;
   });
@@ -537,7 +541,8 @@ export const defineTags = <Kind extends string, E, R>(
   }) {
     const { limit, offset } = pageWindow(request);
     const all = yield* visible(yield* viewer, { tagId: Option.none(), prefix: "" });
-    const sorted = Arr.sort(all, request.orderBy === "count" ? mostUsed : byKey);
+
+    const sorted = Array.sort(all, request.orderBy === "count" ? mostUsed : byKey);
     return { rows: sorted.slice(offset, offset + limit), total: sorted.length };
   });
 
@@ -550,7 +555,8 @@ export const defineTags = <Kind extends string, E, R>(
     const prefix = tagKey(request.prefix);
     if (policy.canWriteCorpus(account)) return yield* tags.list({ prefix, limit, offset: 0 });
     const seen = yield* visible(Option.some(account), { tagId: Option.none(), prefix });
-    return Arr.map(Arr.take(Arr.sort(seen, byKey), limit), ({ tag }) => tag);
+
+    return Array.map(Array.take(Array.sort(seen, byKey), limit), ({ tag }) => tag);
   });
 
   const rename = Effect.fn("tags.rename")(function* (id: string, name: string) {
@@ -559,6 +565,7 @@ export const defineTags = <Kind extends string, E, R>(
     const outcome = yield* tags.rename(tag);
     if (outcome === "missing") return yield* new TagNotFound({ tag: id });
     if (outcome === "taken") return yield* new TagTaken({ key: tag.key });
+
     return tag;
   });
 
@@ -568,6 +575,7 @@ export const defineTags = <Kind extends string, E, R>(
   }) {
     yield* curator;
     const into = yield* known(request.into);
+
     if (request.from === request.into) return into;
     return (yield* tags.merge(request.from, request.into))
       ? into
@@ -577,6 +585,7 @@ export const defineTags = <Kind extends string, E, R>(
   const remove = Effect.fn("tags.delete")(function* (id: string) {
     yield* curator;
     const existed = yield* tags.delete(id);
+
     return existed ? undefined : yield* new TagNotFound({ tag: id });
   });
 

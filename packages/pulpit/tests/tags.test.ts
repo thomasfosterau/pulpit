@@ -9,7 +9,7 @@
 
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
@@ -37,8 +37,9 @@ import { admin, gardeneriaPolicy, member, NOW, otherMember } from "./fixtures.ts
 const tagOf = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const exit = yield* Effect.exit(effect);
+
     return Exit.isFailure(exit)
-      ? Option.map(Exit.findErrorOption(exit), (e) => e._tag)
+      ? Option.map(Exit.findErrorOption(exit), (value) => value._tag)
       : Option.none();
   });
 
@@ -101,6 +102,7 @@ const setup = () => {
           state: { visibility },
         });
         yield* tags.set(type, id, names);
+
         return id;
       }),
     );
@@ -115,6 +117,7 @@ const setup = () => {
         limit: 50,
         offset: 0,
       });
+
       return page.rows;
     });
   return { tags, store, as, create, idOf, listed, posts };
@@ -125,7 +128,7 @@ const owner = Option.some(member);
 const stranger = Option.some(otherMember);
 const curator = Option.some(admin);
 const keyed = (counts: ReadonlyArray<{ readonly tag: { key: string }; readonly count: number }>) =>
-  Arr.map(counts, ({ tag, count }) => [tag.key, count]);
+  Array.map(counts, ({ tag, count }) => [tag.key, count]);
 
 describe("tagKey", () => {
   it.each([
@@ -162,7 +165,7 @@ describe("set", () => {
       const { tags, as, create, posts } = setup();
       const id = yield* create("posts", "public", ["a", "b"]);
       const answered = yield* as(owner, tags.set("posts", id, ["c", "b"]));
-      expect(Arr.map(answered, ({ key }) => key)).toEqual(["b", "c"]);
+      expect(Array.map(answered, ({ key }) => key)).toEqual(["b", "c"]);
       expect(keyed((yield* as(reader, tags.list({ limit: 10, offset: 0 }))).rows)).toEqual([
         ["b", 1],
         ["c", 1],
@@ -201,7 +204,7 @@ describe("set", () => {
         );
       expect(yield* refused(["ok", " # "])).toBe("blank");
       expect(yield* refused(["ok", "x".repeat(MAX_TAG_NAME_LENGTH + 1)])).toBe("too-long");
-      expect(yield* refused(Arr.makeBy(MAX_TAGS_PER_NODE + 1, String))).toBe("too-many");
+      expect(yield* refused(Array.makeBy(MAX_TAGS_PER_NODE + 1, String))).toBe("too-many");
       expect(yield* store.list({ prefix: "", limit: 10, offset: 0 })).toEqual([]);
     }),
   );
@@ -229,7 +232,7 @@ describe("reads disclose nothing about a hidden node (TAG-001)", () => {
       expect(yield* tagOf(as(reader, tags.get("never")))).toEqual(Option.some("TagNotFound"));
       expect(HashMap.size(yield* as(stranger, tags.ofNodes("notes", [hidden])))).toBe(0);
       expect(
-        Arr.map(yield* as(stranger, tags.suggest({ prefix: "S", limit: 10 })), ({ key }) => key),
+        Array.map(yield* as(stranger, tags.suggest({ prefix: "S", limit: 10 })), ({ key }) => key),
       ).toEqual(["shared"]);
     }),
   );
@@ -259,12 +262,14 @@ describe("reads disclose nothing about a hidden node (TAG-001)", () => {
       const tagged = yield* create("posts", "public", ["b", "a"]);
       const bare = yield* create("posts", "public", []);
       const found = yield* as(reader, tags.ofNodes("posts", [tagged, bare, "missing"]));
-      const keys = HashMap.map(found, (some) => Arr.map(some, ({ key }) => key));
-      expect(HashMap.toEntries(keys).toSorted(([a], [b]) => a.localeCompare(b))).toEqual(
+      const keys = HashMap.map(found, (some) => Array.map(some, ({ key }) => key));
+      expect(
+        HashMap.toEntries(keys).toSorted(([left], [right]) => left.localeCompare(right)),
+      ).toEqual(
         [
           [tagged, ["a", "b"]],
           [bare, []],
-        ].toSorted(([a], [b]) => String(a).localeCompare(String(b))),
+        ].toSorted(([first], [second]) => String(first).localeCompare(String(second))),
       );
     }),
   );
@@ -278,7 +283,7 @@ describe("suggest", () => {
       const typed = tags.suggest({ prefix: " UN", limit: 10 });
       expect(yield* tagOf(as(reader, typed))).toEqual(Option.some("Unauthorized"));
       expect(yield* as(stranger, typed)).toEqual([]);
-      expect(Arr.map(yield* as(curator, typed), ({ name }) => name)).toEqual(["Unused"]);
+      expect(Array.map(yield* as(curator, typed), ({ name }) => name)).toEqual(["Unused"]);
       expect((yield* as(curator, tags.get("unused"))).count).toBe(0);
     }),
   );
@@ -299,8 +304,8 @@ describe("curation", () => {
           ],
           { concurrency: 1 },
         );
-      expect(yield* answers(owner)).toEqual(Arr.replicate(Option.some("Forbidden"), 3));
-      expect(yield* answers(reader)).toEqual(Arr.replicate(Option.some("Unauthorized"), 3));
+      expect(yield* answers(owner)).toEqual(Array.replicate(Option.some("Forbidden"), 3));
+      expect(yield* answers(reader)).toEqual(Array.replicate(Option.some("Unauthorized"), 3));
     }),
   );
 

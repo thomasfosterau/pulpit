@@ -21,7 +21,7 @@ import {
   type VersionChange,
   type VersionChainEntry,
 } from "@thomasfosterau/pulpit/VersionChain";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -30,10 +30,10 @@ import * as HashMap from "effect/HashMap";
 import * as Match from "effect/Match";
 import { identity } from "effect/Function";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import {
@@ -95,7 +95,7 @@ type RootLog = Array<Option.Option<string>>;
 const present = <K extends string, V>(key: K, value: Option.Option<V>) =>
   Option.match(value, {
     onNone: () => ({}),
-    onSome: (defined) => R.singleton(key, defined),
+    onSome: (defined) => Record.singleton(key, defined),
   });
 
 const toMetadataVersion = (change: VersionChange) => ({
@@ -114,11 +114,14 @@ const metadataReader = (memory: InMemoryVersionChain): ErasedLeafChain<never>["m
   entries: (id, versions) =>
     Effect.sync(() =>
       HashMap.fromIterable(
-        Arr.map(
-          Arr.filter(memory.rows(), (row) => row.id === id && Arr.contains(versions, row.version)),
+        Array.map(
+          Array.filter(
+            memory.rows(),
+            (row) => row.id === id && Array.contains(versions, row.version),
+          ),
           (row) =>
             [
-              String(row.version),
+              globalThis.String(row.version),
               {
                 version: row.version,
                 action: row.action,
@@ -132,7 +135,7 @@ const metadataReader = (memory: InMemoryVersionChain): ErasedLeafChain<never>["m
     ),
   versions: (request) =>
     Effect.map(memory.versions(request), (page) => ({
-      rows: Arr.map(page.rows, toMetadataVersion),
+      rows: Array.map(page.rows, toMetadataVersion),
       more: page.more,
     })),
 });
@@ -150,7 +153,7 @@ const fakeLeafChain = (memory: InMemoryVersionChain, roots: RootLog): ErasedLeaf
           ...present(
             "locales",
             Option.map(Option.fromUndefinedOr(input.keyed), (keyed) =>
-              R.map(
+              Record.map(
                 keyed,
                 Option.match({ onNone: () => null, onSome: (patch) => fromOptions(patch) }),
               ),
@@ -172,7 +175,9 @@ const fakeLeafChain = (memory: InMemoryVersionChain, roots: RootLog): ErasedLeaf
           state: fromOptions(input.state),
           ...present(
             "locales",
-            Option.map(Option.fromUndefinedOr(input.keyed), (keyed) => R.map(keyed, fromOptions)),
+            Option.map(Option.fromUndefinedOr(input.keyed), (keyed) =>
+              Record.map(keyed, fromOptions),
+            ),
           ),
           actorId: Option.fromUndefinedOr(input.actor),
           ...present("changeNote", Option.fromUndefinedOr(input.root?.changeNote)),
@@ -209,14 +214,14 @@ const fakeLeafChain = (memory: InMemoryVersionChain, roots: RootLog): ErasedLeaf
           action: snapshot.action,
           timestamp: DateTime.fromDateUnsafe(snapshot.timestamp),
           state: toOptions(snapshot.state),
-          keyed: R.map(snapshot.locales ?? {}, toOptions),
+          keyed: Record.map(snapshot.locales ?? {}, toOptions),
         }),
       }),
     head: (id) => Effect.map(memory.head(id), Option.map(toChainEntry)),
     history: (id, limit) =>
       Effect.mapBoth(memory.history(id, limit), {
         onFailure: pg.NodeNotFound,
-        onSuccess: Arr.map(toChainEntry),
+        onSuccess: Array.map(toChainEntry),
       }),
   };
 };
@@ -264,6 +269,7 @@ describe("fromLeafChain — proposedBy, the root version extra", () => {
     Effect.gen(function* () {
       const context = harness(recordsProposedBy);
       yield* context.chain.create({ id: Option.some(ID), state: { title: "A" }, actorId });
+
       return context;
     });
 
@@ -381,7 +387,7 @@ describe("fromLeafChain — the driver's own failure", () => {
         ],
         { concurrency: 1 },
       );
-      expect(Arr.map(outcomes, (error) => error === failure)).toEqual(Arr.replicate(true, 10));
+      expect(Array.map(outcomes, (error) => error === failure)).toEqual(Array.replicate(true, 10));
     }),
   );
 });
@@ -414,8 +420,8 @@ describe("makeVersionChains", () => {
       tables,
       client: Db,
     });
-    expect(Arr.sort(R.keys(chains), Str.Order)).toEqual(["links", "notes", "posts"]);
-    expect(Arr.sort(R.keys(chains.notes), Str.Order)).toEqual([
+    expect(Array.sort(Record.keys(chains), String.Order)).toEqual(["links", "notes", "posts"]);
+    expect(Array.sort(Record.keys(chains.notes), String.Order)).toEqual([
       "create",
       "delete",
       "getVersion",
@@ -435,6 +441,6 @@ describe("makeVersionChains", () => {
       tables: plainTables,
       client: Db,
     });
-    expect(Arr.sort(R.keys(chains), Str.Order)).toEqual(["links", "notes", "posts"]);
+    expect(Array.sort(Record.keys(chains), String.Order)).toEqual(["links", "notes", "posts"]);
   });
 });

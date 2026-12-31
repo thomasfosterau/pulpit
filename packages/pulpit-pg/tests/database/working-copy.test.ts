@@ -8,12 +8,12 @@
 import { eq } from "@thomasfosterau/effect-orm/Expr";
 import type { WorkingCopy, WorkingCopyKey } from "@thomasfosterau/pulpit/WorkingCopy";
 import { makeInMemoryWorkingCopyStore } from "@thomasfosterau/pulpit/testing";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import * as Order from "effect/Order";
 import { beforeEach, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
@@ -28,10 +28,13 @@ const chains = makeVersionChains({ tree, tables, client: Db });
 const store = makeWorkingCopyStore({ table: workingCopies, client: Db });
 let memory = makeInMemoryWorkingCopyStore();
 
-const node = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const [n1 = "", n2 = "", n3 = ""] = Arr.map([1, 2, 3], node);
+const node = (count: number) =>
+  `00000000-0000-4000-8000-${globalThis.String(count).padStart(12, "0")}`;
+const [n1 = "", n2 = "", n3 = ""] = Array.map([1, 2, 3], node);
 const at = (minute: number) =>
-  DateTime.toDate(DateTime.makeUnsafe(`2026-11-01T12:${String(minute).padStart(2, "0")}:00.000Z`));
+  DateTime.toDate(
+    DateTime.makeUnsafe(`2026-11-01T12:${globalThis.String(minute).padStart(2, "0")}:00.000Z`),
+  );
 
 const copy = (title: string, baseVersion: bigint, minute: number): WorkingCopy => ({
   patch: { title },
@@ -48,10 +51,10 @@ beforeEach(() =>
       yield* db.insert(accounts).values([{ id: "ana" }, { id: "ben" }]);
       yield* Effect.forEach(
         [1, 2, 3, 4],
-        (n) =>
+        (count) =>
           chains.links.create({
-            id: Option.some(node(n)),
-            state: { title: `link ${String(n)}`, href: null },
+            id: Option.some(node(count)),
+            state: { title: `link ${globalThis.String(count)}`, href: null },
             actorId: Option.none(),
           }),
         { concurrency: 1 },
@@ -82,7 +85,8 @@ const stored = () =>
           savedAt: workingCopies.savedAt,
         })
         .from(workingCopies);
-      return Arr.map(
+
+      return Array.map(
         rows,
         (row) =>
           [
@@ -93,7 +97,7 @@ const stored = () =>
     }),
   );
 
-const byKey = Order.mapInput(Str.Order, ([entry]: readonly [string, unknown]) => entry);
+const byKey = Order.mapInput(String.Order, ([entry]: readonly [string, unknown]) => entry);
 
 describe("WorkingCopyStore over PostgreSQL agrees with the in-memory store", () => {
   it.live("put writes the copy and get reads it back; an absent key has none", () =>
@@ -116,10 +120,10 @@ describe("WorkingCopyStore over PostgreSQL agrees with the in-memory store", () 
       });
       // Another editor's copy of the same node is untouched.
       yield* putBoth({ id: n1, userId: "ben" }, copy("ben's", 1n, 3));
-      expect(Arr.sort(yield* stored(), byKey)).toEqual(
-        Arr.sort(
+      expect(Array.sort(yield* stored(), byKey)).toEqual(
+        Array.sort(
           HashMap.toEntries(memory.copies()),
-          Order.mapInput(Str.Order, ([entry]: readonly [string, unknown]) => entry),
+          Order.mapInput(String.Order, ([entry]: readonly [string, unknown]) => entry),
         ),
       );
     }),
@@ -158,10 +162,10 @@ describe("WorkingCopyStore over PostgreSQL agrees with the in-memory store", () 
         memory: 0,
       });
       // Ben's copy went untouched.
-      expect(Arr.sort(yield* stored(), byKey)).toEqual(
-        Arr.sort(
+      expect(Array.sort(yield* stored(), byKey)).toEqual(
+        Array.sort(
           HashMap.toEntries(memory.copies()),
-          Order.mapInput(Str.Order, ([entry]: readonly [string, unknown]) => entry),
+          Order.mapInput(String.Order, ([entry]: readonly [string, unknown]) => entry),
         ),
       );
     }),

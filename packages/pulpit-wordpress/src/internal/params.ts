@@ -6,11 +6,11 @@
  * @internal
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import {
   always,
@@ -142,7 +142,7 @@ const readerOf = (query: Query, timeZone: string) => {
   const refuse = (name: string, message: string) => {
     bad.push([name, message]);
   };
-  const present = (name: string) => Arr.contains(query.names, name);
+  const present = (name: string) => Array.contains(query.names, name);
   const integer = (name: string, min: number, max: number, fallback: number): number =>
     Option.match(query.scalar(name), {
       onNone: () => fallback,
@@ -168,7 +168,7 @@ const readerOf = (query: Query, timeZone: string) => {
     Option.match(query.scalar(name), {
       onNone: () => fallback,
       onSome: (raw) => {
-        const found = Arr.findFirst(allowed, (value) => value === raw);
+        const found = Array.findFirst(allowed, (value) => value === raw);
         if (Option.isNone(found)) refuse(name, `${name} is not one of ${allowed.join(", ")}.`);
         return Option.getOrElse(found, () => fallback);
       },
@@ -225,7 +225,8 @@ const checked = <P extends { readonly orderby: string; readonly include: Option.
   bad: ReadonlyArray<readonly [string, string]>,
   params: P,
 ): Effect.Effect<P, WpRestError> => {
-  if (Arr.isReadonlyArrayNonEmpty(bad)) return Effect.fail(invalidParams(R.fromEntries(bad)));
+  if (Array.isReadonlyArrayNonEmpty(bad))
+    return Effect.fail(invalidParams(Record.fromEntries(bad)));
   if (params.orderby === "include" && Option.isNone(params.include)) {
     return Effect.fail(
       new WpRestError({
@@ -252,27 +253,27 @@ export const collectionParams = (
   Effect.suspend(() => {
     const { bad, refuse, present, integer, oneOf, list, date, paging } = readerOf(query, timeZone);
 
-    Arr.filter(UNSUPPORTED, present).forEach((name) =>
+    Array.filter(UNSUPPORTED, present).forEach((name) =>
       refuse(name, `${name} is not supported by this API.`),
     );
     const typed = typedParameters(type);
-    Arr.filter(
+    Array.filter(
       TYPED,
-      (name) => present(name) && !Arr.some(typed, ([taken]) => taken === name),
+      (name) => present(name) && !Array.some(typed, ([taken]) => taken === name),
     ).forEach((name) => refuse(name, `${name} is not supported for this post type.`));
-    Arr.filter(
+    Array.filter(
       typed,
       ([name, column]) => present(name) && Option.isNone(columnOf(columns, column)),
     ).forEach(([name]) => refuse(name, `${name} is not supported for this post type.`));
 
-    Arr.filter(TAXONOMIES, ([, taxonomy]) => !Arr.contains(taxonomies, taxonomy)).forEach(
+    Array.filter(TAXONOMIES, ([, taxonomy]) => !Array.contains(taxonomies, taxonomy)).forEach(
       ([base]) =>
         [base, `${base}_exclude`]
           .filter(present)
           .forEach((name) => refuse(name, `${name} is not supported for this post type.`)),
     );
-    const terms = Arr.getSomes(
-      Arr.flatMap(taxonomies, (taxonomy) =>
+    const terms = Array.getSomes(
+      Array.flatMap(taxonomies, (taxonomy) =>
         (["include", "exclude"] as const).map((mode) =>
           Option.map(
             list(mode === "include" ? taxonomyBase(taxonomy) : `${taxonomyBase(taxonomy)}_exclude`),
@@ -306,13 +307,13 @@ export const collectionParams = (
     const statuses = Option.getOrElse(list("status"), () => [
       type === "attachment" ? "inherit" : "publish",
     ]);
-    Arr.filter(statuses, (status) => !Arr.contains(STATUSES, status)).forEach((status) =>
+    Array.filter(statuses, (status) => !Array.contains(STATUSES, status)).forEach((status) =>
       refuse("status", `status[${status}] is not one of ${STATUSES.join(", ")}.`),
     );
     const mediaType = list("media_type");
-    Arr.filter(
+    Array.filter(
       Option.getOrElse(mediaType, () => []),
-      (value) => !Arr.contains(MEDIA_TYPES, value),
+      (value) => !Array.contains(MEDIA_TYPES, value),
     ).forEach((value) =>
       refuse("media_type", `media_type[${value}] is not one of ${MEDIA_TYPES.join(", ")}.`),
     );
@@ -393,7 +394,7 @@ export const termParams = (
     }
     const requested = oneOf("orderby", [...TERM_ORDERS, ...UNSUPPORTED_TERM_ORDERS], "name");
     const orderby = Option.getOrElse(
-      Arr.findFirst(TERM_ORDERS, (order) => order === requested),
+      Array.findFirst(TERM_ORDERS, (order) => order === requested),
       () => {
         refuse("orderby", `orderby ${requested} is not supported for this taxonomy.`);
         return "name" as const;
@@ -452,7 +453,7 @@ export const userParams = (
 ): Effect.Effect<UserParams, WpRestError> =>
   Effect.suspend(() => {
     const { bad, refuse, present, oneOf, paging, context } = readerOf(query, timeZone);
-    Arr.filter(UNSUPPORTED_USER_PARAMS, present).forEach((name) =>
+    Array.filter(UNSUPPORTED_USER_PARAMS, present).forEach((name) =>
       refuse(name, `${name} is not supported by this API.`),
     );
     oneOf("who", ["authors"] as const, "authors");
@@ -461,18 +462,18 @@ export const userParams = (
       [...USER_ORDERS, ...FORBIDDEN_USER_ORDERS, ...UNSUPPORTED_USER_ORDERS],
       "name",
     );
-    if (Arr.contains<string>(UNSUPPORTED_USER_ORDERS, requested)) {
+    if (Array.contains<string>(UNSUPPORTED_USER_ORDERS, requested)) {
       refuse("orderby", `orderby ${requested} is not supported by this API.`);
     }
     const params: UserParams = {
       context: context(),
       ...paging("asc"),
       orderby: Option.getOrElse(
-        Arr.findFirst(USER_ORDERS, (order) => order === requested),
+        Array.findFirst(USER_ORDERS, (order) => order === requested),
         () => "name" as const,
       ),
       forbiddenOrderby: Option.liftPredicate(requested, (order) =>
-        Arr.contains<string>(FORBIDDEN_USER_ORDERS, order),
+        Array.contains<string>(FORBIDDEN_USER_ORDERS, order),
       ),
     };
     return checked(bad, params);
@@ -485,9 +486,9 @@ export const embedsOf = (query: Query): ((rel: string) => boolean) =>
   Option.match(query.list("_embed"), {
     onNone: () => () => false,
     onSome: (rels) => {
-      const named = Arr.filter(rels, (rel) => rel !== "1" && rel !== "true");
-      return Arr.isReadonlyArrayNonEmpty(named)
-        ? (rel: string) => Arr.contains(named, rel)
+      const named = Array.filter(rels, (rel) => rel !== "1" && rel !== "true");
+      return Array.isReadonlyArrayNonEmpty(named)
+        ? (rel: string) => Array.contains(named, rel)
         : () => true;
     },
   });
@@ -562,8 +563,8 @@ export const checkStatuses = (
 ): Effect.Effect<void, WpRestError> => {
   const fallback = type === "attachment" ? "inherit" : "publish";
   const beyond = Option.match(viewer, {
-    onNone: () => Arr.some(statuses, (status) => status !== fallback),
-    onSome: (account) => Arr.contains(statuses, "trash") && !policy.canViewDeleted(account),
+    onNone: () => Array.some(statuses, (status) => status !== fallback),
+    onSome: (account) => Array.contains(statuses, "trash") && !policy.canViewDeleted(account),
   });
   return beyond
     ? Effect.fail(

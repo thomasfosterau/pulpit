@@ -26,6 +26,7 @@ import { gardeneriaPolicy, member, moderator, NOW, otherMember } from "./fixture
 const tagOf = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const exit = yield* Effect.exit(effect);
+
     return Exit.isFailure(exit)
       ? Option.map(Exit.findErrorOption(exit), (error) => error._tag)
       : Option.none();

@@ -21,13 +21,13 @@
  * @module tests/discovery
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as TestClock from "effect/testing/TestClock";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
@@ -82,7 +82,10 @@ const toResource = (row: LeafRow): Resource => {
 
 const project = (resource: Resource) => ({
   // A localised leaf's shared row carries no title: its titles are the locales'.
-  title: Option.getOrElse(Option.liftPredicate(resource.attributes["title"], P.isString), () => ""),
+  title: Option.getOrElse(
+    Option.liftPredicate(resource.attributes["title"], Predicate.isString),
+    () => "",
+  ),
   summary: Option.none<string>(),
   image: Option.none<{ readonly url: string; readonly alt: Option.Option<string> }>(),
   schemaType: "Article",
@@ -160,7 +163,7 @@ const walk = (
   after: Option.Option<DiscoveryCursor> = Option.none(),
 ): Effect.Effect<ReadonlyArray<string>> =>
   Effect.flatMap(read(afterCursor({ limit }, after)), (page) => {
-    const ids = Arr.map(page.items, (item) => item.id);
+    const ids = Array.map(page.items, (item) => item.id);
     return Option.isNone(page.next)
       ? Effect.succeed(ids)
       : Effect.map(walk(read, limit, page.next), (rest) => [...ids, ...rest]);
@@ -191,11 +194,11 @@ const walkRecent = (
   );
 
 describe("what is discoverable (an owned leaf)", () => {
-  const cells = Arr.flatMap(["public", "followers", "private"] as const, (visibility) =>
-    Arr.flatMap([false, true], (draft) =>
-      Arr.flatMap(["approved", "pending", "rejected"] as const, (moderationState) =>
-        Arr.flatMap([false, true], (tombstoned) =>
-          Arr.map([false, true], (pathed) => ({
+  const cells = Array.flatMap(["public", "followers", "private"] as const, (visibility) =>
+    Array.flatMap([false, true], (draft) =>
+      Array.flatMap(["approved", "pending", "rejected"] as const, (moderationState) =>
+        Array.flatMap([false, true], (tombstoned) =>
+          Array.map([false, true], (pathed) => ({
             visibility,
             draft,
             moderationState,
@@ -208,8 +211,8 @@ describe("what is discoverable (an owned leaf)", () => {
   );
   const idOf = (cell: (typeof cells)[number]) =>
     `n-${cell.visibility}-${String(cell.draft)}-${cell.moderationState}-${String(cell.tombstoned)}-${String(cell.pathed)}`;
-  const expected = Arr.map(
-    Arr.filter(
+  const expected = Array.map(
+    Array.filter(
       cells,
       (cell) =>
         cell.visibility === "public" &&
@@ -243,6 +246,7 @@ describe("what is discoverable (an owned leaf)", () => {
         }),
       { concurrency: 1 },
     );
+
     return defineDiscovery({ leaf, paths, feedColumn: "createdAt", project });
   });
 
@@ -260,7 +264,9 @@ describe("what is discoverable (an owned leaf)", () => {
     Effect.gen(function* () {
       const ids = yield* run(Effect.flatMap(seed(), (discovery) => walk(discovery.sitemap, 1000)));
       expect(ids).toEqual(
-        Arr.sort(expected, (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)),
+        Array.sort(expected, (left: string, right: string) =>
+          left < right ? -1 : left > right ? 1 : 0,
+        ),
       );
     }),
   );
@@ -277,10 +283,12 @@ describe("what is discoverable (an owned leaf)", () => {
           ),
         );
         expect(feed).toEqual(expected);
-        expect(Arr.dedupe(sitemap)).toEqual(sitemap);
-        expect(Arr.sort(sitemap, (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0))).toEqual(
-          sitemap,
-        );
+        expect(Array.dedupe(sitemap)).toEqual(sitemap);
+        expect(
+          Array.sort(sitemap, (left: string, right: string) =>
+            left < right ? -1 : left > right ? 1 : 0,
+          ),
+        ).toEqual(sitemap);
         expect(sitemap.length).toBe(expected.length);
       }),
   );
@@ -354,12 +362,13 @@ describe("keyset paging", () => {
           const discovery = defineDiscovery({ leaf, paths, feedColumn: "createdAt", project });
           const first = yield* discovery.feed({ limit: 1 });
           const second = yield* discovery.feed(afterCursor({ limit: 1 }, first.next));
+
           return { first, second };
         }),
       );
       expect(pages.first.items).toEqual([]);
       expect(Option.isSome(pages.first.next)).toBe(true);
-      expect(Arr.map(pages.second.items, (item) => item.id)).toEqual(["g-1"]);
+      expect(Array.map(pages.second.items, (item) => item.id)).toEqual(["g-1"]);
     }),
   );
 
@@ -446,7 +455,7 @@ describe("canonical path reads", () => {
       const page = yield* run(
         defineDiscovery({ leaf, paths, feedColumn: "createdAt", project }).feed({ limit: 3 }),
       );
-      expect(Arr.map(page.items, (item) => item.path)).toEqual(["/a", "/b", "/c"]);
+      expect(Array.map(page.items, (item) => item.path)).toEqual(["/a", "/b", "/c"]);
       expect(singles).toBe(3);
     }),
   );
@@ -480,11 +489,11 @@ describe("a publish-gated leaf", () => {
           });
         }),
       );
-      expect(Arr.map(page.items, (item) => item.id)).toEqual(["live"]);
+      expect(Array.map(page.items, (item) => item.id)).toEqual(["live"]);
       expect(page.items[0]?.metadata.title).toBe("live v0");
       expect(
         Option.getOrUndefined(
-          Option.flatMap(Arr.head(page.items), (item) => lastModified(item.metadata)),
+          Option.flatMap(Array.head(page.items), (item) => lastModified(item.metadata)),
         )?.getTime(),
       ).toBe(at(10).getTime());
     }),
@@ -564,7 +573,7 @@ describe("the declaration", () => {
           }).sitemap({ limit: 10 });
         }),
       );
-      expect(Arr.map(page.items, (item) => item.id)).toEqual(["a"]);
+      expect(Array.map(page.items, (item) => item.id)).toEqual(["a"]);
     }),
   );
 });
@@ -579,8 +588,8 @@ describe("purgeHintHook", () => {
     "publish",
     "unpublish",
   ];
-  const cases = Arr.flatMap([false, true], (publishGated) =>
-    Arr.map(actions, (action) => ({
+  const cases = Array.flatMap([false, true], (publishGated) =>
+    Array.map(actions, (action) => ({
       label: `${publishGated ? "gated" : "ungated"} ${action}`,
       publishGated,
       action,
@@ -592,7 +601,7 @@ describe("purgeHintHook", () => {
     Effect.gen(function* () {
       const emitted = yield* run(
         Effect.gen(function* () {
-          const hints = yield* Effect.sync(() => Arr.empty<PurgeHint>());
+          const hints = yield* Effect.sync(() => Array.empty<PurgeHint>());
           const collected: Array<PurgeHint> = [...hints];
           const hook = purgeHintHook<Resource>({
             publishGated,
@@ -605,6 +614,7 @@ describe("purgeHintHook", () => {
             resource: Option.none(),
             publication: Option.none(),
           });
+
           return collected;
         }),
       );
@@ -659,7 +669,9 @@ describe("a localised leaf", () => {
         yield* ops.create({
           id: Option.some(id),
           state: { visibility, draft: false, createdAt: at(minutes) },
-          locales: R.fromEntries(Arr.map(locales, (tag) => [tag, { title: `${id}-${tag}` }])),
+          locales: Record.fromEntries(
+            Array.map(locales, (tag) => [tag, { title: `${id}-${tag}` }]),
+          ),
         });
         yield* paths.claim(id, `/${id}`);
       });
@@ -675,6 +687,7 @@ describe("a localised leaf", () => {
     yield* Effect.forEach(["a", "b", "c", "d", "e", "f"], (id) => publish(id), { concurrency: 1 });
     yield* publish("g", Option.some(DateTime.toDate(DateTime.makeUnsafe(NOW.getTime() + 60_000))));
     yield* ops.update({ id: "e", patch: {}, locales: { fr: { title: "e-fr" } } });
+
     return defineDiscovery({ leaf, paths, feedColumn: "createdAt", project });
   });
   /** Walk every page of a read, `limit` at a time, keeping each item. */
@@ -700,8 +713,10 @@ describe("a localised leaf", () => {
           Effect.flatMap(site(), (discovery) => walkItems(discovery.feed, { limit })),
         );
         // A page may end inside a node's locales, and on a tie, without a skip or a repeat.
-        expect(Arr.map(items, pair)).toEqual(feedOrder);
-        expect(Arr.every(items, (item) => Arr.isReadonlyArrayEmpty(item.alternates))).toBe(true);
+        expect(Array.map(items, pair)).toEqual(feedOrder);
+        expect(Array.every(items, (item) => Array.isReadonlyArrayEmpty(item.alternates))).toBe(
+          true,
+        );
       }),
   );
 
@@ -712,10 +727,10 @@ describe("a localised leaf", () => {
         const items = yield* run(
           Effect.flatMap(site(), (discovery) => walkItems(discovery.feed, { limit: 1000 })),
         );
-        const listed = Arr.map(items, pair);
+        const listed = Array.map(items, pair);
         expect(listed).not.toContain("e:fr");
         expect(
-          Arr.filter(listed, (value) => value.startsWith("f:") || value.startsWith("g:")),
+          Array.filter(listed, (value) => value.startsWith("f:") || value.startsWith("g:")),
         ).toEqual([]);
       }),
   );
@@ -727,7 +742,7 @@ describe("a localised leaf", () => {
           walkItems(discovery.feed, { limit: 1, locale: "fr" }),
         ),
       );
-      expect(Arr.map(items, pair)).toEqual(["a:fr", "c:fr"]);
+      expect(Array.map(items, pair)).toEqual(["a:fr", "c:fr"]);
     }),
   );
 
@@ -749,11 +764,13 @@ describe("a localised leaf", () => {
         const items = yield* run(
           Effect.flatMap(site(), (discovery) => walkItems(discovery.sitemap, { limit })),
         );
-        expect(Arr.sort(Arr.map(items, pair), Order.String)).toEqual(R.keys(sitemapAlternates));
-        expect(R.fromEntries(Arr.map(items, (item) => [pair(item), item.alternates]))).toEqual(
-          sitemapAlternates,
+        expect(Array.sort(Array.map(items, pair), Order.String)).toEqual(
+          Record.keys(sitemapAlternates),
         );
-        expect(Arr.every(items, (item) => item.path === `/${item.id}`)).toBe(true);
+        expect(
+          Record.fromEntries(Array.map(items, (item) => [pair(item), item.alternates])),
+        ).toEqual(sitemapAlternates);
+        expect(Array.every(items, (item) => item.path === `/${item.id}`)).toBe(true);
       }),
   );
 
@@ -763,18 +780,18 @@ describe("a localised leaf", () => {
         Effect.flatMap(site(), (discovery) => discovery.sitemap({ limit: 2 })),
       );
       // a's two locales fill the page; the next page starts after a.
-      expect(Arr.map(two.items, pair)).toEqual(["a:en", "a:fr"]);
+      expect(Array.map(two.items, pair)).toEqual(["a:en", "a:fr"]);
       expect(Option.map(two.next, (cursor) => cursor.id)).toEqual(Option.some("a"));
       const three = yield* run(
         Effect.flatMap(site(), (discovery) => discovery.sitemap({ limit: 4 })),
       );
       // a, b and part of c fit four rows: the page ends before c, which the next page holds whole.
-      expect(Arr.map(three.items, pair)).toEqual(["a:en", "a:fr", "b:en"]);
+      expect(Array.map(three.items, pair)).toEqual(["a:en", "a:fr", "b:en"]);
       const one = yield* run(
         Effect.flatMap(site(), (discovery) => discovery.sitemap({ limit: 1 })),
       );
       // A page holding only one node holds all of its locales, past the limit.
-      expect(Arr.sort(Arr.map(one.items, pair), Order.String)).toEqual(["a:en", "a:fr"]);
+      expect(Array.sort(Array.map(one.items, pair), Order.String)).toEqual(["a:en", "a:fr"]);
     }),
   );
 
@@ -787,7 +804,7 @@ describe("a localised leaf", () => {
             walkRecent(defineRecentChanges([discovery]).changes, limit),
           ),
         );
-        expect(Arr.map(items, pair)).toEqual([
+        expect(Array.map(items, pair)).toEqual([
           "a:en",
           "a:fr",
           "b:en",
@@ -826,6 +843,7 @@ describe("site-wide recent changes", () => {
       patch: { title: "B v1" },
       changeNote: "B edit",
     });
+
     const postDiscovery = defineDiscovery({
       leaf: posts.leaf,
       paths: posts.paths,
@@ -846,7 +864,7 @@ describe("site-wide recent changes", () => {
       const items = yield* run(
         Effect.flatMap(seed(), (recent) => walkRecent(recent.changes, limit)),
       );
-      expect(Arr.map(items, key)).toEqual([
+      expect(Array.map(items, key)).toEqual([
         "pages:b@1",
         "pages:b@0",
         "posts:a@2",
@@ -862,7 +880,7 @@ describe("site-wide recent changes", () => {
         Effect.flatMap(seed(), (recent) => walkRecent(recent.changes, 1000)),
       );
       expect(
-        Arr.map(items, (item) => [key(item), item.changeNote, item.minor, item.metadata.title]),
+        Array.map(items, (item) => [key(item), item.changeNote, item.minor, item.metadata.title]),
       ).toEqual([
         ["pages:b@1", Option.some("B edit"), false, "B v1"],
         ["pages:b@0", Option.none(), false, "B v0"],
@@ -870,7 +888,7 @@ describe("site-wide recent changes", () => {
         ["posts:a@1", Option.some("A edit"), false, "A v1"],
         ["posts:a@0", Option.none(), false, "A v0"],
       ]);
-      expect(Arr.every(items, (item) => item.resource.attributes["ownerId"] === member.id)).toBe(
+      expect(Array.every(items, (item) => item.resource.attributes["ownerId"] === member.id)).toBe(
         true,
       );
     }),
@@ -881,8 +899,8 @@ describe("site-wide recent changes", () => {
       const items = yield* run(
         Effect.flatMap(seed(), (recent) => walkRecent(recent.changes, 2, true)),
       );
-      expect(Arr.map(items, key)).toEqual(["pages:b@1", "pages:b@0", "posts:a@1", "posts:a@0"]);
-      expect(Arr.every(items, (item) => !item.minor)).toBe(true);
+      expect(Array.map(items, key)).toEqual(["pages:b@1", "pages:b@0", "posts:a@1", "posts:a@0"]);
+      expect(Array.every(items, (item) => !item.minor)).toBe(true);
     }),
   );
 
@@ -899,7 +917,7 @@ describe("site-wide recent changes", () => {
       yield* create("unpath", publicState("no canonical path"), Option.none());
       const discovery = defineDiscovery({ leaf, paths, feedColumn: "createdAt", project });
       const items = yield* run(walkRecent(defineRecentChanges([discovery]).changes, 1000));
-      expect(Arr.map(items, key)).toEqual(["posts:old-private@1"]);
+      expect(Array.map(items, key)).toEqual(["posts:old-private@1"]);
       const blocked = defineDiscovery({
         leaf,
         paths,
@@ -920,7 +938,7 @@ describe("site-wide recent changes", () => {
       yield* ops.update({ id: "live", patch: { title: "unpublished head" } });
       const discovery = defineDiscovery({ leaf, paths, feedColumn: "createdAt", project });
       const items = yield* run(walkRecent(defineRecentChanges([discovery]).changes, 1000));
-      expect(Arr.map(items, key)).toEqual(["posts:live@0"]);
+      expect(Array.map(items, key)).toEqual(["posts:live@0"]);
       expect(items[0]?.metadata.title).toBe("live v0");
     }),
   );

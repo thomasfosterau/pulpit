@@ -26,7 +26,7 @@ import * as Expr from "@thomasfosterau/effect-orm/Expr";
 import * as Pgvector from "@thomasfosterau/effect-orm-pg/Pgvector";
 import { DocumentHash } from "@thomasfosterau/pulpit/Documents";
 import type { EmbeddingModel, EmbeddingStore } from "@thomasfosterau/pulpit/Search";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { DocumentTable } from "./Documents.ts";
@@ -188,10 +188,10 @@ class InvalidVectorLiteral extends Schema.TaggedError<
  * @since 0.0.0
  */
 export const vectorLiteral = (kind: VectorKind, values: ReadonlyArray<number>): string => {
-  if (Arr.some(values, (value) => !Number.isFinite(value))) {
+  if (Array.some(values, (value) => !Number.isFinite(value))) {
     throw new InvalidVectorLiteral({ message: "vectorLiteral requires finite components" });
   }
-  const body = Arr.map(values, (value) => String(value)).join(",");
+  const body = Array.map(values, (value) => String(value)).join(",");
   return kind.kind === "pgvector" ? `[${body}]` : `{${body}}`;
 };
 
@@ -223,7 +223,7 @@ export const makeEmbeddingStore = <I>(config: {
 }): EmbeddingStore<StoreError, I> => {
   const { tables, documents, client } = config;
   const isHash = Schema.is(DocumentHash);
-  const valid = (hashes: ReadonlyArray<string>) => Arr.dedupe(Arr.filter(hashes, isHash));
+  const valid = (hashes: ReadonlyArray<string>) => Array.dedupe(Array.filter(hashes, isHash));
   const cast = tables.vector.kind === "pgvector" ? "vector" : "float8[]";
 
   /** The statements' names, over a client. */
@@ -250,80 +250,80 @@ export const makeEmbeddingStore = <I>(config: {
     enqueue: (hash) =>
       isHash(hash)
         ? Effect.gen(function* () {
-            const n = yield* namesOf;
-            yield* n.raw.sql`INSERT INTO ${n.queue} (hash)
+            const currentNamesOf = yield* namesOf;
+            yield* currentNamesOf.raw.sql`INSERT INTO ${currentNamesOf.queue} (hash)
               SELECT decode(${hash}, 'hex')
-              WHERE NOT EXISTS (SELECT 1 FROM ${n.vectors} WHERE ${n.vectorHash} = decode(${hash}, 'hex'))
+              WHERE NOT EXISTS (SELECT 1 FROM ${currentNamesOf.vectors} WHERE ${currentNamesOf.vectorHash} = decode(${hash}, 'hex'))
               ON CONFLICT (hash) DO UPDATE SET queued_at = now(), discarded_at = NULL
-              WHERE ${n.discardedAt} IS NOT NULL`;
+              WHERE ${currentNamesOf.discardedAt} IS NOT NULL`;
           })
         : Effect.void,
     pending: (limit, model) =>
       limit < 1
         ? Effect.succeed([])
         : Effect.gen(function* () {
-            const n = yield* namesOf;
+            const currentNamesOf = yield* namesOf;
             const rows = yield* selectRows(
-              n.raw.sql`SELECT hash FROM (
-                SELECT encode(${n.queueHash}, 'hex') AS hash, 0 AS arm, ${n.queuedAt} AS at
-                FROM ${n.queue} WHERE ${n.discardedAt} IS NULL
+              currentNamesOf.raw.sql`SELECT hash FROM (
+                SELECT encode(${currentNamesOf.queueHash}, 'hex') AS hash, 0 AS arm, ${currentNamesOf.queuedAt} AS at
+                FROM ${currentNamesOf.queue} WHERE ${currentNamesOf.discardedAt} IS NULL
                 UNION ALL
-                SELECT encode(${n.documentHash}, 'hex'), 1, NULL
-                FROM ${n.documents}
+                SELECT encode(${currentNamesOf.documentHash}, 'hex'), 1, NULL
+                FROM ${currentNamesOf.documents}
                 WHERE NOT EXISTS (
-                    SELECT 1 FROM ${n.vectors} WHERE ${n.vectorHash} = ${n.documentHash}
-                      AND ${n.vectorModel} = ${model.model}
-                      AND ${n.vectorProvider} = ${model.provider}
-                      AND ${n.vectorDimensions} = ${model.dimensions}
-                      AND ${n.vectorInputType} IS NOT DISTINCT FROM ${model.inputType ?? null}
+                    SELECT 1 FROM ${currentNamesOf.vectors} WHERE ${currentNamesOf.vectorHash} = ${currentNamesOf.documentHash}
+                      AND ${currentNamesOf.vectorModel} = ${model.model}
+                      AND ${currentNamesOf.vectorProvider} = ${model.provider}
+                      AND ${currentNamesOf.vectorDimensions} = ${model.dimensions}
+                      AND ${currentNamesOf.vectorInputType} IS NOT DISTINCT FROM ${model.inputType ?? null}
                   )
-                  AND NOT EXISTS (SELECT 1 FROM ${n.queue} WHERE ${n.queueHash} = ${n.documentHash})
+                  AND NOT EXISTS (SELECT 1 FROM ${currentNamesOf.queue} WHERE ${currentNamesOf.queueHash} = ${currentNamesOf.documentHash})
               ) pending
               ORDER BY arm, at, hash
               LIMIT ${Math.trunc(limit)}`,
               Schema.Struct({ hash: Schema.String }),
             );
-            return yield* Effect.orDie(decodeHashes(Arr.map(rows, (row) => row.hash)));
+            return yield* Effect.orDie(decodeHashes(Array.map(rows, (row) => row.hash)));
           }),
     write: (written, model) => {
-      const rows = Arr.filter(written, ({ hash }) => isHash(hash));
-      if (!Arr.isReadonlyArrayNonEmpty(rows)) return Effect.void;
+      const rows = Array.filter(written, ({ hash }) => isHash(hash));
+      if (!Array.isReadonlyArrayNonEmpty(rows)) return Effect.void;
       return Effect.gen(function* () {
-        const n = yield* namesOf;
-        const values = n.raw.sql.join(
+        const currentNamesOf = yield* namesOf;
+        const values = currentNamesOf.raw.sql.join(
           ", ",
           false,
         )(
-          Arr.map(
+          Array.map(
             rows,
             ({ hash, vector: components }) =>
-              n.raw
-                .sql`(decode(${hash}, 'hex'), ${vectorLiteral(tables.vector, components)}::${n.raw.sql.literal(cast)}, ${model.model}, ${model.provider}, ${model.dimensions}, ${model.inputType ?? null}::text, now())`,
+              currentNamesOf.raw
+                .sql`(decode(${hash}, 'hex'), ${vectorLiteral(tables.vector, components)}::${currentNamesOf.raw.sql.literal(cast)}, ${model.model}, ${model.provider}, ${model.dimensions}, ${model.inputType ?? null}::text, now())`,
           ),
         );
-        yield* n.raw.sql`WITH written AS (
-            INSERT INTO ${n.vectors} (hash, embedding, model, provider, dimensions, input_type, embedded_at)
+        yield* currentNamesOf.raw.sql`WITH written AS (
+            INSERT INTO ${currentNamesOf.vectors} (hash, embedding, model, provider, dimensions, input_type, embedded_at)
             VALUES ${values}
             ON CONFLICT (hash) DO UPDATE SET embedding = EXCLUDED.embedding, model = EXCLUDED.model,
               provider = EXCLUDED.provider, dimensions = EXCLUDED.dimensions,
               input_type = EXCLUDED.input_type, embedded_at = EXCLUDED.embedded_at
             RETURNING hash
           )
-          DELETE FROM ${n.queue} WHERE ${n.queueHash} IN (SELECT hash FROM written)`;
+          DELETE FROM ${currentNamesOf.queue} WHERE ${currentNamesOf.queueHash} IN (SELECT hash FROM written)`;
       });
     },
     discard: (hashes) => {
       const named = valid(hashes);
-      if (!Arr.isReadonlyArrayNonEmpty(named)) return Effect.void;
+      if (!Array.isReadonlyArrayNonEmpty(named)) return Effect.void;
       return Effect.gen(function* () {
-        const n = yield* namesOf;
-        const keys = n.raw.sql.join(
+        const currentNamesOf = yield* namesOf;
+        const keys = currentNamesOf.raw.sql.join(
           ", ",
           false,
-        )(Arr.map(named, (hash) => n.raw.sql`decode(${hash}, 'hex')`));
-        yield* n.raw.sql`INSERT INTO ${n.queue} (hash, discarded_at)
-            SELECT ${n.documentHash}, now() FROM ${n.documents}
-            WHERE ${n.documentHash} IN (${keys})
+        )(Array.map(named, (hash) => currentNamesOf.raw.sql`decode(${hash}, 'hex')`));
+        yield* currentNamesOf.raw.sql`INSERT INTO ${currentNamesOf.queue} (hash, discarded_at)
+            SELECT ${currentNamesOf.documentHash}, now() FROM ${currentNamesOf.documents}
+            WHERE ${currentNamesOf.documentHash} IN (${keys})
             ON CONFLICT (hash) DO UPDATE SET discarded_at = now()`;
       });
     },

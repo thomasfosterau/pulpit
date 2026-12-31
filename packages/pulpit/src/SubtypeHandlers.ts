@@ -13,15 +13,15 @@
  * @since 0.5.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { Headers, HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Ref from "effect/Ref";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { ResourceHandlers, type Assemble, type Handlers } from "@thomasfosterau/effect-jsonapi";
 import type { CacheEvictionFailed, ResourceCacheSeam } from "./Cache.ts";
 import type { AfterWriteEvent, AfterWriteHook, WriteRejected } from "./Hooks.ts";
@@ -495,8 +495,8 @@ const varyLanguage = (existing: Option.Option<string>): string =>
     {
       onNone: () => "Accept-Language",
       onSome: (value) =>
-        Arr.some(value.split(","), (field) =>
-          Arr.contains(["*", "accept-language"], Str.trim(field).toLowerCase()),
+        Array.some(value.split(","), (field) =>
+          Array.contains(["*", "accept-language"], String.trim(field).toLowerCase()),
         )
           ? value
           : `${value}, Accept-Language`,
@@ -543,7 +543,7 @@ const writeLocale = (
   Effect.map(requestHeader("content-language"), (header) =>
     Option.getOrElse(
       Option.map(
-        Option.flatMap(header, (value) => Arr.head(acceptLanguageTags(value))),
+        Option.flatMap(header, (value) => Array.head(acceptLanguageTags(value))),
         (tag) => Option.getOrElse(canonicalTag(tag), () => tag),
       ),
       () => wire.defaultLocale,
@@ -552,7 +552,7 @@ const writeLocale = (
 
 /** A comma-separated tag list's non-empty tags, in order. */
 const acceptLanguageTags = (header: string): ReadonlyArray<string> =>
-  Arr.filter(Arr.map(header.split(","), Str.trim), (tag) => tag !== "");
+  Array.filter(Array.map(header.split(","), String.trim), (tag) => tag !== "");
 
 /** Split a state or patch into its shared columns and the level's translated ones. */
 const splitTranslated = <V>(
@@ -561,8 +561,8 @@ const splitTranslated = <V>(
 ): readonly [{ readonly [column: string]: V }, { readonly [column: string]: V }] => {
   const isTranslated = (_: V, column: string) => level.columns.includes(column);
   return [
-    R.filter(values, (value, column) => !isTranslated(value, column)),
-    R.filter(values, isTranslated),
+    Record.filter(values, (value, column) => !isTranslated(value, column)),
+    Record.filter(values, isTranslated),
   ];
 };
 
@@ -577,7 +577,7 @@ const localisedGet = <Resource, E, R>(
   wire: LocaleWire,
 ) =>
   Effect.fnUntraced(function* (id: string) {
-    const written = Arr.flatMap(
+    const written = Array.flatMap(
       Option.toArray(yield* requestHeader("content-language")),
       acceptLanguageTags,
     );
@@ -587,6 +587,7 @@ const localisedGet = <Resource, E, R>(
       localePreferences([...written, ...asked], wire.defaultLocale),
     );
     yield* served(found.locale);
+
     return found.resource;
   });
 
@@ -606,11 +607,12 @@ const localisedList = <Resource, E, R>(
       ...request,
       locales: localePreferences(asked, wire.defaultLocale),
     });
-    const locales = Arr.dedupe(Arr.map(page.rows, (row) => row.locale));
-    yield* locales.length === 1 && Arr.isReadonlyArrayNonEmpty(locales)
+    const locales = Array.dedupe(Array.map(page.rows, (row) => row.locale));
+    yield* locales.length === 1 && Array.isReadonlyArrayNonEmpty(locales)
       ? served(locales[0])
       : varied;
-    return { ...page, rows: Arr.map(page.rows, (row) => row.resource) };
+
+    return { ...page, rows: Array.map(page.rows, (row) => row.resource) };
   });
 
 /**
@@ -737,7 +739,7 @@ export const subtypeResourceHandlers = <
       onSome: (negotiated) =>
         Effect.map(writeLocale(negotiated), (tag): CreateRequest => {
           const [shared, translated] = splitTranslated(negotiated.level, input.state);
-          return R.isEmptyRecord(translated)
+          return Record.isEmptyRecord(translated)
             ? { id: input.id, state: shared }
             : { id: input.id, state: shared, locales: { [tag]: translated } };
         }),
@@ -752,7 +754,7 @@ export const subtypeResourceHandlers = <
       onSome: (negotiated) =>
         Effect.map(writeLocale(negotiated), (tag): RestoreRequest => {
           const [shared, translated] = splitTranslated(negotiated.level, input.patch);
-          return R.some(translated, (value) => value !== undefined)
+          return Record.some(translated, (value) => value !== undefined)
             ? { ...input, patch: shared, locales: { [tag]: translated } }
             : { ...input, patch: shared };
         }),
@@ -785,7 +787,7 @@ export const subtypeResourceHandlers = <
     Resource["type"]
   >({
     ...rest,
-    hiddenWrite: { type, when: (error) => P.isTagged(error, "NodeNotFound") },
+    hiddenWrite: { type, when: (error) => Predicate.isTagged(error, "NodeNotFound") },
     ops: {
       list: (query) =>
         Effect.map(list({ ...listRequest(query), total: true }), (page) => ({

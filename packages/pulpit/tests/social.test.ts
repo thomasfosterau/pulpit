@@ -11,7 +11,7 @@
 
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HashSet from "effect/HashSet";
@@ -37,8 +37,9 @@ import { gardeneriaPolicy, member, NOW, otherMember } from "./fixtures.ts";
 const tagOf = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const exit = yield* Effect.exit(effect);
+
     return Exit.isFailure(exit)
-      ? Option.map(Exit.findErrorOption(exit), (e) => e._tag)
+      ? Option.map(Exit.findErrorOption(exit), (value) => value._tag)
       : Option.none();
   });
 const page = { limit: 10, offset: 0 };
@@ -87,7 +88,7 @@ describe("defineSocial — follows, mutes and blocks", () => {
       });
       yield* as("u-c", social.follow("u-b"));
       const followers = yield* social.followers("u-b", page);
-      expect([followers.total, Arr.sort(ids(followers.rows), Order.String)]).toEqual([
+      expect([followers.total, Array.sort(ids(followers.rows), Order.String)]).toEqual([
         Option.some(2),
         ["u-a", "u-c"],
       ]);
@@ -95,7 +96,7 @@ describe("defineSocial — follows, mutes and blocks", () => {
         [Number.NaN, Number.POSITIVE_INFINITY],
         (value) =>
           Effect.map(social.followers("u-b", { limit: value, offset: value }), (nonFinite) => {
-            expect([nonFinite.total, Arr.sort(ids(nonFinite.rows), Order.String)]).toEqual([
+            expect([nonFinite.total, Array.sort(ids(nonFinite.rows), Order.String)]).toEqual([
               Option.some(2),
               ["u-a", "u-c"],
             ]);
@@ -431,7 +432,7 @@ describe("socialFollowers fills the follower seam end to end", () => {
       const listed = () =>
         Effect.map(
           posts.list({ limit: 10, offset: 0, includeDeleted: false, where: always }),
-          (p) => p.rows,
+          (part) => part.rows,
         );
       expect(yield* tagOf(posts.get(id))).toEqual(Option.some("NodeNotFound"));
       expect(yield* listed()).toEqual([]);

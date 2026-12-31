@@ -7,7 +7,7 @@
  */
 
 import * as Locale from "@thomasfosterau/effect-l10n/Locale";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
@@ -25,7 +25,7 @@ export const localeChain = (tag: string): ReadonlyArray<string> =>
   Option.match(canonicalTag(tag), {
     onNone: () => [],
     onSome: (canonical) =>
-      Arr.dedupe([
+      Array.dedupe([
         canonical,
         ...Option.match(Result.getSuccess(Locale.fromString(new Intl.Locale(canonical).baseName)), {
           onNone: () => [],

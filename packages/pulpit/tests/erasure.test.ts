@@ -30,12 +30,12 @@
  * @module tests/erasure
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import {
@@ -318,6 +318,7 @@ const seed = (world: World) =>
       { id: theirs.id, userId: GONE },
       { patch: {}, baseVersion: 0n, savedAt: AT },
     );
+
     return {
       mine: mine.id,
       theirs: theirs.id,
@@ -329,9 +330,9 @@ const seed = (world: World) =>
 
 /** Each node's head row, in the order the chain first saw it. */
 const heads = (world: World): ReadonlyArray<VersionRow> =>
-  Arr.flatMap(world.chains, (chain) =>
-    Arr.flatMap(Arr.dedupe(Arr.map(chain.rows(), (row) => row.id)), (id) =>
-      Option.toArray(Arr.last(Arr.filter(chain.rows(), (row) => row.id === id))),
+  Array.flatMap(world.chains, (chain) =>
+    Array.flatMap(Array.dedupe(Array.map(chain.rows(), (row) => row.id)), (id) =>
+      Option.toArray(Array.last(Array.filter(chain.rows(), (row) => row.id === id))),
     ),
   );
 
@@ -342,26 +343,29 @@ const heads = (world: World): ReadonlyArray<VersionRow> =>
  * not read here.
  */
 const recordedAccounts = (world: World): ReadonlyArray<string> => [
-  ...Arr.flatMap([world.posts, world.comments, world.taxa], (leaves) =>
+  ...Array.flatMap([world.posts, world.comments, world.taxa], (leaves) =>
     HashMap.toValues(leaves.owners()),
   ),
-  ...Arr.flatMap(heads(world), (row) => [
+  ...Array.flatMap(heads(world), (row) => [
     ...Option.toArray(row.actorId),
     ...Option.toArray(row.proposedBy),
-    ...Arr.filter([row.state["creditedTo"]], P.isString),
+    ...Array.filter([row.state["creditedTo"]], Predicate.isString),
   ]),
-  ...Arr.flatMap(world.proposals.rows(), (row) => [row.authorId, ...Option.toArray(row.decidedBy)]),
-  ...Arr.flatMap(world.reports.rows(), (row) => [
+  ...Array.flatMap(world.proposals.rows(), (row) => [
+    row.authorId,
+    ...Option.toArray(row.decidedBy),
+  ]),
+  ...Array.flatMap(world.reports.rows(), (row) => [
     row.reporterId,
     ...Option.toArray(row.resolvedBy),
   ]),
-  ...Arr.map(world.reactions.rows(), (row) => row.accountId),
-  ...Arr.map(world.shareLinks.stored(), ({ link }) => link.sharerId),
-  ...Arr.flatMap(world.social.rows(), (row) => [row.from, row.to]),
-  ...Arr.map(world.memberships.rows(), (row) => row.accountId),
-  ...Arr.flatMap(world.memberships.pending(), (row) => [row.accountId, row.invitedBy]),
+  ...Array.map(world.reactions.rows(), (row) => row.accountId),
+  ...Array.map(world.shareLinks.stored(), ({ link }) => link.sharerId),
+  ...Array.flatMap(world.social.rows(), (row) => [row.from, row.to]),
+  ...Array.map(world.memberships.rows(), (row) => row.accountId),
+  ...Array.flatMap(world.memberships.pending(), (row) => [row.accountId, row.invitedBy]),
   ...HashMap.toValues(world.groups.owners()),
-  ...Arr.map(Arr.fromIterable(HashMap.keys(world.workingCopies.copies())), (key) =>
+  ...Array.map(Array.fromIterable(HashMap.keys(world.workingCopies.copies())), (key) =>
     key.slice(key.indexOf(":") + 1),
   ),
 ];
@@ -371,10 +375,10 @@ const byGroupId = Order.mapInput(Order.String, ([groupId]: readonly [string, str
 /** The world's state, comparable across runs. */
 const snapshot = (world: World) => ({
   // The seed runs on the wall clock, so two worlds differ only in their timestamps.
-  rows: Arr.map(world.chains, (chain) =>
-    Arr.map(chain.rows(), (row) => ({ ...row, timestamp: AT })),
+  rows: Array.map(world.chains, (chain) =>
+    Array.map(chain.rows(), (row) => ({ ...row, timestamp: AT })),
   ),
-  owners: Arr.map([world.posts, world.comments, world.taxa], (leaves) =>
+  owners: Array.map([world.posts, world.comments, world.taxa], (leaves) =>
     HashMap.toEntries(leaves.owners()),
   ),
   proposals: world.proposals.rows(),
@@ -384,7 +388,7 @@ const snapshot = (world: World) => ({
   social: world.social.rows(),
   memberships: world.memberships.rows(),
   invitations: world.memberships.pending(),
-  groups: Arr.sort(HashMap.toEntries(world.groups.owners()), byGroupId),
+  groups: Array.sort(HashMap.toEntries(world.groups.owners()), byGroupId),
   copies: HashMap.toEntries(world.workingCopies.copies()),
   documents: HashMap.size(world.documents.stored()),
 });
@@ -452,11 +456,11 @@ describe("defineAccountErasure", () => {
         const world = makeWorld();
         const ids = yield* seed(world);
         const summary = yield* world.erasure().erase(GONE);
-        expect(Arr.map(summary.purged, (purged) => purged.id)).toEqual([ids.mine]);
+        expect(Array.map(summary.purged, (purged) => purged.id)).toEqual([ids.mine]);
         expect(summary.purged[0]?.documents.length).toBe(1);
-        expect(Arr.filter(world.postChain.rows(), (row) => row.id === ids.mine)).toEqual([]);
-        const edits = Arr.filter(world.postChain.rows(), (row) => row.id === ids.theirs);
-        expect(Arr.map(edits, (row) => [row.action, row.state["body"], row.actorId])).toEqual([
+        expect(Array.filter(world.postChain.rows(), (row) => row.id === ids.mine)).toEqual([]);
+        const edits = Array.filter(world.postChain.rows(), (row) => row.id === ids.theirs);
+        expect(Array.map(edits, (row) => [row.action, row.state["body"], row.actorId])).toEqual([
           ["create", "theirs", Option.some(OTHER)],
           ["update", "edited", Option.some(GONE)],
           // The redacting version: the head's state, no actor.
@@ -481,11 +485,13 @@ describe("defineAccountErasure", () => {
         expect(Option.map(reply, (row) => [row["parentId"], row["ownerId"]])).toEqual(
           Option.some([ids.comment, OTHER]),
         );
-        const versions = Arr.filter(world.commentChain.rows(), (row) => row.id === ids.comment);
-        expect(Arr.map(versions, (row) => [row.version, row.actorId, row.state["body"]])).toEqual([
-          [0n, Option.some(GONE), "first"],
-          [1n, Option.none(), "first"],
-        ]);
+        const versions = Array.filter(world.commentChain.rows(), (row) => row.id === ids.comment);
+        expect(Array.map(versions, (row) => [row.version, row.actorId, row.state["body"]])).toEqual(
+          [
+            [0n, Option.some(GONE), "first"],
+            [1n, Option.none(), "first"],
+          ],
+        );
         expect(world.commentCache.get(ids.comment)).toEqual(Option.none());
         expect(world.commentCache.versionOf(ids.comment)).toEqual(Option.some(1n));
       }),
@@ -498,8 +504,8 @@ describe("defineAccountErasure", () => {
         const world = makeWorld();
         const ids = yield* seed(world);
         yield* world.erasure().erase(GONE);
-        const versions = Arr.filter(world.taxonChain.rows(), (row) => row.id === ids.taxon);
-        expect(Arr.map(versions, (row) => [row.actorId, row.proposedBy, row.state])).toEqual([
+        const versions = Array.filter(world.taxonChain.rows(), (row) => row.id === ids.taxon);
+        expect(Array.map(versions, (row) => [row.actorId, row.proposedBy, row.state])).toEqual([
           [Option.some(GONE), Option.none(), { name: "Rosa", creditedTo: GONE }],
           [Option.some(OTHER), Option.some(GONE), { name: "Rosa canina", creditedTo: GONE }],
           [Option.some(TOMBSTONE), Option.none(), { name: "Rosa canina", creditedTo: TOMBSTONE }],
@@ -514,22 +520,22 @@ describe("defineAccountErasure", () => {
         const world = makeWorld();
         const ids = yield* seed(world);
         // Every row of a node that survives (the account's own post is purged).
-        const before = Arr.map(world.chains, (chain) =>
-          Arr.filter(chain.rows(), (row) => row.id !== ids.mine),
+        const before = Array.map(world.chains, (chain) =>
+          Array.filter(chain.rows(), (row) => row.id !== ids.mine),
         );
         yield* world.erasure().erase(GONE);
-        const after = Arr.map(world.chains, (chain) => chain.rows());
-        Arr.forEach(before, (rows, index) => {
+        const after = Array.map(world.chains, (chain) => chain.rows());
+        Array.forEach(before, (rows, index) => {
           const kept = (after[index] ?? []).slice(0, rows.length);
           expect(kept).toEqual(rows);
           // The very same row objects: nothing was rewritten, not even to an equal value.
-          Arr.forEach(rows, (row, at) => expect(kept[at]).toBe(row));
+          Array.forEach(rows, (row, at) => expect(kept[at]).toBe(row));
         });
-        const appended = Arr.flatMap(after, (rows, index) =>
+        const appended = Array.flatMap(after, (rows, index) =>
           rows.slice((before[index] ?? []).length),
         );
         expect(
-          Arr.map(appended, (row) => [row.id, row.action, row.actorId, row.proposedBy]),
+          Array.map(appended, (row) => [row.id, row.action, row.actorId, row.proposedBy]),
         ).toEqual([
           [ids.theirs, "update", Option.none(), Option.none()],
           [ids.comment, "update", Option.none(), Option.none()],
@@ -565,11 +571,11 @@ describe("defineAccountErasure", () => {
       const before = world.commentChain.rows().length;
       const again = yield* world.erasure().erase(GONE);
       expect(again.complete).toBe(true);
-      const appended = Arr.filter(
+      const appended = Array.filter(
         world.commentChain.rows().slice(before),
         (row) => row.id === ids.comment,
       );
-      expect(Arr.map(appended, (row) => [row.action, row.actorId, row.proposedBy])).toEqual([
+      expect(Array.map(appended, (row) => [row.action, row.actorId, row.proposedBy])).toEqual([
         ["update", Option.none(), Option.none()],
       ]);
     }),
@@ -582,25 +588,25 @@ describe("defineAccountErasure", () => {
         const world = makeWorld();
         yield* seed(world);
         yield* world.erasure().erase(GONE);
-        expect(Arr.map(world.proposals.rows(), (row) => [row.id, row.authorId])).toEqual([
+        expect(Array.map(world.proposals.rows(), (row) => [row.id, row.authorId])).toEqual([
           ["p-accepted", TOMBSTONE],
           ["p-other", OTHER],
           ["p-decided", OTHER],
         ]);
         expect(
-          Arr.map(
-            Arr.filter(world.proposals.rows(), (row) => row.id === "p-decided"),
+          Array.map(
+            Array.filter(world.proposals.rows(), (row) => row.id === "p-decided"),
             (row) => row.decidedBy,
           ),
         ).toEqual([Option.some(TOMBSTONE)]);
-        expect(Arr.map(world.reports.rows(), (row) => [row.id, row.resolvedBy])).toEqual([
+        expect(Array.map(world.reports.rows(), (row) => [row.id, row.resolvedBy])).toEqual([
           ["r-resolved", Option.some(TOMBSTONE)],
         ]);
-        expect(Arr.map(world.reactions.rows(), (row) => row.accountId)).toEqual([OTHER]);
-        expect(Arr.map(world.social.rows(), (row) => row.kind)).toEqual(["mute"]);
+        expect(Array.map(world.reactions.rows(), (row) => row.accountId)).toEqual([OTHER]);
+        expect(Array.map(world.social.rows(), (row) => row.kind)).toEqual(["mute"]);
         expect(HashMap.size(world.workingCopies.copies())).toBe(0);
-        expect(Arr.map(world.shareLinks.stored(), ({ link }) => link.sharerId)).toEqual([OTHER]);
-        expect(Arr.map(world.memberships.rows(), (row) => [row.groupId, row.accountId])).toEqual([
+        expect(Array.map(world.shareLinks.stored(), ({ link }) => link.sharerId)).toEqual([OTHER]);
+        expect(Array.map(world.memberships.rows(), (row) => [row.groupId, row.accountId])).toEqual([
           ["g-1", OTHER],
           ["g-own", OTHER],
         ]);
@@ -614,11 +620,11 @@ describe("defineAccountErasure", () => {
       yield* seed(world);
       yield* world.erasure().erase(GONE);
       const before = snapshot(world);
-      const rows = Arr.map(world.chains, (chain) => chain.rows().length);
+      const rows = Array.map(world.chains, (chain) => chain.rows().length);
       const again = yield* world.erasure().erase(GONE);
       expect(again).toMatchObject({ complete: true, changed: {}, purged: [] });
       expect(snapshot(world)).toEqual(before);
-      expect(Arr.map(world.chains, (chain) => chain.rows().length)).toEqual(rows);
+      expect(Array.map(world.chains, (chain) => chain.rows().length)).toEqual(rows);
     }),
   );
 
@@ -673,13 +679,13 @@ describe("defineAccountErasure", () => {
         const summary = yield* world.erasure({ batchSize: BATCH }).erase(GONE);
         expect(summary.complete).toBe(true);
         expect(summary.changed).toEqual({ memberships: 8 });
-        expect(Arr.map(world.memberships.rows(), (row) => row.accountId)).toEqual([
+        expect(Array.map(world.memberships.rows(), (row) => row.accountId)).toEqual([
           OTHER,
           OTHER,
           OTHER,
           OTHER,
         ]);
-        expect(Arr.map(world.memberships.pending(), (row) => row.accountId)).toEqual([
+        expect(Array.map(world.memberships.pending(), (row) => row.accountId)).toEqual([
           "u-invited-3",
         ]);
         expect(recordedAccounts(world)).not.toContain(GONE);
@@ -744,8 +750,8 @@ describe("defineAccountErasure", () => {
           const summary = yield* world.erasure({ batchSize: BATCH }).erase(GONE);
           expect(summary.complete).toBe(true);
           expect(summary.changed).toEqual({ groups: OWNED.length, memberships: OWNED.length });
-          expect(Arr.sort(HashMap.toEntries(world.groups.owners()), byGroupId)).toEqual([
-            ...Arr.map(OWNED, (groupId) => [groupId, TOMBSTONE]),
+          expect(Array.sort(HashMap.toEntries(world.groups.owners()), byGroupId)).toEqual([
+            ...Array.map(OWNED, (groupId) => [groupId, TOMBSTONE]),
             ["g-theirs", OTHER],
           ]);
           const seam = audience(world);
@@ -765,7 +771,7 @@ describe("defineAccountErasure", () => {
             { concurrency: 1 },
           );
           expect(access).toEqual(
-            Arr.map(OWNED, () => [true, false, false, Option.some(TOMBSTONE)]),
+            Array.map(OWNED, () => [true, false, false, Option.some(TOMBSTONE)]),
           );
           expect(recordedAccounts(world)).not.toContain(GONE);
         }),
@@ -823,10 +829,10 @@ describe("defineAccountErasure", () => {
           readonly limit: number;
         }) =>
           Effect.gen(function* () {
-            const owned = Arr.take(
-              Arr.sort(
-                Arr.map(
-                  Arr.filter(
+            const owned = Array.take(
+              Array.sort(
+                Array.map(
+                  Array.filter(
                     HashMap.toEntries(world.groups.owners()),
                     ([, ownerId]) => ownerId === query.accountId,
                   ),
@@ -845,6 +851,7 @@ describe("defineAccountErasure", () => {
                 ),
               { concurrency: 1, discard: true },
             );
+
             return owned.length;
           });
         const summary = yield* world

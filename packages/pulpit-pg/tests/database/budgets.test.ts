@@ -7,7 +7,7 @@
 
 import { countingCounter, type BudgetRequest } from "@thomasfosterau/pulpit/Budgets";
 import { makeInMemoryWriteCountStore, type RecordedWrite } from "@thomasfosterau/pulpit/testing";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { beforeAll, it } from "@effect/vitest";
@@ -37,7 +37,7 @@ const memory = makeInMemoryWriteCountStore();
 const now = DateTime.toDate(DateTime.makeUnsafe("2026-11-01T12:00:00.000Z"));
 const since = DateTime.toDate(DateTime.makeUnsafe(now.getTime() - 60_000));
 const at = (millis: number) => DateTime.toDate(DateTime.makeUnsafe(millis));
-const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const id = (count: number) => `00000000-0000-4000-8000-${String(count).padStart(12, "0")}`;
 const request = (accountId: string, action = "create", type = "comments"): BudgetRequest => ({
   type,
   action,
@@ -47,11 +47,11 @@ const request = (accountId: string, action = "create", type = "comments"): Budge
   limit: 2,
 });
 
-const insert = (n: number, write: RecordedWrite) =>
+const insert = (count: number, write: RecordedWrite) =>
   Effect.gen(function* () {
     const db = yield* Db;
     yield* db.insert(budgetWrites).values({
-      id: id(n),
+      id: id(count),
       type: write.type,
       action: write.action,
       accountId: write.accountId,
@@ -90,8 +90,10 @@ describe("WriteCountStore over PostgreSQL agrees with the in-memory store", () =
             },
           ],
         ];
-        yield* Effect.forEach(writes, ([n, write]) => run(insert(n, write)), { concurrency: 1 });
-        Arr.forEach(writes, ([, write]) => memory.record(write));
+        yield* Effect.forEach(writes, ([count, write]) => run(insert(count, write)), {
+          concurrency: 1,
+        });
+        Array.forEach(writes, ([, write]) => memory.record(write));
 
         const query = request("ana");
         yield* run(store.lock(query));
@@ -115,7 +117,7 @@ describe.runIf(isServer)("concurrent spends on a server", () => {
       const limit = 2;
       const accountId = "race";
       const counter = countingCounter(store);
-      const spend = (n: number) =>
+      const spend = (count: number) =>
         run(
           Effect.gen(function* () {
             const within = yield* counter.take({ ...request(accountId), limit });
@@ -123,21 +125,22 @@ describe.runIf(isServer)("concurrent spends on a server", () => {
             yield* db.sql`SELECT pg_sleep(0.1)`;
             if (within) {
               yield* db.insert(budgetWrites).values({
-                id: id(n + 100),
+                id: id(count + 100),
                 type: "comments",
                 action: "create",
                 accountId,
                 createdAt: now,
               });
             }
+
             return within;
           }),
         );
 
-      const outcomes = yield* Effect.all(Arr.map(Arr.range(1, limit + 1), spend), {
+      const outcomes = yield* Effect.all(Array.map(Array.range(1, limit + 1), spend), {
         concurrency: "unbounded",
       });
-      expect(Arr.filter(outcomes, (within) => within).length).toBe(limit);
+      expect(Array.filter(outcomes, (within) => within).length).toBe(limit);
       expect(yield* run(store.countSince(request(accountId)))).toBe(limit);
     }),
   );

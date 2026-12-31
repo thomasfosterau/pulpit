@@ -15,7 +15,7 @@
 
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
@@ -39,6 +39,7 @@ import { admin, member, moderator, NOW } from "./fixtures.ts";
 const tagOf = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const exit = yield* Effect.exit(effect);
+
     return Exit.isFailure(exit)
       ? Option.map(Exit.findErrorOption(exit), (error) => error._tag)
       : Option.none();
@@ -99,7 +100,10 @@ const setup = (
     );
     const put = (body: string) => Effect.map(documents.put({ body }), (stored) => stored.hash);
     const create = (state: ChainState) =>
-      Effect.map(notes.create({ id: Option.none(), state, actorId: Option.none() }), (w) => w.id);
+      Effect.map(
+        notes.create({ id: Option.none(), state, actorId: Option.none() }),
+        (chainWrite) => chainWrite.id,
+      );
     const actAs = <A, E>(who: Viewer, effect: Effect.Effect<A, E>) =>
       Effect.suspend(() => {
         viewer = who;
@@ -265,7 +269,7 @@ describe("definePurge — shared content", () => {
       const put = (hash: string, name: string) =>
         blobs.put(`${renditionPrefix(hash)}${name}`, new Uint8Array([1]), head);
       // More than one listing page.
-      yield* Effect.forEach(Arr.range(1, 1001), (n) => put(HASH_A, `v1/${n}.webp`), {
+      yield* Effect.forEach(Array.range(1, 1001), (count) => put(HASH_A, `v1/${count}.webp`), {
         concurrency: 1,
       });
       yield* put(HASH_B, "v1/320.webp");

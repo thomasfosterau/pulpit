@@ -20,7 +20,7 @@ import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import * as Column from "@thomasfosterau/effect-orm-pg/Column";
 import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
 import { PathTaken, type PathStore } from "@thomasfosterau/pulpit/Paths";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
@@ -118,7 +118,8 @@ export const makePathStore = <I>(config: {
           .from(table)
           .where(eq(table.path, path))
           .limit(1);
-        return Arr.head(rows);
+
+        return Array.head(rows);
       }),
     canonicalOf: (nodeId) =>
       isNodeId(nodeId)
@@ -129,19 +130,20 @@ export const makePathStore = <I>(config: {
               .from(table)
               .where(and(eq(table.nodeId, nodeId), eq(table.canonical, true)))
               .limit(1);
-            return Option.map(Arr.head(rows), (row) => row.path);
+
+            return Option.map(Array.head(rows), (row) => row.path);
           })
         : Effect.succeedNone,
     canonicalOfMany: (nodeIds) => {
-      const valid = Arr.dedupe(Arr.filter(nodeIds, isNodeId));
-      if (!Arr.isReadonlyArrayNonEmpty(valid)) return Effect.succeed(HashMap.empty());
+      const valid = Array.dedupe(Array.filter(nodeIds, isNodeId));
+      if (!Array.isReadonlyArrayNonEmpty(valid)) return Effect.succeed(HashMap.empty());
       return Effect.flatMap(client, (db) =>
         Effect.map(
           db
             .select({ nodeId: table.nodeId, path: table.path })
             .from(table)
             .where(and(inArray(table.nodeId, valid), eq(table.canonical, true))),
-          (rows) => HashMap.fromIterable(Arr.map(rows, (row) => [row.nodeId, row.path] as const)),
+          (rows) => HashMap.fromIterable(Array.map(rows, (row) => [row.nodeId, row.path] as const)),
         ),
       );
     },
@@ -155,7 +157,7 @@ export const makePathStore = <I>(config: {
           .from(table)
           .where(eq(table.path, path))
           .for("update");
-        yield* Arr.some(held, (row) => row.canonical && row.nodeId !== nodeId)
+        yield* Array.some(held, (row) => row.canonical && row.nodeId !== nodeId)
           ? Effect.fail(new PathTaken({ path }))
           : Effect.void;
         // The node's previous canonical path becomes its alias.
@@ -177,7 +179,7 @@ export const makePathStore = <I>(config: {
             ),
           })
           .returning({ path: table.path });
-        yield* Arr.isReadonlyArrayNonEmpty(claimed)
+        yield* Array.isReadonlyArrayNonEmpty(claimed)
           ? Effect.void
           : Effect.fail(new PathTaken({ path }));
       }),

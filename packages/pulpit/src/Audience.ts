@@ -531,6 +531,7 @@ export const defineAudience = <E, R>(definition: AudienceDefinition<E, R>): Audi
   ) {
     yield* manager(groupId);
     const at = yield* nowDate;
+
     return { changed: yield* store.add({ groupId, accountId, role, at }) };
   });
 
@@ -540,6 +541,7 @@ export const defineAudience = <E, R>(definition: AudienceDefinition<E, R>): Audi
   ) {
     const { owner } = yield* manager(groupId);
     yield* notOwner(groupId, owner, accountId);
+
     return { changed: yield* store.remove(groupId, accountId) };
   });
 
@@ -553,6 +555,7 @@ export const defineAudience = <E, R>(definition: AudienceDefinition<E, R>): Audi
     if (Option.isNone(yield* store.roleOf(groupId, accountId))) {
       return yield* new MemberNotFound({ groupId, accountId });
     }
+
     return { changed: yield* store.setRole(groupId, accountId, role) };
   });
 
@@ -599,6 +602,7 @@ export const defineAudience = <E, R>(definition: AudienceDefinition<E, R>): Audi
       return yield* new AlreadyMember({ groupId, accountId });
     }
     const at = yield* nowDate;
+
     return {
       changed: yield* store.invite({ groupId, accountId, role, invitedBy: account.id, at }),
     };

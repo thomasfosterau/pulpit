@@ -6,9 +6,9 @@
  * @internal
  */
 import { Locale } from "@thomasfosterau/effect-domain";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type { ChainState } from "../VersionChain.ts";
 
@@ -33,7 +33,7 @@ export const lineageIn = (state: ChainState): Option.Option<Locale.Lineage> =>
 
 /** Whether a locale's state sets any lineage column. */
 export const setsLineage = (state: ChainState): boolean =>
-  Arr.some(LINEAGE_COLUMNS, (column) => P.isNotNullish(state[column]));
+  Array.some(LINEAGE_COLUMNS, (column) => Predicate.isNotNullish(state[column]));
 
 /** The columns that hold `lineage`. */
 export const lineageState = (

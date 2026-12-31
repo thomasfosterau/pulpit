@@ -82,14 +82,23 @@ const edited = ({ width, height }: RenditionSize, edits: ImageEdits): Edited => 
   const { rotate, mirror, crop } = edits;
   const turned =
     rotate === 90 || rotate === 270 ? { width: height, height: width } : { width, height };
-  const x = span(turned.width, crop?.x ?? 0, crop?.width ?? 1);
-  const y = span(turned.height, crop?.y ?? 0, crop?.height ?? 1);
+  const firstSpanResult = span(turned.width, crop?.x ?? 0, crop?.width ?? 1);
+  const secondSpanResult = span(turned.height, crop?.y ?? 0, crop?.height ?? 1);
   return {
-    size: { width: x.length, height: y.length },
+    size: { width: firstSpanResult.length, height: secondSpanResult.length },
     pipeline: [
       ...(rotate === undefined ? [] : [Transform.rotate(rotate)]),
       ...(mirror === undefined ? [] : [Transform.flip(mirror)]),
-      ...(crop === undefined ? [] : [Transform.crop(x.at, y.at, x.length, y.length)]),
+      ...(crop === undefined
+        ? []
+        : [
+            Transform.crop(
+              firstSpanResult.at,
+              secondSpanResult.at,
+              firstSpanResult.length,
+              secondSpanResult.length,
+            ),
+          ]),
     ],
   };
 };
@@ -120,10 +129,15 @@ export const editPipeline = (
     1,
     Math.min(whole.height, Math.round((whole.width * ratio.height) / ratio.width)),
   );
-  const { x, y } = edits.focalPoint ?? { x: 0.5, y: 0.5 };
+  const { x: xValue, y: yValue } = edits.focalPoint ?? { x: 0.5, y: 0.5 };
   return [
     ...pipeline,
-    Transform.crop(around(whole.width, width, x), around(whole.height, height, y), width, height),
+    Transform.crop(
+      around(whole.width, width, xValue),
+      around(whole.height, height, yValue),
+      width,
+      height,
+    ),
   ];
 };
 

@@ -37,7 +37,7 @@ import * as Effect from "effect/Effect";
 import * as Equivalence from "effect/Equivalence";
 import type * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type { SubtypeOps } from "./Subtype.ts";
 import type { ChainWrite, VersionChain } from "./VersionChain.ts";
@@ -231,7 +231,7 @@ export const routable = <Resource, E, R>(
     const path = Option.flatMap(written, (snapshot) =>
       snapshot.action === "delete"
         ? Option.none()
-        : Option.liftPredicate(snapshot.state[column], P.isString),
+        : Option.liftPredicate(snapshot.state[column], Predicate.isString),
     );
     const held = yield* paths.canonicalOf(id);
     if (Option.makeEquivalence(Equivalence.String)(path, held)) return;

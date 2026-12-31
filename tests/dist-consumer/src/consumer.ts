@@ -6,7 +6,7 @@
  * application. Never executed; type-checked only.
  */
 
-import type * as Arr from "effect/Array";
+import type * as Array from "effect/Array";
 import type * as Query from "@thomasfosterau/effect-ext/Query";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
@@ -1765,7 +1765,7 @@ export type _LinkTargetList = Assert<
 export type _FollowedList = Assert<
   Equals<
     Extract<FollowedTarget<string>, { readonly kind: "list" }>["links"],
-    Arr.NonEmptyReadonlyArray<Link<string>>
+    Array.NonEmptyReadonlyArray<Link<string>>
   >
 >;
 export type _LinkDepth = Assert<

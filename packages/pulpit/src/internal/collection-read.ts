@@ -8,7 +8,7 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
@@ -28,7 +28,9 @@ const entryOrder: Order.Order<CollectionEntry> = Order.combine(
 
 /** The whole order: one bounded read, one past the limit when over-full. */
 export const orderOf = <E, R>(store: Pick<CollectionStore<E, R>, "entries">, parentId: string) =>
-  Effect.map(store.entries(parentId, MAX_MEMBERS + 1), (entries) => Arr.sort(entries, entryOrder));
+  Effect.map(store.entries(parentId, MAX_MEMBERS + 1), (entries) =>
+    Array.sort(entries, entryOrder),
+  );
 
 /** One page of the members `getMany` answers, in order. The caller has gated the parent. */
 export const membersPage = Effect.fnUntraced(function* <Member, E, R>(
@@ -37,22 +39,26 @@ export const membersPage = Effect.fnUntraced(function* <Member, E, R>(
   parentId: string,
   request: { readonly limit: number; readonly offset: number },
 ) {
-  const order = Arr.take(yield* orderOf(store, parentId), MAX_MEMBERS);
-  const ids = Arr.map(order, (entry) => entry.memberId);
-  const readable = Arr.isReadonlyArrayNonEmpty(ids)
+  const order = Array.take(yield* orderOf(store, parentId), MAX_MEMBERS);
+  const ids = Array.map(order, (entry) => entry.memberId);
+  const readable = Array.isReadonlyArrayNonEmpty(ids)
     ? yield* getMany(ids)
     : HashMap.empty<string, Member>();
-  const shown = Arr.getSomes(
-    Arr.map(order, ({ memberId, data }) =>
+
+  const shown = Array.getSomes(
+    Array.map(order, ({ memberId, data }) =>
       Option.map(HashMap.get(readable, memberId), (resource) => ({ memberId, resource, data })),
     ),
   );
   const { limit, offset } = pageWindow(request);
   return {
-    rows: Arr.map(shown.slice(offset, offset + limit), (member, at): CollectionMember<Member> => ({
-      ...member,
-      index: offset + at,
-    })),
+    rows: Array.map(
+      shown.slice(offset, offset + limit),
+      (member, at): CollectionMember<Member> => ({
+        ...member,
+        index: offset + at,
+      }),
+    ),
     total: shown.length,
   };
 });

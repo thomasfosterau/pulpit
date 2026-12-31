@@ -18,10 +18,10 @@
  * @since 0.1.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -82,7 +82,7 @@ export const wordPressHttp = <R>(
     const asked = {
       method: request.method,
       path: url.pathname,
-      query: Array.from(url.searchParams),
+      query: globalThis.Array.from(url.searchParams),
     };
     return Effect.map(
       api.handle(ifNoneMatch === undefined ? asked : { ...asked, ifNoneMatch }),
@@ -155,6 +155,6 @@ export const wordPressRoutes = <R>(api: WordPressApi<R>) =>
   HttpRouter.add(
     "*",
     // `/*` matches the prefix itself as well as every path below it.
-    `/${Arr.join([...Arr.filter(Str.split(api.prefix, "/"), Str.isNonEmpty), "*"], "/")}`,
+    `/${Array.join([...Array.filter(String.split(api.prefix, "/"), String.isNonEmpty), "*"], "/")}`,
     wordPressHttp(api),
   );

@@ -16,7 +16,7 @@
 
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { Guard, type Ladder } from "@thomasfosterau/effect-auth";
 import { noMembers, type MemberSet } from "./Filter.ts";
 
@@ -120,7 +120,7 @@ export const accessPolicyFromGuards = <Id, User extends ViewerAccount, Rung exte
   const atLeast =
     (rung: Rung | Ladder.Axis<Rung>) =>
     (account: ViewerAccount): boolean =>
-      Str.isNonEmpty(account.id) && ladder.hasAtLeast(Option.some(account), rung);
+      String.isNonEmpty(account.id) && ladder.hasAtLeast(Option.some(account), rung);
   return {
     canViewPrivate: atLeast(axes.viewPrivate),
     canViewDeleted: atLeast(axes.viewDeleted),

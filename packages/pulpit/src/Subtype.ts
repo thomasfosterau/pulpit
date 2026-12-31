@@ -90,14 +90,14 @@
  * @since 0.1.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Declaration from "./internal/declaration-error.ts";
@@ -685,7 +685,7 @@ export interface PublicationOps<E, R> {
  * Typed as the request types it, but read as a caller may really send it.
  */
 const columnOf = (key: ListOrder | ReadonlyArray<ListOrder>): string =>
-  P.isObject(key) && P.isString(key.column) ? key.column : "";
+  Predicate.isObject(key) && Predicate.isString(key.column) ? key.column : "";
 
 /**
  * A list request's order as the store receives it: an array whose every key
@@ -705,20 +705,20 @@ const checkedOrder = (
   // The request's types are not checked at runtime: a decoded query or an
   // untyped caller can send any value here, so every guard reads it as such.
   const isKey = (key: ListOrder): boolean =>
-    P.isObject(key) &&
-    P.isString(key.column) &&
+    Predicate.isObject(key) &&
+    Predicate.isString(key.column) &&
     isSortable(key.column) &&
     (key.direction === "asc" || key.direction === "desc");
   // A boolean, not a guard: narrowing a typed array to `Array<unknown>` would lose its keys' type.
-  const isList = (value: ReadonlyArray<ListOrder>): boolean => Arr.isArray(value);
+  const isList = (value: ReadonlyArray<ListOrder>): boolean => Array.isArray(value);
   if (!isList(keys)) return Effect.fail(new InvalidListOrder({ type, column: columnOf(keys) }));
   return Option.match(
-    Arr.findFirst(keys, (key) => !isKey(key)),
+    Array.findFirst(keys, (key) => !isKey(key)),
     {
       onNone: () =>
         Effect.succeed(
-          Arr.map(
-            Arr.dedupeWith(keys, (self, that) => self.column === that.column),
+          Array.map(
+            Array.dedupeWith(keys, (self, that) => self.column === that.column),
             ({ column, direction }): ListOrder => ({ column, direction }),
           ),
         ),
@@ -739,13 +739,13 @@ const sortableColumns = (
   sortable?: ReadonlyArray<string>,
 ): ((column: string) => boolean) => {
   if (sortable === undefined) return (column) => HashSet.has(columns, column);
-  const undeclared = Arr.findFirst(sortable, (column) => !HashSet.has(columns, column));
+  const undeclared = Array.findFirst(sortable, (column) => !HashSet.has(columns, column));
   if (Option.isSome(undeclared)) {
     throw new SubtypeDeclarationError({
       message: `${type}: sortable names '${undeclared.value}', which is not a column of the view`,
     });
   }
-  return (column) => Arr.contains(sortable, column);
+  return (column) => Array.contains(sortable, column);
 };
 
 /**
@@ -1248,7 +1248,7 @@ const boundWriteChain = <Row extends LeafRow, Resource, E, R>(
           beforeAppend: (event) =>
             Effect.flatMap(
               Effect.flatMap(hooks, ({ before }) =>
-                Arr.isReadonlyArrayNonEmpty(before)
+                Array.isReadonlyArrayNonEmpty(before)
                   ? Effect.flatMap(knownViewerOf(definition.viewer), (viewer) =>
                       runBefore(before, { ...event, type, viewer }),
                     )
@@ -1260,7 +1260,7 @@ const boundWriteChain = <Row extends LeafRow, Resource, E, R>(
             definition.hooks === undefined
               ? Effect.succeed(event.locales ?? {})
               : Effect.flatMap(hooks, ({ before }) =>
-                  Arr.isReadonlyArrayNonEmpty(before)
+                  Array.isReadonlyArrayNonEmpty(before)
                     ? Effect.flatMap(knownViewerOf(definition.viewer), (viewer) =>
                         runBeforeLocales(before, { ...event, type, viewer }),
                       )
@@ -1276,14 +1276,14 @@ const checkEditorialColumns = (
   columns: HashSet.HashSet<string>,
   localeLevel: Option.Option<LocaleLevel>,
 ) => {
-  const missing = Arr.findFirst(EDITORIAL_COLUMNS, (column) => !HashSet.has(columns, column));
+  const missing = Array.findFirst(EDITORIAL_COLUMNS, (column) => !HashSet.has(columns, column));
   if (Option.isSome(missing)) {
     throw new SubtypeDeclarationError({
       message: `${type}: editorial column '${missing.value}' is not a column of the view`,
     });
   }
   const translated = Option.flatMap(localeLevel, (level) =>
-    Arr.findFirst(EDITORIAL_COLUMNS, (column) => Arr.contains(level.columns, column)),
+    Array.findFirst(EDITORIAL_COLUMNS, (column) => Array.contains(level.columns, column)),
   );
   if (Option.isSome(translated)) {
     throw new SubtypeDeclarationError({
@@ -1386,10 +1386,10 @@ const boundReads = <Row extends LeafRow, Resource, E, R>(
    */
   const admitted = Effect.fnUntraced(function* (viewer: Viewer, rows: ReadonlyArray<Row>) {
     const rule = ownRule(viewer);
-    if (isAlways(rule) || !Arr.isReadonlyArrayNonEmpty(rows)) return rows;
-    const ids = Arr.dedupe(Arr.map(rows, (row) => row.id));
+    if (isAlways(rule) || !Array.isReadonlyArrayNonEmpty(rows)) return rows;
+    const ids = Array.dedupe(Array.map(rows, (row) => row.id));
     const pages = yield* Effect.forEach(
-      Arr.chunksOf(ids, Math.min(MAX_SET_VALUES, MAX_PAGE_LIMIT)),
+      Array.chunksOf(ids, Math.min(MAX_SET_VALUES, MAX_PAGE_LIMIT)),
       (chunk) =>
         distinctFor(viewer, {
           column: "id",
@@ -1400,8 +1400,9 @@ const boundReads = <Row extends LeafRow, Resource, E, R>(
         }),
       { concurrency: 1 },
     );
-    const found = HashSet.fromIterable(Arr.flatMap(pages, (page) => page.rows));
-    return Arr.filter(rows, (row) => HashSet.has(found, row.id));
+
+    const found = HashSet.fromIterable(Array.flatMap(pages, (page) => page.rows));
+    return Array.filter(rows, (row) => HashSet.has(found, row.id));
   });
 
   /** The rows the viewer may see: by access, then by the leaf's own read rule. */
@@ -1427,7 +1428,8 @@ const boundReads = <Row extends LeafRow, Resource, E, R>(
   ) {
     const head = yield* leaves.get(id);
     const row = Option.isSome(head) ? yield* chosenRow(viewer, head.value) : Option.none<Row>();
-    const shown = Arr.head(yield* visibleRows(viewer, Option.toArray(row), audience));
+    const shown = Array.head(yield* visibleRows(viewer, Option.toArray(row), audience));
+
     return Option.isSome(shown) ? shown.value : yield* new NodeNotFound({ type, id });
   });
 
@@ -1446,11 +1448,11 @@ const boundReads = <Row extends LeafRow, Resource, E, R>(
     Option.match(publication, {
       onNone: () => Effect.succeed(heads),
       onSome: ({ live }) => {
-        const own = Arr.filter(heads, (head) => readsHeadOf(viewer, head));
-        const others = Arr.filter(heads, (head) => !readsHeadOf(viewer, head));
-        return Arr.isReadonlyArrayNonEmpty(others)
+        const own = Array.filter(heads, (head) => readsHeadOf(viewer, head));
+        const others = Array.filter(heads, (head) => !readsHeadOf(viewer, head));
+        return Array.isReadonlyArrayNonEmpty(others)
           ? Effect.map(
-              live.getMany(Arr.map(others, (head) => head.id)),
+              live.getMany(Array.map(others, (head) => head.id)),
               (lives): ReadonlyArray<Row> => [...own, ...lives],
             )
           : Effect.succeed(own);
@@ -1558,7 +1560,7 @@ const boundPublicationOps = <Row extends LeafRow, Resource, E, R>(
       ? Effect.void
       : Effect.gen(function* () {
           const { before } = yield* hooks;
-          if (!Arr.isReadonlyArrayNonEmpty(before)) return;
+          if (!Array.isReadonlyArrayNonEmpty(before)) return;
           const head = yield* definition.chain.head(id);
           const prior = Option.isSome(head)
             ? yield* snapshotOf(definition.chain, id, head.value.version)
@@ -1597,6 +1599,7 @@ const boundPublicationOps = <Row extends LeafRow, Resource, E, R>(
         recordedAt: now,
       };
       yield* facts.record(fact);
+
       return { fact, head: head.value.version };
     }),
     unpublish: Effect.fn(`${type}.unpublish`)(function* (id: string) {
@@ -1614,6 +1617,7 @@ const boundPublicationOps = <Row extends LeafRow, Resource, E, R>(
         recordedAt: now,
       };
       yield* facts.record(fact);
+
       return { fact, head: head.value.version };
     }),
     discardDraft: Effect.fn(`${type}.discardDraft`)(function* (
@@ -1629,23 +1633,25 @@ const boundPublicationOps = <Row extends LeafRow, Resource, E, R>(
       }
       const written = yield* chain.restoreVersion(id, live.value, actor(account), precondition);
       yield* recorded(written, "restoreVersion");
+
       return written;
     }),
     facts: Effect.fn(`${type}.publicationFacts`)(function* (id: string) {
       return yield* historyRead(id, facts.facts(id, MAX_HISTORY_LIMIT));
     }),
     scheduled: Effect.fn(`${type}.scheduledPublications`)(function* (ids: ReadonlyArray<string>) {
-      if (!Arr.isReadonlyArrayNonEmpty(ids)) return HashMap.empty<string, PublicationFact>();
+      if (!Array.isReadonlyArrayNonEmpty(ids)) return HashMap.empty<string, PublicationFact>();
       const viewer = yield* knownViewerOf(definition.viewer);
       // The heads this viewer reads and may see: the rows whose draft state they are shown.
-      const heads = Arr.filter(
-        yield* leaves.getMany(Arr.dedupe(ids)),
+      const heads = Array.filter(
+        yield* leaves.getMany(Array.dedupe(ids)),
         (head) => head.action !== "delete" && readsHeadOf(viewer, head),
       );
       const shown = yield* visibleRows(viewer, heads);
-      if (!Arr.isReadonlyArrayNonEmpty(shown)) return HashMap.empty<string, PublicationFact>();
-      const pending = yield* facts.scheduled(Arr.map(shown, (head) => head.id));
-      return HashMap.fromIterable(Arr.map(pending, (fact) => [fact.id, fact] as const));
+      if (!Array.isReadonlyArrayNonEmpty(shown)) return HashMap.empty<string, PublicationFact>();
+      const pending = yield* facts.scheduled(Array.map(shown, (head) => head.id));
+
+      return HashMap.fromIterable(Array.map(pending, (fact) => [fact.id, fact] as const));
     }),
   };
 };
@@ -1672,9 +1678,9 @@ const rowsAtVersion = <Row extends LeafRow>(
     ? { ...change.state, ...current, ...stamped }
     : { ...current, ...change.state, ...stamped };
   const locales = change.locales ?? {};
-  return R.isEmptyRecord(locales)
+  return Record.isEmptyRecord(locales)
     ? [shared]
-    : Arr.map(R.toEntries(locales), ([locale, state]): Row => ({
+    : Array.map(Record.toEntries(locales), ([locale, state]): Row => ({
         ...shared,
         ...state,
         [LOCALE_COLUMN]: locale,
@@ -1764,6 +1770,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     const written = yield* chain.create({ ...input, actorId: actor(account) });
     if (access.kind === "owned") yield* leaves.stampOwner(written.id, account.id);
     yield* recorded(written, "create");
+
     return written;
   });
 
@@ -1772,6 +1779,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     yield* lockedLocales(input.id, "update", input.patch, input.locales ?? {});
     const written = yield* chain.update({ ...input, actorId: actor(account) });
     yield* recorded(written, "update");
+
     return written;
   });
 
@@ -1780,6 +1788,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     yield* lockedLocales(input.id, "restore", input.patch, input.locales ?? {});
     const written = yield* chain.restore({ ...input, actorId: actor(account) });
     yield* recorded(written, "restore");
+
     return written;
   });
 
@@ -1790,6 +1799,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     const account = yield* lockedWriter(yield* knownViewerOf(definition.viewer), id);
     const written = yield* chain.delete(id, actor(account), precondition);
     if (!written.alreadyDeleted) yield* recorded(written, "delete");
+
     return written;
   });
 
@@ -1802,6 +1812,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
         return toResource(head.value, viewer);
       }
     }
+
     // Hidden and missing are the same answer (SEC-AUTH-ENUM-001).
     return toResource(yield* visibleRow(viewer, id), viewer);
   });
@@ -1835,7 +1846,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     const shown = Option.isSome(preview) ? preview.value : yield* visibleRow(viewer, id, audience);
     if (Option.isNone(localeLevel)) return yield* new NodeNotFound({ type, id });
     // One read of the requested locales' rows, from the version the gate chose.
-    const wanted = Arr.dedupe(locales);
+    const wanted = Array.dedupe(locales);
     const query = {
       where: and(eq("id", id), localeIn(wanted)),
       orderBy: [],
@@ -1855,8 +1866,8 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     const readable = Option.isSome(preview)
       ? page.rows
       : yield* Effect.filter(page.rows, (row) => visible(viewer, row, audience));
-    const found = Arr.findFirst(wanted, (tag) =>
-      Arr.findFirst(readable, (row) => row[LOCALE_COLUMN] === tag).pipe(
+    const found = Array.findFirst(wanted, (tag) =>
+      Array.findFirst(readable, (row) => row[LOCALE_COLUMN] === tag).pipe(
         Option.map((row): LocalisedResource<Resource> => ({
           locale: tag,
           resource: toResource(row, viewer),
@@ -1864,17 +1875,19 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
       ),
     );
     if (Option.isNone(found)) return yield* new NodeNotFound({ type, id });
+
     return found.value;
   });
 
   const getMany = Effect.fn(`${type}.getMany`)(function* (ids: ReadonlyArray<string>) {
-    if (!Arr.isReadonlyArrayNonEmpty(ids)) return HashMap.empty<string, Resource>();
+    if (!Array.isReadonlyArrayNonEmpty(ids)) return HashMap.empty<string, Resource>();
     const viewer = yield* knownViewerOf(definition.viewer);
-    const rows = yield* reads.chosenRows(viewer, yield* leaves.getMany(Arr.dedupe(ids)));
+    const rows = yield* reads.chosenRows(viewer, yield* leaves.getMany(Array.dedupe(ids)));
     const audience = memoizedFollowers(followers);
     const shown = yield* visibleRows(viewer, rows, audience);
+
     return HashMap.fromIterable(
-      Arr.map(shown, (row) => [row.id, toResource(row, viewer)] as const),
+      Array.map(shown, (row) => [row.id, toResource(row, viewer)] as const),
     );
   });
 
@@ -1882,11 +1895,11 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     ids: ReadonlyArray<string>,
     locales: ReadonlyArray<string>,
   ) {
-    const unique = Arr.dedupe(ids);
-    const wanted = Arr.dedupe(locales);
+    const unique = Array.dedupe(ids);
+    const wanted = Array.dedupe(locales);
     if (
-      !Arr.isReadonlyArrayNonEmpty(unique) ||
-      !Arr.isReadonlyArrayNonEmpty(wanted) ||
+      !Array.isReadonlyArrayNonEmpty(unique) ||
+      !Array.isReadonlyArrayNonEmpty(wanted) ||
       Option.isNone(localeLevel)
     ) {
       return HashMap.empty<string, LocalisedResource<Resource>>();
@@ -1904,13 +1917,14 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     };
     const page = yield* readLocalised(viewer, query, or(ownHeads(viewer), anyOf("id", previewIds)));
     const shown = yield* Effect.filter(page.rows, (row) =>
-      Arr.contains(previewIds, row.id)
+      Array.contains(previewIds, row.id)
         ? Effect.succeed(row.action !== "delete")
         : visible(viewer, row, audience),
     );
-    const found = Arr.filterMap(shown, (row) => {
+
+    const found = Array.filterMap(shown, (row) => {
       const tag = row[LOCALE_COLUMN];
-      return P.isString(tag) && Arr.contains(wanted, tag)
+      return Predicate.isString(tag) && Array.contains(wanted, tag)
         ? Result.succeed([row.id, { locale: tag, resource: toResource(row, viewer) }] as const)
         : Result.failVoid;
     });
@@ -1935,7 +1949,8 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
           ? leaves.list(query)
           : live.list({ ...query, headFor: ownHeads(viewer) }),
     });
-    return { ...page, rows: Arr.map(page.rows, (row) => toResource(row, viewer)) };
+
+    return { ...page, rows: Array.map(page.rows, (row) => toResource(row, viewer)) };
   });
 
   const listLocalised = Effect.fn(`${type}.listLocalised`)(function* (
@@ -1944,7 +1959,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     const orderBy = yield* checkedOrder(type, isSortable, request.orderBy ?? []);
     if (Option.isNone(localeLevel)) return emptyPage<LocalisedResource<Resource>>(request);
     const viewer = yield* knownViewerOf(definition.viewer);
-    const locales = Arr.dedupe(request.locales);
+    const locales = Array.dedupe(request.locales);
     const query: LocalisedListQuery = {
       // `list`'s own scope, narrowed to the requested locales' rows.
       where: and(listScope(scoped, viewer, request), localeIn(locales)),
@@ -1954,11 +1969,12 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     };
     // The same head-or-live choice `list` makes.
     const page = yield* readLocalised(viewer, query, ownHeads(viewer));
+
     // A row without one of the requested tags is a store that broke the
     // contract: serve nothing for it rather than a locale nobody asked for.
-    const rows = Arr.filterMap(page.rows, (row) => {
+    const rows = Array.filterMap(page.rows, (row) => {
       const tag = row[LOCALE_COLUMN];
-      return P.isString(tag) && locales.includes(tag)
+      return Predicate.isString(tag) && locales.includes(tag)
         ? Result.succeed<LocalisedResource<Resource>>({
             locale: tag,
             resource: toResource(row, viewer),
@@ -1984,6 +2000,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     const account = yield* lockedWriter(yield* knownViewerOf(definition.viewer), id);
     const written = yield* chain.restoreVersion(id, version, actor(account), precondition);
     yield* recorded(written, "restoreVersion");
+
     return written;
   });
 
@@ -2006,11 +2023,12 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     }
     const rows = rowsAtVersion(current.value, change, Option.isSome(publication));
     const shown = yield* Effect.filter(rows, (row) => visible(Option.none(), row));
+
     return Option.some({
       current: toResource(current.value, Option.none()),
-      changes: Arr.map(shown, (row) => ({
+      changes: Array.map(shown, (row) => ({
         resource: toResource(row, Option.none()),
-        locale: Option.liftPredicate(row[LOCALE_COLUMN], P.isString),
+        locale: Option.liftPredicate(row[LOCALE_COLUMN], Predicate.isString),
       })),
     });
   });
@@ -2050,10 +2068,10 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
 
 const checkSearchProjection = (projection: SearchProjection, columns: HashSet.HashSet<string>) => {
   const named = [
-    ...Arr.map(projection.fields, (field) => field.column),
+    ...Array.map(projection.fields, (field) => field.column),
     ...Option.toArray(projection.languageColumn),
   ];
-  const undeclared = Arr.findFirst(named, (column) => !HashSet.has(columns, column));
+  const undeclared = Array.findFirst(named, (column) => !HashSet.has(columns, column));
   if (Option.isSome(undeclared)) {
     throw new SubtypeDeclarationError({
       message: `search names '${undeclared.value}', which is not a column of the view`,
@@ -2135,7 +2153,8 @@ export const readableOwners = <E, R>(
         ),
       { concurrency: 1 },
     );
-    const union = Arr.sort(Arr.dedupe(Arr.flatten(pages)), byCodePoint);
+
+    const union = Array.sort(Array.dedupe(Array.flatten(pages)), byCodePoint);
     const { limit, offset } = pageWindow(request);
     const rows = union.slice(offset, offset + limit);
     return request.total === false

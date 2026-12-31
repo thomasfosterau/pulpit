@@ -25,7 +25,7 @@
  * @since 0.7.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -189,27 +189,28 @@ export const embedPendingImages = <E, R>(
       (hash) => Effect.map(pipeline.image(hash), (image) => ({ hash, image })),
       { concurrency: RENDER_CONCURRENCY },
     );
-    const skipped = Arr.filter(loaded, ({ image }) => Option.isNone(image));
-    const images = Arr.getSomes(
-      Arr.map(loaded, ({ hash, image }) => Option.map(image, (value) => ({ hash, value }))),
+    const skipped = Array.filter(loaded, ({ image }) => Option.isNone(image));
+    const images = Array.getSomes(
+      Array.map(loaded, ({ hash, image }) => Option.map(image, (value) => ({ hash, value }))),
     );
-    if (Arr.isReadonlyArrayNonEmpty(skipped)) {
+    if (Array.isReadonlyArrayNonEmpty(skipped)) {
       yield* embeddings.discard(
-        Arr.map(skipped, ({ hash }) => hash),
+        Array.map(skipped, ({ hash }) => hash),
         model,
       );
     }
-    if (Arr.isReadonlyArrayNonEmpty(images)) {
-      const vectors = yield* embedder.embedImages(Arr.map(images, ({ value }) => value));
+    if (Array.isReadonlyArrayNonEmpty(images)) {
+      const vectors = yield* embedder.embedImages(Array.map(images, ({ value }) => value));
       yield* embeddings.write(
         yield* matchEmbeddings(
           model,
-          Arr.map(images, ({ hash }) => hash),
+          Array.map(images, ({ hash }) => hash),
           vectors,
         ),
         model,
       );
     }
+
     return { embedded: images.length, discarded: skipped.length };
   }).pipe(Effect.withSpan("imageSearch.embedPending"));
 
@@ -353,7 +354,7 @@ export const imageSearchBranch = <E, R>(
   const search = Effect.fn("imageSearch.search")(function* (request: BranchRequest) {
     const { query, ...rest } = request;
     const vector = yield* embedder.embedQuery(query);
-    if (vector.length !== model.dimensions || !Arr.every(vector, Number.isFinite)) {
+    if (vector.length !== model.dimensions || !Array.every(vector, Number.isFinite)) {
       return yield* new InvalidQueryEmbedding({
         model: model.model,
         reason: `expected ${model.dimensions} finite components`,

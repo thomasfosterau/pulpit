@@ -26,21 +26,21 @@ const chains = makeVersionChains({ tree, tables, client: Db });
 const store = makeShareLinkStore({ table: shareLinks, client: Db });
 let memory = makeInMemoryShareLinkStore();
 
-const uuid = (block: string, n: number) =>
-  `00000000-0000-4000-${block}-${String(n).padStart(12, "0")}`;
-const node = (n: number) => uuid("8000", n);
-const linkId = (n: number) => uuid("b000", n);
-const hash = (n: number) => String(n).padStart(64, "0");
+const uuid = (block: string, count: number) =>
+  `00000000-0000-4000-${block}-${String(count).padStart(12, "0")}`;
+const node = (count: number) => uuid("8000", count);
+const linkId = (count: number) => uuid("b000", count);
+const hash = (count: number) => String(count).padStart(64, "0");
 const at = (minute: number) => DateTime.toDate(DateTime.makeUnsafe(minute * 60_000));
 
-const link = (n: number, target: number, sharerId: string, minute: number): ShareLink => ({
-  id: linkId(n),
+const link = (count: number, target: number, sharerId: string, minute: number): ShareLink => ({
+  id: linkId(count),
   targetType: "notes",
   targetId: node(target),
   sharerId,
-  shows: n === 1 ? "originals" : "content",
+  shows: count === 1 ? "originals" : "content",
   createdAt: at(minute),
-  expiresAt: n === 1 ? Option.some(at(90)) : Option.none(),
+  expiresAt: count === 1 ? Option.some(at(90)) : Option.none(),
 });
 const LINKS = [
   link(1, 1, "u-1", 5),
@@ -55,6 +55,7 @@ const both = <A, E>(call: (on: Store | typeof memory) => Effect.Effect<A, E, Db>
   Effect.gen(function* () {
     const answer = yield* run(call(store));
     expect(answer).toEqual(yield* run(call(memory)));
+
     return answer;
   });
 const page = { limit: 10, offset: 0 };
@@ -69,9 +70,9 @@ beforeEach(() =>
         yield* withDb((db) => db.insert(accounts).values([{ id: "u-1" }, { id: "u-2" }]));
         yield* Effect.forEach(
           [1, 2],
-          (n) =>
+          (count) =>
             chains.notes.create({
-              id: Option.some(node(n)),
+              id: Option.some(node(count)),
               state: { body: "note" },
               actorId: Option.none(),
             }),
@@ -79,7 +80,7 @@ beforeEach(() =>
         );
       }),
     );
-    yield* Effect.forEach(LINKS, (row, i) => both((on) => on.insert(row, hash(i))), {
+    yield* Effect.forEach(LINKS, (row, index) => both((on) => on.insert(row, hash(index))), {
       concurrency: 1,
     });
   }),

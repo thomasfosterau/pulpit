@@ -31,7 +31,7 @@
  * @since 0.1.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
@@ -59,7 +59,7 @@ export interface InMemoryIdCodec extends IdCodec<never, never> {
 /** The entries of `table` at `keys`, as a codec's `= ANY($keys)` read answers. */
 const pick = <K, V>(table: HashMap.HashMap<K, V>, keys: ReadonlyArray<K>) =>
   HashMap.fromIterable(
-    Arr.getSomes(
+    Array.getSomes(
       keys.map((key) => Option.map(HashMap.get(table, key), (value) => [key, value] as const)),
     ),
   );
@@ -82,21 +82,21 @@ export const makeInMemoryIdCodec = (nodeIds: Iterable<string> = []): InMemoryIdC
       nodes = HashMap.set(nodes, integer, nodeId);
       return integer;
     });
-  Arr.fromIterable(nodeIds).forEach(assign);
+  Array.fromIterable(nodeIds).forEach(assign);
 
   return {
     assign,
     encode: (batch) =>
       Effect.sync(() => {
-        encodeCalls.push(Arr.copy(batch));
+        encodeCalls.push(Array.copy(batch));
         return pick(integers, batch);
       }),
     decode: (batch) =>
       Effect.sync(() => {
-        decodeCalls.push(Arr.copy(batch));
+        decodeCalls.push(Array.copy(batch));
         return pick(nodes, batch);
       }),
-    encodeCalls: () => Arr.copy(encodeCalls),
-    decodeCalls: () => Arr.copy(decodeCalls),
+    encodeCalls: () => Array.copy(encodeCalls),
+    decodeCalls: () => Array.copy(decodeCalls),
   };
 };

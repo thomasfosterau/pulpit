@@ -63,13 +63,13 @@
  * @since 0.2.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { MAX_PAGE_LIMIT } from "./Filter.ts";
@@ -352,8 +352,8 @@ const declarationError = (message: string) =>
   new ReferenceImportDeclarationError({ message: `reference import: ${message}` });
 
 /** Two column values are the same when their one-column states diff to nothing. */
-const sameValue = (a: Option.Option<ColumnValue>, b: Option.Option<ColumnValue>): boolean =>
-  R.isEmptyRecord(diffStates(stateOf(a), stateOf(b)));
+const sameValue = (left: Option.Option<ColumnValue>, right: Option.Option<ColumnValue>): boolean =>
+  Record.isEmptyRecord(diffStates(stateOf(left), stateOf(right)));
 
 /** One optional value as a one-column state: absent, the empty state. */
 const stateOf = (value: Option.Option<ColumnValue>): ChainState =>
@@ -364,7 +364,7 @@ const spoken = (
   fields: Readonly<Record<string, MergeMode>>,
   values: ChainPatch,
 ): Readonly<Record<string, ColumnValue>> =>
-  R.filterMap(fields, (_mode, field) => {
+  Record.filterMap(fields, (_mode, field) => {
     const value = values[field];
     return value === undefined ? Result.failVoid : Result.succeed(value);
   });
@@ -379,12 +379,12 @@ const mergePatch = (
   feed: Readonly<Record<string, ColumnValue>>,
   baseline: Option.Option<ChainState>,
 ): ChainPatch =>
-  R.filterMap(feed, (value, field) => {
-    const current = R.get(state, field);
+  Record.filterMap(feed, (value, field) => {
+    const current = Record.get(state, field);
     const curated = Option.match(
-      Option.flatMap(baseline, (sent) => R.get(sent, field)),
+      Option.flatMap(baseline, (sent) => Record.get(sent, field)),
       {
-        onNone: () => Option.exists(current, P.isNotNull),
+        onNone: () => Option.exists(current, Predicate.isNotNull),
         onSome: (sent) => !sameValue(current, Option.some(sent)),
       },
     );
@@ -473,9 +473,9 @@ export const defineReferenceImport = <Row extends LeafRow, Resource, E, R>(
   ) {
     throw declarationError(`${type} declares no authority, or one twice`);
   }
-  const fieldNames = R.keys(fields);
-  if (Arr.isReadonlyArrayEmpty(fieldNames)) throw declarationError(`${type} declares no field`);
-  Arr.forEach(fieldNames, (field) => {
+  const fieldNames = Record.keys(fields);
+  if (Array.isReadonlyArrayEmpty(fieldNames)) throw declarationError(`${type} declares no field`);
+  Array.forEach(fieldNames, (field) => {
     if (HashSet.has(RESERVED, field) || !HashSet.has(leaf.leaves.columns, field)) {
       throw declarationError(`${field} is not a writable column of ${type}'s view`);
     }
@@ -524,6 +524,7 @@ export const defineReferenceImport = <Row extends LeafRow, Resource, E, R>(
         write: { externalId: record.externalId, ...write, action: "created" },
       })),
     );
+
     return written;
   });
 
@@ -541,7 +542,7 @@ export const defineReferenceImport = <Row extends LeafRow, Resource, E, R>(
       record.externalId,
       Effect.flatMap(asActor.getVersion(link.nodeId, head.value.version), (snapshot) => {
         const patch = mergePatch(fields, snapshot.state, feed, link.baseline);
-        return R.isEmptyRecord(diffStates(snapshot.state, applyPatch(snapshot.state, patch)))
+        return Record.isEmptyRecord(diffStates(snapshot.state, applyPatch(snapshot.state, patch)))
           ? Effect.succeed<Outcome>({ kind: "unchanged" })
           : Effect.map(
               asActor.update({
@@ -556,6 +557,7 @@ export const defineReferenceImport = <Row extends LeafRow, Resource, E, R>(
             );
       }),
     );
+
     return Option.some(outcome);
   });
 
@@ -586,6 +588,7 @@ export const defineReferenceImport = <Row extends LeafRow, Resource, E, R>(
       );
       yield* ids.recordBaseline(authority, record.externalId, { ...previous, ...feed });
     }
+
     return outcome;
   });
 
@@ -600,11 +603,11 @@ export const defineReferenceImport = <Row extends LeafRow, Resource, E, R>(
     }
     const links = yield* ids.lookup(
       batch.authority,
-      Arr.dedupe(Arr.map(batch.records, (record) => record.externalId)),
+      Array.dedupe(Array.map(batch.records, (record) => record.externalId)),
     );
     // Records run one after another, in the batch's order, so a repeated
     // id is a conflict against the earlier record, never a race with it.
-    const firsts = Arr.reduce(
+    const firsts = Array.reduce(
       batch.records,
       HashMap.empty<string, number>(),
       (seen, record, index) =>
@@ -618,15 +621,16 @@ export const defineReferenceImport = <Row extends LeafRow, Resource, E, R>(
           : Effect.succeed(conflict(record.externalId, "duplicate")),
       { concurrency: 1 },
     );
-    const written = Arr.filterMap(outcomes, (outcome) =>
+
+    const written = Array.filterMap(outcomes, (outcome) =>
       outcome.kind === "written" ? Result.succeed(outcome.write) : Result.failVoid,
     );
     return {
-      created: Arr.filter(written, (write) => write.action === "created").length,
-      updated: Arr.filter(written, (write) => write.action === "updated").length,
-      unchanged: Arr.filter(outcomes, (outcome) => outcome.kind === "unchanged").length,
+      created: Array.filter(written, (write) => write.action === "created").length,
+      updated: Array.filter(written, (write) => write.action === "updated").length,
+      unchanged: Array.filter(outcomes, (outcome) => outcome.kind === "unchanged").length,
       written,
-      conflicts: Arr.filterMap(outcomes, (outcome) =>
+      conflicts: Array.filterMap(outcomes, (outcome) =>
         outcome.kind === "conflict" ? Result.succeed(outcome.conflict) : Result.failVoid,
       ),
     } satisfies ImportSummary;
@@ -641,6 +645,7 @@ export const defineReferenceImport = <Row extends LeafRow, Resource, E, R>(
     yield* asViewer.authorize(id);
     const result = yield* ids.link(authority, externalId, id);
     if (result === "taken") return yield* new ExternalIdTaken({ type, authority, externalId });
+
     return { changed: result === "linked" };
   });
 
@@ -657,17 +662,17 @@ type Settled =
   | NodeNotFound;
 
 const isSettled = <X>(error: X): error is Extract<X, Settled> =>
-  P.isTagged(error, "StaleVersion") ||
-  P.isTagged(error, "VersionConflict") ||
-  P.isTagged(error, "NodeAlreadyExists") ||
-  P.isTagged(error, "VersionNotFound") ||
-  P.isTagged(error, "WriteRejected") ||
-  P.isTagged(error, "NodeNotFound");
+  Predicate.isTagged(error, "StaleVersion") ||
+  Predicate.isTagged(error, "VersionConflict") ||
+  Predicate.isTagged(error, "NodeAlreadyExists") ||
+  Predicate.isTagged(error, "VersionNotFound") ||
+  Predicate.isTagged(error, "WriteRejected") ||
+  Predicate.isTagged(error, "NodeNotFound");
 
 /** The reason a settled failure reads as. */
 const reasonOf = (error: Settled): ImportConflictReason =>
-  P.isTagged(error, "WriteRejected")
+  Predicate.isTagged(error, "WriteRejected")
     ? "rejected"
-    : P.isTagged(error, "NodeNotFound")
+    : Predicate.isTagged(error, "NodeNotFound")
       ? "deleted"
       : "stale";

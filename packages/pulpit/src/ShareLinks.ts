@@ -33,12 +33,12 @@
  * @since 0.6.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { sha256Hex, type ContentHash } from "./Blobs.ts";
 import type { CollectionMember, CollectionStore } from "./Collections.ts";
@@ -395,7 +395,7 @@ export const defineShareLinks = <Kinds extends Record<string, unknown>, E, R>(
   const { leaves, links, account, actAs } = definition;
   const viewer = knownViewerOf(definition.viewer);
   const signedIn = signedInAs(viewer);
-  const isKind = (type: string): type is Kind => R.has(leaves, type);
+  const isKind = (type: string): type is Kind => Record.has(leaves, type);
   const notFound = Effect.fail(new ShareLinkNotFound());
 
   const collectionOf = (kind: Kind) => Option.fromUndefinedOr(leaves[kind].collection);
@@ -407,16 +407,17 @@ export const defineShareLinks = <Kinds extends Record<string, unknown>, E, R>(
     ids: ReadonlyArray<string>,
     shows: ShareScope,
   ) {
-    if (!Arr.isReadonlyArrayNonEmpty(ids)) return HashMap.empty<string, Kinds[K]>();
+    if (!Array.isReadonlyArrayNonEmpty(ids)) return HashMap.empty<string, Kinds[K]>();
     const { rows, ops, hideMetadata } = leaves[kind];
-    const live = Arr.dedupe(
-      Arr.map(
-        Arr.filter(yield* rows.getMany(ids), (row) => row.action !== "delete"),
+    const live = Array.dedupe(
+      Array.map(
+        Array.filter(yield* rows.getMany(ids), (row) => row.action !== "delete"),
         (row) => row.id,
       ),
     );
-    if (!Arr.isReadonlyArrayNonEmpty(live)) return HashMap.empty<string, Kinds[K]>();
+    if (!Array.isReadonlyArrayNonEmpty(live)) return HashMap.empty<string, Kinds[K]>();
     const readable = yield* actAs(reader, ops.getMany(live));
+
     return shows === "content" ? HashMap.map(readable, hideMetadata) : readable;
   });
 
@@ -432,6 +433,7 @@ export const defineShareLinks = <Kinds extends Record<string, unknown>, E, R>(
     const found = yield* readAs(sharer.value, targetType, [targetId], shows);
     const resource = HashMap.get(found, targetId);
     if (Option.isNone(resource)) return yield* notFound;
+
     return {
       link: link.value,
       sharer: sharer.value,
@@ -448,12 +450,14 @@ export const defineShareLinks = <Kinds extends Record<string, unknown>, E, R>(
     const readable = yield* readAs(actor, kind, [nodeId], "metadata");
     if (!HashMap.has(readable, nodeId)) return yield* new NodeNotFound({ type: kind, id: nodeId });
     yield* leaves[kind].ops.authorize(nodeId);
+
     return actor;
   });
 
   const checkExpiry = Effect.fnUntraced(function* (expiresAt: Option.Option<Date>) {
     const now = yield* Clock.currentTimeMillis;
     if (!isAhead(expiresAt, now)) return yield* new InvalidShareExpiry();
+
     return dateAt(now);
   });
 
@@ -476,6 +480,7 @@ export const defineShareLinks = <Kinds extends Record<string, unknown>, E, R>(
       expiresAt,
     };
     yield* links.insert(link, yield* hashToken(token));
+
     return { token, link };
   });
 
@@ -509,6 +514,7 @@ export const defineShareLinks = <Kinds extends Record<string, unknown>, E, R>(
     yield* shareable(targetType, targetId);
     yield* checkExpiry(expiresAt);
     yield* links.setExpiry(id, expiresAt);
+
     return { ...link.value, expiresAt };
   });
 
@@ -527,11 +533,13 @@ export const defineShareLinks = <Kinds extends Record<string, unknown>, E, R>(
     const allowed =
       sharerId === actor.id || (isKind(targetType) && (yield* mayRevoke(targetType, targetId)));
     if (!allowed) return yield* notFound;
+
     return (yield* links.delete(id)) ? undefined : yield* notFound;
   });
 
   const open = Effect.fn("shareLinks.open")(function* (token: string) {
     const { link, kind, resource } = yield* opened(token);
+
     return { type: kind, resource, shows: link.shows, expiresAt: link.expiresAt };
   });
 
@@ -553,7 +561,9 @@ export const defineShareLinks = <Kinds extends Record<string, unknown>, E, R>(
         ),
         // Ids are node ids, so at most one kind has each.
         (found) =>
-          Arr.reduce(found, HashMap.empty<string, Node>(), (all, next) => HashMap.union(all, next)),
+          Array.reduce(found, HashMap.empty<string, Node>(), (all, next) =>
+            HashMap.union(all, next),
+          ),
       );
 
   const members = Effect.fn("shareLinks.members")(function* (
@@ -576,12 +586,13 @@ export const defineShareLinks = <Kinds extends Record<string, unknown>, E, R>(
     const { link, collection } = access;
     if (link.targetId !== parentId || Option.isNone(collection)) return yield* missing;
     const { store, members: kinds } = collection.value;
-    const entry = Arr.findFirst(
+    const entry = Array.findFirst(
       yield* orderOf(store, parentId),
       (candidate) => candidate.memberId === memberId,
     );
     if (Option.isNone(entry)) return yield* missing;
     const shown = yield* membersOf(access, kinds)([memberId]);
+
     return HashMap.has(shown, memberId) ? entry.value.data : yield* missing;
   });
 
@@ -593,10 +604,14 @@ export const defineShareLinks = <Kinds extends Record<string, unknown>, E, R>(
   ) {
     const own = link.targetType === kind ? [link.targetId] : [];
     const held =
-      Option.isSome(collection) && Arr.contains(collection.value.members, kind)
+      Option.isSome(collection) && Array.contains(collection.value.members, kind)
         ? yield* orderOf(collection.value.store, link.targetId)
         : [];
-    return Arr.intersection(Arr.dedupe(ids), [...own, ...Arr.map(held, (entry) => entry.memberId)]);
+
+    return Array.intersection(Array.dedupe(ids), [
+      ...own,
+      ...Array.map(held, (entry) => entry.memberId),
+    ]);
   });
 
   const through = <K extends Kind>(

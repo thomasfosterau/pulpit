@@ -15,7 +15,7 @@ import {
   makeInMemoryVersionChain,
 } from "@thomasfosterau/pulpit/testing";
 import * as Table from "@thomasfosterau/effect-orm/Table";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -49,8 +49,8 @@ const resetMemory = () => {
   memory = makeInMemoryProposalStore({ chain: memoryChain, leaves: memoryLeaves });
 };
 
-const node = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const proposalId = (n: number) => `00000000-0000-4000-9000-${String(n).padStart(12, "0")}`;
+const node = (count: number) => `00000000-0000-4000-8000-${String(count).padStart(12, "0")}`;
+const proposalId = (count: number) => `00000000-0000-4000-9000-${String(count).padStart(12, "0")}`;
 const at = (minute: number) =>
   DateTime.toDate(DateTime.makeUnsafe(`2026-01-01T00:${String(minute).padStart(2, "0")}:00.000Z`));
 
@@ -65,14 +65,14 @@ const postState = {
 };
 
 /** One pending proposal on `target` by `author`, submitted at minute `minute`. */
-const proposal = (n: number, target: number, author: string, minute: number): ProposalRow => ({
-  id: proposalId(n),
+const proposal = (count: number, target: number, author: string, minute: number): ProposalRow => ({
+  id: proposalId(count),
   targetId: node(target),
   targetType: "posts",
   authorId: author,
-  patch: n === 4 ? null : { title: `proposed ${String(n)}` },
-  locales: n === 2 ? Option.some({ en: { heading: "Hi" } }) : Option.none(),
-  rationale: n === 1 ? Option.some("typo") : Option.none(),
+  patch: count === 4 ? null : { title: `proposed ${String(count)}` },
+  locales: count === 2 ? Option.some({ en: { heading: "Hi" } }) : Option.none(),
+  rationale: count === 1 ? Option.some("typo") : Option.none(),
   baseVersion: 0n,
   status: "pending",
   submittedAt: at(minute),
@@ -103,16 +103,16 @@ beforeEach(() =>
           [2, Option.some("u-9"), 0],
           [3, Option.none<string>(), 1],
         ] as const,
-        ([n, owner, updates]) =>
+        ([count, owner, updates]) =>
           Effect.gen(function* () {
-            const create = { id: Option.some(node(n)), state: postState, actorId: owner };
+            const create = { id: Option.some(node(count)), state: postState, actorId: owner };
             yield* chains.posts.create(create);
             yield* memoryChain.create(create);
             yield* Effect.forEach(
-              Arr.range(1, updates),
+              Array.range(1, updates),
               (version) => {
                 const update = {
-                  id: node(n),
+                  id: node(count),
                   patch: { title: `v${String(version)}` },
                   actorId: owner,
                 };
@@ -124,8 +124,8 @@ beforeEach(() =>
               Option.toArray(owner),
               (ownerId) =>
                 Effect.andThen(
-                  stores.posts.stampOwner(node(n), ownerId),
-                  memoryLeaves.stampOwner(node(n), ownerId),
+                  stores.posts.stampOwner(node(count), ownerId),
+                  memoryLeaves.stampOwner(node(count), ownerId),
                 ),
               { concurrency: 1 },
             );
@@ -187,13 +187,16 @@ const closeBoth = () =>
 describe("ProposalStore over the database agrees with the in-memory store", () => {
   it.live("get reads the row with its target's head version; an unknown or malformed id none", () =>
     Effect.gen(function* () {
-      const ids = Arr.map([1, 2, 3, 4, 5], proposalId);
+      const ids = Array.map([1, 2, 3, 4, 5], proposalId);
       expect(yield* run(Effect.forEach(ids, store.get, { concurrency: 1 }))).toEqual(
         yield* Effect.forEach(ids, memory.get, { concurrency: 1 }),
       );
-      expect(Option.map(yield* run(store.get(proposalId(1))), (l) => l.targetVersion)).toEqual(
-        Option.some(Option.some(2n)),
-      );
+      expect(
+        Option.map(
+          yield* run(store.get(proposalId(1))),
+          (proposalListing) => proposalListing.targetVersion,
+        ),
+      ).toEqual(Option.some(Option.some(2n)));
       expect(yield* run(store.get(proposalId(99)))).toEqual(Option.none());
       expect(yield* run(store.get("not-a-uuid"))).toEqual(Option.none());
     }),
@@ -230,7 +233,9 @@ describe("ProposalStore over the database agrees with the in-memory store", () =
       expect(withoutTotalPast.memory).toEqual({ rows: [], more: false });
       // Newest first, `id DESC` on the 00:07 tie.
       const all = yield* run(store.list({ where: always, limit: 100, offset: 0 }));
-      expect(Arr.map(all.rows, (l) => l.row.id)).toEqual(Arr.map([5, 3, 2, 1, 6, 4], proposalId));
+      expect(Array.map(all.rows, (row) => row.row.id)).toEqual(
+        Array.map([5, 3, 2, 1, 6, 4], proposalId),
+      );
     }),
   );
 
@@ -239,9 +244,12 @@ describe("ProposalStore over the database agrees with the in-memory store", () =
       yield* closeBoth();
       const both = yield* listBoth(always);
       expect(both.sql).toEqual(both.memory);
-      expect(Option.map(yield* run(store.get(proposalId(1))), (l) => l.row.status)).toEqual(
-        Option.some("accepted"),
-      );
+      expect(
+        Option.map(
+          yield* run(store.get(proposalId(1))),
+          (proposalListing) => proposalListing.row.status,
+        ),
+      ).toEqual(Option.some("accepted"));
     }),
   );
 
@@ -284,6 +292,7 @@ describe("ProposalStore over the database agrees with the in-memory store", () =
           Effect.gen(function* () {
             const locked = yield* store.lock(proposalId(2));
             const elsewhere = yield* lockElsewhere();
+
             return { locked, elsewhere };
           }),
         );
@@ -304,9 +313,9 @@ describe("ProposalStore over the database agrees with the in-memory store", () =
         const query = { accountId: "u-2", replacement: "erased", limit: 1 };
         const counts = {
           sql: yield* run(
-            Effect.forEach(Arr.range(1, 4), () => store.eraseAuthor(query), { concurrency: 1 }),
+            Effect.forEach(Array.range(1, 4), () => store.eraseAuthor(query), { concurrency: 1 }),
           ),
-          memory: yield* Effect.forEach(Arr.range(1, 4), () => memory.eraseAuthor(query), {
+          memory: yield* Effect.forEach(Array.range(1, 4), () => memory.eraseAuthor(query), {
             concurrency: 1,
           }),
         };
@@ -316,7 +325,7 @@ describe("ProposalStore over the database agrees with the in-memory store", () =
         const both = yield* listBoth(always);
         expect(both.sql).toEqual(both.memory);
         expect(
-          Arr.map(both.sql.rows, (l) => [l.row.id, l.row.authorId] as const).find(
+          Array.map(both.sql.rows, (row) => [row.row.id, row.row.authorId] as const).find(
             ([id]) => id === proposalId(1),
           ),
         ).toEqual([proposalId(1), "erased"]);
@@ -331,9 +340,11 @@ describe("ProposalStore over the database agrees with the in-memory store", () =
 
   it.live("mintId mints a fresh UUID", () =>
     Effect.gen(function* () {
-      const [a, b] = yield* run(Effect.all([store.mintId, store.mintId], { concurrency: 1 }));
-      expect(a).toMatch(/^[0-9a-f-]{36}$/u);
-      expect(a).not.toBe(b);
+      const [left, right] = yield* run(
+        Effect.all([store.mintId, store.mintId], { concurrency: 1 }),
+      );
+      expect(left).toMatch(/^[0-9a-f-]{36}$/u);
+      expect(left).not.toBe(right);
     }),
   );
 });

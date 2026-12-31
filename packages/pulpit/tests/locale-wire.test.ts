@@ -19,12 +19,12 @@
  */
 
 import { FlatQuery, Group, Resource } from "@thomasfosterau/effect-jsonapi";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { Headers as HttpHeaders, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
 import { it } from "@effect/vitest";
@@ -120,7 +120,7 @@ interface PageResource {
 const level = defineLocaleLevel({ columns: ["title"] });
 
 /** A request's headers, by lower-case name. */
-type Headers = R.ReadonlyRecord<string, string>;
+type Headers = Record.ReadonlyRecord<string, string>;
 const accepting = (header: string): Headers => ({ "accept-language": header });
 
 /** The request state effect-http's server roots provide alongside the request. */
@@ -315,7 +315,7 @@ describe("a localised leaf's list, through Accept-Language", () => {
           seed,
           request(accepting("fr"), handlers.list({ query: { offset: 0, limit: 10 } })),
         );
-        expect(Arr.map(document.data, (item) => item.attributes)).toEqual([
+        expect(Array.map(document.data, (item) => item.attributes)).toEqual([
           { title: "Bonjour", colour: "red" },
         ]);
         expect(served).toEqual(["fr"]);
@@ -334,6 +334,7 @@ describe("a localised leaf's list, through Accept-Language", () => {
             state: { colour: "blue", visibility: "public" },
             locales: { de: { title: "Hallo" } },
           });
+
           const query = { query: { offset: 0, limit: 10 } };
           return [
             yield* request(accepting("de, fr;q=0.5"), handlers.list(query)),
@@ -341,8 +342,8 @@ describe("a localised leaf's list, through Accept-Language", () => {
           ] as const;
         });
         expect(
-          Arr.sort(
-            Arr.map(mixed.data, (item) => String(item.attributes.title)),
+          Array.sort(
+            Array.map(mixed.data, (item) => String(item.attributes.title)),
             Order.String,
           ),
         ).toEqual(["Bonjour", "Hallo"]);
@@ -361,6 +362,7 @@ describe("a localised leaf's writes, through Content-Language", () => {
           { "content-language": "de", "accept-language": "fr" },
           handlers.create({ payload: { title: "Hallo", colour: "red" } }),
         );
+
         return [
           response,
           yield* ops.getLocalised(response.data.id, ["de"]),
@@ -386,6 +388,7 @@ describe("a localised leaf's writes, through Content-Language", () => {
             handlers.update({ params: { id }, payload: { id, title: "Salut" } }),
           );
           yield* request({}, handlers.update({ params: { id }, payload: { id, colour: "blue" } }));
+
           return [
             yield* ops.getLocalised(id, ["fr"]),
             yield* ops.getLocalised(id, ["en"]),
@@ -414,6 +417,7 @@ describe("a localised leaf's writes, through Content-Language", () => {
             { "content-language": "pt-br" },
             handlers.create({ payload: { title: "Oi", colour: "red" } }),
           );
+
           return [
             yield* ops.getLocalised(plainWrite.data.id, ["en"]),
             yield* ops.getLocalised(listedWrite.data.id, ["it"]),
@@ -426,7 +430,7 @@ describe("a localised leaf's writes, through Content-Language", () => {
       }),
   );
 });
-const localeTags = (...locales: ReadonlyArray<string>) => Arr.map(locales, Option.some);
+const localeTags = (...locales: ReadonlyArray<string>) => Array.map(locales, Option.some);
 
 describe("a localised leaf's cache, keyed by locale", () => {
   it.effect("evicts every locale's entry on a write, raising the id's version", () =>
@@ -446,9 +450,10 @@ describe("a localised leaf's cache, keyed by locale", () => {
           { "content-language": "fr" },
           handlers.update({ params: { id }, payload: { id, title: "Salut" } }),
         );
+
         return [cached, { id, written }] as const;
       });
-      expect(Arr.map(before, Option.isSome)).toEqual([true, true]);
+      expect(Array.map(before, Option.isSome)).toEqual([true, true]);
       expect(cache.get(after.id, "en")).toEqual(Option.none());
       expect(cache.get(after.id, "fr")).toEqual(Option.none());
       expect(cache.versionOf(after.id)).toEqual(Option.some(1n));

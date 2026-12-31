@@ -8,7 +8,7 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import { isIn, membersWhere, relationshipOf, type ListFilter } from "../Filter.ts";
@@ -24,7 +24,7 @@ export const renameColumns = (
   rename: (column: string) => string,
 ): ListFilter => {
   const each = (parts: ReadonlyArray<ListFilter>) =>
-    Arr.map(parts, (part) => renameColumns(part, rename));
+    Array.map(parts, (part) => renameColumns(part, rename));
   return Match.value(filter).pipe(
     Match.tagsExhaustive({
       All: (node): ListFilter => node,

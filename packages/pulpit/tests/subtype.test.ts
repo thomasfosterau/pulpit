@@ -39,7 +39,7 @@
 
 import { beforeAll, it } from "@effect/vitest";
 import { assert, describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -53,8 +53,8 @@ import * as Match from "effect/Match";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -176,6 +176,7 @@ const viewOf = (...columns: ReadonlyArray<string>): HashSet.HashSet<string> =>
 const tagOf = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const exit = yield* Effect.exit(effect);
+
     return Exit.isFailure(exit)
       ? Option.map(Exit.findErrorOption(exit), (error) => error._tag)
       : Option.none();
@@ -322,10 +323,10 @@ describe("ownedListFilter ≡ canViewOwned", () => {
       readonly ownerId: string;
       readonly moderationState: ColumnValue;
     }
-  > = Arr.flatMap(["public", "followers", "private"] as const, (visibility) =>
-    Arr.flatMap([false, true], (draft) =>
-      Arr.flatMap(states, (moderationState) =>
-        Arr.map([member.id, otherMember.id], (ownerId) => ({
+  > = Array.flatMap(["public", "followers", "private"] as const, (visibility) =>
+    Array.flatMap([false, true], (draft) =>
+      Array.flatMap(states, (moderationState) =>
+        Array.map([member.id, otherMember.id], (ownerId) => ({
           id: `${visibility}-${draft}-${showValue(moderationState)}-${ownerId}`,
           version: 0n,
           action: "create" as const,
@@ -338,9 +339,9 @@ describe("ownedListFilter ≡ canViewOwned", () => {
     ),
   );
   const columns = viewOf("ownerId", "visibility", "draft", "moderationState");
-  const cases = Arr.flatMap([true, false], (withDraft) =>
-    Arr.flatMap([true, false], (withModeration) =>
-      Arr.map(viewers, ([name, viewer]) => ({
+  const cases = Array.flatMap([true, false], (withDraft) =>
+    Array.flatMap([true, false], (withModeration) =>
+      Array.map(viewers, ([name, viewer]) => ({
         label: `${withDraft ? "with" : "without"} a draft column, ${withModeration ? "with" : "without"} a moderation column, for ${name}`,
         withDraft,
         withModeration,
@@ -357,7 +358,7 @@ describe("ownedListFilter ≡ canViewOwned", () => {
         columns,
         readScopeFor(viewer, gardeneriaPolicy, follows),
       );
-      const listed = Arr.map(rows, (row) => [
+      const listed = Array.map(rows, (row) => [
         row.id,
         evaluate(filter, row, {
           now: NOW,
@@ -620,6 +621,7 @@ const ownedPosts = (audience: FollowerSeam<never, never> = follows) => {
         as(owner),
         ops.create({ id: Option.none(), state: { title: "A post", visibility, draft: false } }),
       );
+
       return written.id;
     });
   return { chain, leaves, ops, actAs, post, snapshots };
@@ -699,7 +701,7 @@ describe("defineSubtype — an owned leaf", () => {
           )).rows.map((row) => row.id);
         });
       expect(yield* listed(anonymous)).toEqual([open]);
-      const sorted = Arr.sortBy(Order.String);
+      const sorted = Array.sortBy(Order.String);
       expect(sorted(yield* listed(as(follower)))).toEqual(sorted([open, followersOnly]));
       expect(sorted(yield* listed(as(member)))).toEqual(sorted([open, followersOnly, hidden]));
       const many = yield* actAs(
@@ -734,7 +736,9 @@ describe("defineSubtype — an owned leaf", () => {
       const ids = [...own, ...other];
       const read = () => actAs(as(follower), ops.getMany(ids));
       const first = yield* read();
-      expect(Arr.sort([...HashMap.keys(first)], Order.String)).toEqual(Arr.sort(own, Order.String));
+      expect(Array.sort([...HashMap.keys(first)], Order.String)).toEqual(
+        Array.sort(own, Order.String),
+      );
       expect(lookups).toHaveLength(2);
       expect(lookups).toContainEqual([follower.id, member.id]);
       expect(lookups).toContainEqual([follower.id, otherMember.id]);
@@ -783,7 +787,7 @@ describe("defineSubtype — an owned leaf", () => {
       const rejected = yield* create("rejected");
       const listed = (who: Viewer) =>
         Effect.gen(function* () {
-          return Arr.sort(
+          return Array.sort(
             (yield* actAs(
               who,
               ops.list({ limit: 50, offset: 0, includeDeleted: false, where: always }),
@@ -791,7 +795,7 @@ describe("defineSubtype — an owned leaf", () => {
             Order.String,
           );
         });
-      const all = Arr.sort([approved, pending, rejected], Order.String);
+      const all = Array.sort([approved, pending, rejected], Order.String);
       expect(yield* listed(anonymous)).toEqual([approved]);
       expect(yield* listed(as(otherMember))).toEqual([approved]);
       expect(yield* listed(as(member))).toEqual(all);
@@ -813,7 +817,7 @@ describe("defineSubtype — an owned leaf", () => {
       limit: MAX_PAGE_LIMIT,
       offset: 2,
     });
-    Arr.forEach([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY], (value) => {
+    Array.forEach([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY], (value) => {
       expect(pageWindow({ limit: value, offset: 0 })).toEqual({
         limit: MAX_PAGE_LIMIT,
         offset: 0,
@@ -938,11 +942,11 @@ describe("defineSubtype — an owned leaf", () => {
           yield* Effect.forEach(hidden, (id) => tag(as(otherMember), ops.get(id)), {
             concurrency: 1,
           }),
-        ).toEqual(Arr.map(hidden, () => Option.some("NodeNotFound")));
+        ).toEqual(Array.map(hidden, () => Option.some("NodeNotFound")));
         // … but the write and history gates disclose that it exists, while the
         // anonymous get the same answer as for a missing id.
-        const cases = Arr.flatMap([...hidden, "missing"], (id) =>
-          Arr.map(gated(id), (op) => [id, op] as const),
+        const cases = Array.flatMap([...hidden, "missing"], (id) =>
+          Array.map(gated(id), (op) => [id, op] as const),
         );
         const readBefore = snapshots.length;
         const observed = yield* Effect.forEach(
@@ -959,7 +963,7 @@ describe("defineSubtype — an owned leaf", () => {
           { concurrency: 1 },
         );
         expect(observed).toEqual(
-          Arr.map(cases, ([id]) => ({
+          Array.map(cases, ([id]) => ({
             id,
             stranger: Option.some(id === "missing" ? "NodeNotFound" : "Forbidden"),
             anonymous: Option.some("Unauthorized"),
@@ -984,7 +988,7 @@ describe("defineSubtype — an owned leaf", () => {
         ops.restoreVersion(id, 0n),
       ];
       const observed = yield* Effect.forEach(
-        Arr.flatMap(emptyIds, (who) => Arr.map(writes, (op) => actAs(who, op))),
+        Array.flatMap(emptyIds, (who) => Array.map(writes, (op) => actAs(who, op))),
         (op) =>
           Effect.map(Effect.exit(op), (exit) =>
             Exit.isFailure(exit)
@@ -993,7 +997,7 @@ describe("defineSubtype — an owned leaf", () => {
           ),
         { concurrency: 1 },
       );
-      expect(observed).toEqual(Arr.map(observed, () => Option.some("Unauthorized")));
+      expect(observed).toEqual(Array.map(observed, () => Option.some("Unauthorized")));
       expect(observed).toHaveLength(emptyIds.length * writes.length);
     }),
   );
@@ -1026,6 +1030,7 @@ describe("defineSubtype — an owned leaf", () => {
         const edited = (id: string) =>
           Effect.gen(function* () {
             yield* actAs(as(member), ops.update({ id, patch: { title: "Second", draft: null } }));
+
             return id;
           });
         const draft = (yield* actAs(
@@ -1049,6 +1054,7 @@ describe("defineSubtype — an owned leaf", () => {
           ["ownerless", ownerless],
           ["missing", "missing"],
         ];
+
         return { ...leaf, rows, privateId };
       });
     it.effect(
@@ -1056,9 +1062,9 @@ describe("defineSubtype — an owned leaf", () => {
       () =>
         Effect.gen(function* () {
           const { ops, actAs, rows, snapshots } = yield* seeded();
-          const cases = Arr.flatMap(rows, ([label, id]) =>
-            Arr.flatMap(viewers, ([viewerName, viewer]) =>
-              Arr.map(pairs, ([from, to]) => ({ label, id, viewerName, viewer, from, to })),
+          const cases = Array.flatMap(rows, ([label, id]) =>
+            Array.flatMap(viewers, ([viewerName, viewer]) =>
+              Array.map(pairs, ([from, to]) => ({ label, id, viewerName, viewer, from, to })),
             ),
           );
           const observed = yield* Effect.forEach(
@@ -1069,6 +1075,7 @@ describe("defineSubtype — an owned leaf", () => {
                 const toAnswer = yield* actAs(viewer, Effect.result(ops.getVersion(id, to)));
                 const readBefore = snapshots.length;
                 const answer = yield* actAs(viewer, Effect.result(ops.compare(id, from, to)));
+
                 const read = snapshots.slice(readBefore);
                 const implied = Result.isFailure(fromAnswer)
                   ? Result.fail(fromAnswer.failure)
@@ -1101,7 +1108,7 @@ describe("defineSubtype — an owned leaf", () => {
               ({ answer, read }) =>
                 Result.isFailure(answer) &&
                 answer.failure._tag !== "VersionNotFound" &&
-                Arr.isReadonlyArrayNonEmpty(read),
+                Array.isReadonlyArrayNonEmpty(read),
             ),
           ).toEqual([]);
           // Not vacuous: every answer occurs, and each where the gate puts it.
@@ -1109,7 +1116,9 @@ describe("defineSubtype — an owned leaf", () => {
             observed
               .filter((probe) => probe.label === label && probe.viewerName === viewerName)
               .map(({ answer }) =>
-                Result.isFailure(answer) ? answer.failure._tag : R.keys(answer.success.changes),
+                Result.isFailure(answer)
+                  ? answer.failure._tag
+                  : Record.keys(answer.success.changes),
               );
           const admitted = [
             [],
@@ -1128,11 +1137,13 @@ describe("defineSubtype — an owned leaf", () => {
             "VersionNotFound",
             "VersionNotFound",
           ]);
-          expect(tags("public", "a stranger")).toEqual(Arr.map(pairs, () => "Forbidden"));
-          expect(tags("draft", "the owner's follower")).toEqual(Arr.map(pairs, () => "Forbidden"));
-          expect(tags("followers", "anonymous")).toEqual(Arr.map(pairs, () => "Unauthorized"));
-          expect(tags("ownerless", "an admin")).toEqual(Arr.map(pairs, () => "NodeNotFound"));
-          expect(tags("missing", "the owner")).toEqual(Arr.map(pairs, () => "NodeNotFound"));
+          expect(tags("public", "a stranger")).toEqual(Array.map(pairs, () => "Forbidden"));
+          expect(tags("draft", "the owner's follower")).toEqual(
+            Array.map(pairs, () => "Forbidden"),
+          );
+          expect(tags("followers", "anonymous")).toEqual(Array.map(pairs, () => "Unauthorized"));
+          expect(tags("ownerless", "an admin")).toEqual(Array.map(pairs, () => "NodeNotFound"));
+          expect(tags("missing", "the owner")).toEqual(Array.map(pairs, () => "NodeNotFound"));
         }),
     );
 
@@ -1279,6 +1290,7 @@ const atHeadOne = () =>
     const context = ownedPosts();
     const id = yield* context.post("public");
     yield* context.actAs(as(member), context.ops.update({ id, patch: { title: "Second" } }));
+
     return { ...context, id };
   });
 
@@ -1291,10 +1303,16 @@ describe("defineSubtype — the expected-version precondition", () => {
   ) => Effect.Effect<{ readonly version: bigint }, { readonly _tag: string }>;
 
   const writes: ReadonlyArray<readonly [string, Write]> = [
-    ["update", (ops, id, p) => ops.update({ id, patch: { title: "Third" }, ...p })],
-    ["restore", (ops, id, p) => ops.restore({ id, patch: { title: "Third" }, ...p })],
-    ["delete", (ops, id, p) => ops.delete(id, p)],
-    ["restoreVersion", (ops, id, p) => ops.restoreVersion(id, 0n, p)],
+    [
+      "update",
+      (ops, id, precondition) => ops.update({ id, patch: { title: "Third" }, ...precondition }),
+    ],
+    [
+      "restore",
+      (ops, id, precondition) => ops.restore({ id, patch: { title: "Third" }, ...precondition }),
+    ],
+    ["delete", (ops, id, precondition) => ops.delete(id, precondition)],
+    ["restoreVersion", (ops, id, precondition) => ops.restoreVersion(id, 0n, precondition)],
   ];
 
   describe.each(writes)("%s", (_name, write) => {
@@ -1409,7 +1427,7 @@ const asc = (column: string): ListOrder => ({ column, direction: "asc" });
 
 const desc = (column: string): ListOrder => ({ column, direction: "desc" });
 
-const byText = (ids: ReadonlyArray<string>) => Arr.sort(ids, Order.String);
+const byText = (ids: ReadonlyArray<string>) => Array.sort(ids, Order.String);
 
 /** A request whose `orderBy` is `value`, as an unchecked caller might send it. */
 const unchecked = (value: Schema.Json) => {
@@ -1497,6 +1515,7 @@ describe("defineSubtype — list ordering", () => {
           ),
         { concurrency: 1, discard: true },
       );
+
       /** One page, as `ask.who`; `order` carries `orderBy`, or leaves it out. */
       const page = (order: Pick<ListRequest, "orderBy">, ask: Ask = everything) =>
         Effect.suspend(() => {
@@ -1620,11 +1639,11 @@ describe("defineSubtype — list ordering", () => {
     Effect.gen(function* () {
       const order = ["h", "c", "f", "a", "g", "b", "e", "d", "i"];
       const { page, ids } = yield* ranked(
-        Arr.map(order, (id, index) =>
+        Array.map(order, (id, index) =>
           orderSeed(id, { rank: index % 3 === 0 ? null : index % 2, title: "same" }),
         ),
       );
-      const offsets = Arr.makeBy(Math.ceil(order.length / 2), (index) => index * 2);
+      const offsets = Array.makeBy(Math.ceil(order.length / 2), (index) => index * 2);
       const orders: ReadonlyArray<Keys> = [
         [],
         [asc("rank")],
@@ -1648,11 +1667,13 @@ describe("defineSubtype — list ordering", () => {
         { concurrency: 1 },
       );
       expect(paged).toHaveLength(orders.length);
-      Arr.forEach(paged, ({ whole, pages }) => {
-        const stitched = Arr.flatMap(pages, (each) => each.rows.map((row) => row.id));
+      Array.forEach(paged, ({ whole, pages }) => {
+        const stitched = Array.flatMap(pages, (each) => each.rows.map((row) => row.id));
         expect(stitched).toEqual(whole.rows.map((row) => row.id));
-        expect(Arr.dedupe(stitched)).toHaveLength(order.length);
-        expect(Arr.map(pages, (each) => each.total)).toEqual(Arr.map(offsets, () => order.length));
+        expect(Array.dedupe(stitched)).toHaveLength(order.length);
+        expect(Array.map(pages, (each) => each.total)).toEqual(
+          Array.map(offsets, () => order.length),
+        );
       });
       // Within a tie, id ascending: every row has the same title.
       expect(yield* ids([asc("title")])).toEqual(byText(order));
@@ -1815,20 +1836,21 @@ describe("defineSubtype — list ordering", () => {
     Effect.gen(function* () {
       const columns = ["id", "action", "ownerId", "title", "rank", "publishedAt", "visibility"];
       const listed = yield* Effect.all(
-        Arr.map([{}, {}], (leaf) =>
+        Array.map([{}, {}], (leaf) =>
           Effect.gen(function* () {
             const { page, queries } = yield* ranked([orderSeed("a", { rank: 1 })], leaf);
             yield* Effect.forEach(columns, (column) => page({ orderBy: [desc(column)] }), {
               concurrency: 1,
             });
+
             return queries.map((query) => query.orderBy);
           }),
         ),
         { concurrency: "unbounded" },
       );
       expect(listed).toEqual([
-        Arr.map(columns, (column) => [desc(column)]),
-        Arr.map(columns, (column) => [desc(column)]),
+        Array.map(columns, (column) => [desc(column)]),
+        Array.map(columns, (column) => [desc(column)]),
       ]);
     }),
   );
@@ -1926,7 +1948,7 @@ describe("defineSubtype — list ordering", () => {
           { concurrency: 1 },
         );
         expect(seen).toEqual(
-          Arr.map(orders, () => [
+          Array.map(orders, () => [
             { ids: byText([open, theirs]), total: 2 },
             { ids: byText([open, hidden, theirs]), total: 3 },
             { ids: [hidden], total: 1 },
@@ -1980,14 +2002,14 @@ interface RowReads {
 
 /** A seeded column for a test name: a string quoted, so `"false"` never reads as `false`. */
 const showColumn = (seed: Seed, column: string): string =>
-  Option.match(R.get(seed.state, column), {
+  Option.match(Record.get(seed.state, column), {
     onNone: () => "absent",
     onSome: (value) =>
-      value === ABSENT ? "absent" : P.isString(value) ? `"${value}"` : showValue(value),
+      value === ABSENT ? "absent" : Predicate.isString(value) ? `"${value}"` : showValue(value),
   });
 
 const labelOf = (seed: Seed): string =>
-  `visibility ${showColumn(seed, "visibility")}, draft ${showColumn(seed, "draft")}, owner ${seed.unstamped === true ? showColumn(seed, "ownerId") : seed.owner.id}${R.has(seed.state, "curatorId") ? `, curator ${showColumn(seed, "curatorId")}` : ""}${R.has(seed.state, "groupId") ? `, group ${showColumn(seed, "groupId")}` : ""}${seed.deleted ? ", deleted" : ""}`;
+  `visibility ${showColumn(seed, "visibility")}, draft ${showColumn(seed, "draft")}, owner ${seed.unstamped === true ? showColumn(seed, "ownerId") : seed.owner.id}${Record.has(seed.state, "curatorId") ? `, curator ${showColumn(seed, "curatorId")}` : ""}${Record.has(seed.state, "groupId") ? `, group ${showColumn(seed, "groupId")}` : ""}${seed.deleted ? ", deleted" : ""}`;
 
 /** A leaf over the in-memory seams, seeded through the factory's own `create` and `delete`. */
 const seededLeaf = (
@@ -2022,7 +2044,7 @@ const seededLeaf = (
         as(seed.owner),
         ops.create({
           id: Option.none(),
-          state: R.filterMap(seed.state, (value) =>
+          state: Record.filterMap(seed.state, (value) =>
             value === ABSENT ? Result.failVoid : Result.succeed(value),
           ),
         }),
@@ -2070,7 +2092,7 @@ const seededLeaf = (
       );
       const kept = HashSet.fromIterable(hydrated.map(({ hit }) => hit.id));
       return yield* Effect.forEach(
-        Arr.zip(seeds, ids),
+        Array.zip(seeds, ids),
         ([seed, id]) =>
           actAs(who, ops.get(id)).pipe(
             Effect.match({
@@ -2141,9 +2163,9 @@ const drafts: ReadonlyArray<Seeded> = [false, true, null, "false", ABSENT];
 
 /** Every variant × policy × viewer, as `it.each` rows. */
 const matrix = <Variant extends object>(variants: ReadonlyArray<Variant>) =>
-  Arr.flatMap(variants, (variant) =>
-    Arr.flatMap(matrixPolicies, ([policyName, policy]) =>
-      Arr.map(matrixViewers, ([viewerName, viewer]) => ({
+  Array.flatMap(variants, (variant) =>
+    Array.flatMap(matrixPolicies, ([policyName, policy]) =>
+      Array.map(matrixViewers, ([viewerName, viewer]) => ({
         ...variant,
         policyName,
         policy,
@@ -2196,10 +2218,10 @@ describe("defineSubtype — get / getMany never serve a row list hides (SEC-AUTH
   );
 
   describe("an owned leaf: visibility × draft × owner × tombstone, for every viewer", () => {
-    const seeds: ReadonlyArray<Seed> = Arr.flatMap(visibilities, (visibility) =>
-      Arr.flatMap(drafts, (draft) =>
-        Arr.flatMap([member, otherMember], (owner) =>
-          Arr.map([false, true], (deleted) => ({
+    const seeds: ReadonlyArray<Seed> = Array.flatMap(visibilities, (visibility) =>
+      Array.flatMap(drafts, (draft) =>
+        Array.flatMap([member, otherMember], (owner) =>
+          Array.map([false, true], (deleted) => ({
             owner,
             state: { title: "t", visibility, draft },
             deleted,
@@ -2287,8 +2309,8 @@ describe("defineSubtype — get / getMany never serve a row list hides (SEC-AUTH
   });
 
   describe("a reference leaf: visibility × tombstone, for every viewer", () => {
-    const seeds: ReadonlyArray<Seed> = Arr.flatMap(visibilities, (visibility) =>
-      Arr.map([false, true], (deleted) => ({
+    const seeds: ReadonlyArray<Seed> = Array.flatMap(visibilities, (visibility) =>
+      Array.map([false, true], (deleted) => ({
         owner: admin,
         state: { name: "n", visibility },
         deleted,
@@ -2332,9 +2354,9 @@ describe("defineSubtype — get / getMany never serve a row list hides (SEC-AUTH
     };
     /** `member` is followed by `follower`; the rest name nobody anyone follows, or no account at all. */
     const curators: ReadonlyArray<Seeded> = [member.id, otherMember.id, null, ABSENT, 42];
-    const seeds: ReadonlyArray<Seed> = Arr.flatMap(visibilities, (visibility) =>
-      Arr.flatMap(curators, (curatorId) =>
-        Arr.map([false, true], (deleted) => ({
+    const seeds: ReadonlyArray<Seed> = Array.flatMap(visibilities, (visibility) =>
+      Array.flatMap(curators, (curatorId) =>
+        Array.map([false, true], (deleted) => ({
           owner: admin,
           state: { name: "n", visibility, curatorId },
           deleted,
@@ -2410,7 +2432,7 @@ describe("defineSubtype — get / getMany never serve a row list hides (SEC-AUTH
             curated,
             ["name", "visibility", "curatorId"],
             gardeneriaPolicy,
-            Arr.map(["followers", "private"] as const, (visibility) => ({
+            Array.map(["followers", "private"] as const, (visibility) => ({
               owner: admin,
               state: { name: "n", visibility, curatorId: otherMember.id },
               deleted: false,
@@ -2459,7 +2481,7 @@ describe("defineSubtype — get / getMany never serve a row list hides (SEC-AUTH
         );
         expectAgreement(yield* leaf.reads(as(follower)));
         expect(asked.length).toBeGreaterThan(0);
-        expect(asked.filter((ownerId) => !P.isString(ownerId))).toEqual([]);
+        expect(asked.filter((ownerId) => !Predicate.isString(ownerId))).toEqual([]);
       }),
     );
 
@@ -2508,11 +2530,11 @@ describe("defineSubtype — a `group` row reads to its group's members", () => {
   /** A group, another, `null` (a deleted group, its column cleared), a non-string, no key at all. */
   const groupIds: ReadonlyArray<Seeded> = ["g-1", "g-2", null, 7, ABSENT];
   const groupVisibilities: ReadonlyArray<Seeded> = ["public", "group", "private"];
-  const ownedSeeds: ReadonlyArray<Seed> = Arr.flatMap(groupVisibilities, (visibility) =>
-    Arr.flatMap([false, true], (draft) =>
-      Arr.flatMap(groupIds, (groupId) =>
-        Arr.flatMap([member, otherMember], (owner) =>
-          Arr.map([false, true], (deleted): Seed => ({
+  const ownedSeeds: ReadonlyArray<Seed> = Array.flatMap(groupVisibilities, (visibility) =>
+    Array.flatMap([false, true], (draft) =>
+      Array.flatMap(groupIds, (groupId) =>
+        Array.flatMap([member, otherMember], (owner) =>
+          Array.map([false, true], (deleted): Seed => ({
             owner,
             state: { title: "t", visibility, draft, groupId },
             deleted,
@@ -2521,9 +2543,9 @@ describe("defineSubtype — a `group` row reads to its group's members", () => {
       ),
     ),
   );
-  const referenceSeeds: ReadonlyArray<Seed> = Arr.flatMap(groupVisibilities, (visibility) =>
-    Arr.flatMap(groupIds, (groupId) =>
-      Arr.map([false, true], (deleted): Seed => ({
+  const referenceSeeds: ReadonlyArray<Seed> = Array.flatMap(groupVisibilities, (visibility) =>
+    Array.flatMap(groupIds, (groupId) =>
+      Array.map([false, true], (deleted): Seed => ({
         // The admin reads every row, so the seeding `delete` passes the read gate.
         owner: admin,
         state: { visibility, groupId },
@@ -2534,7 +2556,7 @@ describe("defineSubtype — a `group` row reads to its group's members", () => {
   const ownedColumns = ["title", "visibility", "draft", "groupId"];
   const referenceAccess: LeafAccess = { kind: "reference", groupColumn: "groupId" };
   const viewersWithMember = [...matrixViewers, ["a group member", as(follower)] as const];
-  const cases = Arr.flatMap(
+  const cases = Array.flatMap(
     [
       {
         variant: "an owned leaf, with the audience seam",
@@ -2580,8 +2602,8 @@ describe("defineSubtype — a `group` row reads to its group's members", () => {
       },
     ],
     (variant) =>
-      Arr.flatMap(matrixPolicies, ([policyName, policy]) =>
-        Arr.map(viewersWithMember, ([viewerName, viewer]) => ({
+      Array.flatMap(matrixPolicies, ([policyName, policy]) =>
+        Array.map(viewersWithMember, ([viewerName, viewer]) => ({
           ...variant,
           policyName,
           policy,
@@ -2717,10 +2739,10 @@ const sharedWithG1 = (labels: ReadonlyArray<string>) =>
   labels.filter((label) => label.includes('visibility "group"') && label.includes('"g-1"'));
 
 describe("defineSubtype — a pending group invitation reads nothing a `group` row exposes", () => {
-  const groupSeeds: ReadonlyArray<Seed> = Arr.flatMap(
+  const groupSeeds: ReadonlyArray<Seed> = Array.flatMap(
     ["public", "group", "private"],
     (visibility) =>
-      Arr.map(["g-1", "g-2"], (groupId): Seed => ({
+      Array.map(["g-1", "g-2"], (groupId): Seed => ({
         owner: member,
         state: { title: "t", visibility, draft: false, groupId },
         deleted: false,
@@ -2746,6 +2768,7 @@ describe("defineSubtype — a pending group invitation reads nothing a `group` r
         const readsAs = () =>
           Effect.gen(function* () {
             const reads = yield* leaf.reads(as(follower));
+
             expectAgreement(reads);
             return sharedWithG1(listedRows(reads));
           });
@@ -2780,9 +2803,9 @@ describe("defineSubtype — an owner column holding no string is no owner", () =
   };
 
   const owners: ReadonlyArray<Seeded> = [null, ABSENT, 42];
-  const seeds: ReadonlyArray<Seed> = Arr.flatMap(owners, (ownerId) =>
-    Arr.flatMap(["public", "followers", "private"] as const, (visibility) =>
-      Arr.map([false, true], (draft) => ({
+  const seeds: ReadonlyArray<Seed> = Array.flatMap(owners, (ownerId) =>
+    Array.flatMap(["public", "followers", "private"] as const, (visibility) =>
+      Array.map([false, true], (draft) => ({
         owner: member,
         state: { title: "t", visibility, draft, ownerId },
         deleted: false,
@@ -2804,8 +2827,8 @@ describe("defineSubtype — an owner column holding no string is no owner", () =
   ];
 
   it.effect.each(
-    Arr.flatMap(matrixPolicies, ([policyName, policy]) =>
-      Arr.map(viewers, ([viewerName, viewer]) => ({ policyName, policy, viewerName, viewer })),
+    Array.flatMap(matrixPolicies, ([policyName, policy]) =>
+      Array.map(viewers, ([viewerName, viewer]) => ({ policyName, policy, viewerName, viewer })),
     ),
   )(
     "matches no viewer and asks no follower, $policyName policy, for $viewerName",
@@ -2831,8 +2854,8 @@ describe("defineSubtype — an owner column holding no string is no owner", () =
       kind: "reference",
       followersOfColumn: "curatorId",
     };
-    const referenceSeeds: ReadonlyArray<Seed> = Arr.flatMap(owners, (curatorId) =>
-      Arr.map(["public", "followers", "private"] as const, (visibility) => ({
+    const referenceSeeds: ReadonlyArray<Seed> = Array.flatMap(owners, (curatorId) =>
+      Array.map(["public", "followers", "private"] as const, (visibility) => ({
         owner: admin,
         state: { name: "n", visibility, curatorId },
         deleted: false,
@@ -2847,8 +2870,8 @@ describe("defineSubtype — an owner column holding no string is no owner", () =
     ];
 
     it.effect.each(
-      Arr.flatMap(seams, ([seamName, seam]) =>
-        Arr.map(viewers, ([viewerName, viewer]) => ({ seamName, seam, viewerName, viewer })),
+      Array.flatMap(seams, ([seamName, seam]) =>
+        Array.map(viewers, ([viewerName, viewer]) => ({ seamName, seam, viewerName, viewer })),
       ),
     )("matches no viewer and asks no follower, $seamName, for $viewerName", ({ seam, viewer }) =>
       Effect.gen(function* () {
@@ -3174,8 +3197,8 @@ describe("defineSubtype — a reference leaf's write and history gates answer a 
     access: Extract<LeafAccess, { kind: "reference" }> = { kind: "reference" },
   ) =>
     Effect.forEach(
-      Arr.flatMap(operations, (operation) =>
-        Arr.map([...seeds.map((seed) => seed.label), "missing"], (label) => ({
+      Array.flatMap(operations, (operation) =>
+        Array.map([...seeds.map((seed) => seed.label), "missing"], (label) => ({
           operation,
           label,
         })),
@@ -3185,7 +3208,7 @@ describe("defineSubtype — a reference leaf's write and history gates answer a 
           // A fresh leaf per probe: a write that lands changes the row.
           const leaf = yield* referenceLeaf(policy, columns, access);
           const id = yield* Option.match(
-            Arr.findFirst(leaf.ids, ([seeded]) => seeded === label),
+            Array.findFirst(leaf.ids, ([seeded]) => seeded === label),
             {
               onNone: () => Effect.die(`no seeded row labelled ${label}`),
               onSome: ([, seededId]) => Effect.succeed(seededId),
@@ -3195,6 +3218,7 @@ describe("defineSubtype — a reference leaf's write and history gates answer a 
           const before = leaf.chain.rows().length;
           const readBefore = leaf.snapshotReads();
           const answer = yield* leaf.actAs(viewer, failureTag(invoke(leaf, operation, id)));
+
           const tombstoned = seeds.some((seed) => seed.label === label && seed.deleted);
           return {
             operation,
@@ -3227,9 +3251,9 @@ describe("defineSubtype — a reference leaf's write and history gates answer a 
   ];
 
   it.effect.each(
-    Arr.flatMap(columnVariants, ([variant, columns, access]) =>
-      Arr.flatMap(policies, ([policyName, policy]) =>
-        Arr.map(viewers, ([viewerName, viewer]) => ({
+    Array.flatMap(columnVariants, ([variant, columns, access]) =>
+      Array.flatMap(policies, ([policyName, policy]) =>
+        Array.map(viewers, ([viewerName, viewer]) => ({
           variant,
           columns,
           access,
@@ -3266,7 +3290,7 @@ describe("defineSubtype — a reference leaf's write and history gates answer a 
 
   const splitAnswers = (who: ViewerAccount) =>
     Effect.gen(function* () {
-      return R.fromEntries(
+      return Record.fromEntries(
         (yield* probe(splitPolicy, ["name", "visibility", "draft"], as(who))).map(
           (result) => [`${result.operation} ${result.label}`, result.answer] as const,
         ),
@@ -3292,9 +3316,9 @@ describe("defineSubtype — a reference leaf's write and history gates answer a 
         );
         // Every operation on every row: only the two rows `get` serves it reach the chain.
         expect(yield* splitAnswers(contributor)).toEqual(
-          R.fromEntries(
-            Arr.flatMap(operations, (operation) =>
-              Arr.map([...seeds.map((seed) => seed.label), "missing"], (label) => [
+          Record.fromEntries(
+            Array.flatMap(operations, (operation) =>
+              Array.map([...seeds.map((seed) => seed.label), "missing"], (label) => [
                 `${operation} ${label}`,
                 HashSet.has(hiddenFromContributor, label)
                   ? Option.some("NodeNotFound")
@@ -3367,7 +3391,7 @@ describe("defineSubtype — a reference leaf's write and history gates answer a 
       Effect.gen(function* () {
         const answers = (who: ViewerAccount) =>
           Effect.gen(function* () {
-            return R.fromEntries(
+            return Record.fromEntries(
               (yield* probe(
                 splitPolicy,
                 ["name", "visibility", "draft", "curatorId"],
@@ -3392,15 +3416,15 @@ describe("defineSubtype — a reference leaf's write and history gates answer a 
           "restoreVersion",
           "compare",
         ] as const;
-        const pairs = Arr.flatMap(gated, (operation) =>
-          Arr.map(rowsByAnswer, ([label, answer]) => [`${operation} ${label}`, answer] as const),
+        const pairs = Array.flatMap(gated, (operation) =>
+          Array.map(rowsByAnswer, ([label, answer]) => [`${operation} ${label}`, answer] as const),
         );
         expect(pairs.map(([key]) => [key, contributorAnswers[key]])).toEqual(pairs);
         // The account the column names, below the corpus rung, still meets the rung first.
         const memberAnswers = yield* answers(member);
         expect(memberAnswers["update followers of the member"]).toEqual(Option.some("Forbidden"));
         // The same writer without the declaration is shut out.
-        const undeclared = R.fromEntries(
+        const undeclared = Record.fromEntries(
           (yield* probe(
             splitPolicy,
             ["name", "visibility", "draft", "curatorId"],
@@ -3522,7 +3546,7 @@ describe("subtypeHandlers — a write that hides the row from its own writer evi
     /** Hold the first cache step of this kind open, if one is to block. */
     const blocked = (on: Block["on"]) =>
       Effect.suspend(() => {
-        const block = Option.filter(faults.block, (b) => b.on === on);
+        const block = Option.filter(faults.block, (other) => other.on === on);
         if (Option.isNone(block)) return Effect.void;
         faults.block = Option.none();
         return Effect.andThen(
@@ -3570,6 +3594,7 @@ describe("subtypeHandlers — a write that hides the row from its own writer evi
           as(contributor),
           handlers.create({ id: Option.none(), state: { name: "Quercus", visibility: "public" } }),
         );
+
         expect(MutableHashMap.has(cached, id)).toBe(true);
         return id;
       });
@@ -3791,7 +3816,8 @@ describe("subtypeHandlers — a write that hides the row from its own writer evi
     }),
   );
 });
-const titleOfPatch = (patch: ChainPatch) => Option.liftPredicate(patch["title"], P.isString);
+const titleOfPatch = (patch: ChainPatch) =>
+  Option.liftPredicate(patch["title"], Predicate.isString);
 const slugOf = (patch: ChainPatch): ChainPatch =>
   Option.match(titleOfPatch(patch), {
     onNone: () => patch,
@@ -3983,7 +4009,7 @@ describe("lifecycle hooks — before and after every write", () => {
           ],
           { concurrency: "unbounded" },
         );
-        expect(refused).toEqual(Arr.replicate(Option.some("WriteRejected"), 4));
+        expect(refused).toEqual(Array.replicate(Option.some("WriteRejected"), 4));
         expect(chain.rows()).toHaveLength(1);
         expect(seen).toEqual([]);
         expect(MutableHashMap.get(cached, id)).toEqual(cachedBefore);
@@ -4663,6 +4689,7 @@ describe("the resource cache's compare-on-set", () => {
           );
           // Outside any outer transaction, the next write writes through again.
           const next = yield* handlers.update({ id: created.id, patch: { title: "v2" } });
+
           return {
             committed,
             rollback,
@@ -4924,6 +4951,7 @@ describe("defineSubtype — the live pointer", () => {
               owner: (yield* actAs(as(member), ops.get(id))).version,
             },
           };
+
           return { before, after };
         }),
       );
@@ -4967,6 +4995,7 @@ describe("defineSubtype — the live pointer", () => {
           yield* actAs(as(member), publicationOps.publish(id));
           const published = yield* draftOf;
           yield* actAs(as(member), publicationOps.unpublish(id));
+
           return [before, published, yield* draftOf];
         }),
       );
@@ -4994,6 +5023,7 @@ describe("defineSubtype — the live pointer", () => {
           const rows = chain.rows().length;
           yield* TestClock.adjust("1 minute");
           const due = yield* titleSeen(actAs(anonymous, ops.get(id)));
+
           return { early, due, wrote: chain.rows().length - rows };
         }),
       );
@@ -5034,7 +5064,7 @@ describe("defineSubtype — the live pointer", () => {
             const everyone = [soon, later, cancelled, unscheduled, tombstoned, "unknown"];
             const atOf = (who: Viewer) =>
               Effect.map(actAs(who, publicationOps.scheduled(everyone)), (found) =>
-                Arr.map(everyone, (id) =>
+                Array.map(everyone, (id) =>
                   Option.getOrNull(Option.map(HashMap.get(found, id), (fact) => fact.at.getTime())),
                 ),
               );
@@ -5048,6 +5078,7 @@ describe("defineSubtype — the live pointer", () => {
             );
             yield* TestClock.adjust("90 minutes");
             const arrived = yield* atOf(as(member));
+
             return { owner, rung, stranger, reader, wrapped: HashMap.size(wrapped), arrived };
           }),
         );
@@ -5081,6 +5112,7 @@ describe("defineSubtype — the live pointer", () => {
           yield* actAs(as(member), ops.update({ id, patch: { title: "draft" } }));
           const before = chain.rows().map((row) => row.state["title"]);
           const written = yield* actAs(as(member), publicationOps.discardDraft(id));
+
           return { noLive: noLive._tag, unchanged, before, written, id };
         }),
       );
@@ -5105,17 +5137,18 @@ describe("defineSubtype — the live pointer", () => {
                 state: { title, visibility: "private", draft: false },
               }),
             );
-          const a = (yield* create("a")).id;
-          const b = (yield* create("b")).id;
-          preview(Option.some(a));
-          const granted = yield* titleSeen(actAs(anonymous, ops.get(a)));
-          const other = yield* titleSeen(actAs(anonymous, ops.get(b)));
+          const firstId = (yield* create("a")).id;
+          const secondId = (yield* create("b")).id;
+          preview(Option.some(firstId));
+          const granted = yield* titleSeen(actAs(anonymous, ops.get(firstId)));
+          const other = yield* titleSeen(actAs(anonymous, ops.get(secondId)));
           const listed = yield* actAs(
             anonymous,
             ops.list({ limit: 10, offset: 0, includeDeleted: false, where: always }),
           );
-          yield* actAs(as(member), ops.delete(a));
-          const tombstone = yield* titleSeen(actAs(anonymous, ops.get(a)));
+          yield* actAs(as(member), ops.delete(firstId));
+          const tombstone = yield* titleSeen(actAs(anonymous, ops.get(firstId)));
+
           return { granted, other, listed: listed.total, tombstone };
         }),
       );
@@ -5159,6 +5192,7 @@ describe("defineSubtype — the live pointer", () => {
             const cachedRepublished = cache.get(id);
             yield* actAs(as(member), publishing.unpublish(id));
             const facts = yield* actAs(as(member), publishing.facts(id));
+
             return {
               refused: refused._tag,
               missingVersion: missingVersion._tag,
@@ -5240,6 +5274,7 @@ describe("defineSubtype — the live pointer", () => {
       yield* Fiber.join(publishing);
       if (serialised) yield* Fiber.join(unpublishing);
       const live = yield* actAs(anonymous, Effect.option(ops.get(id)));
+
       return { live, cached: cache.get(id), version: cache.versionOf(id) };
     });
 
@@ -5312,6 +5347,7 @@ describe("defineSubtype — the live pointer", () => {
             id: Option.none(),
             state: { title: "t", visibility: "public", draft: false },
           });
+
           return (yield* Effect.flip(present(ops.publication).publish(id)))._tag;
         }),
       );
@@ -5363,7 +5399,7 @@ const parentedPosts = (
     relations: {
       parents: {
         key: "id",
-        rows: () => Arr.map(Arr.fromIterable(parents), ([id, deleted]) => ({ id, deleted })),
+        rows: () => Array.map(Array.fromIterable(parents), ([id, deleted]) => ({ id, deleted })),
       },
     },
   });
@@ -5489,7 +5525,7 @@ describe("defineSubtype — a leaf's own read rule (`readable`)", () => {
           offset: 0,
         });
       expect(
-        Arr.map((yield* searched({ readable: underLiveParent })).rows, (row) => row.id),
+        Array.map((yield* searched({ readable: underLiveParent })).rows, (row) => row.id),
       ).toEqual(["a"]);
       expect((yield* searched({})).rows).toHaveLength(2);
     }),
@@ -5614,11 +5650,12 @@ describe("defineSubtype — `lock` and `appended`", () => {
       started();
       yield* actAs(as(member), ops.update({ id: "a", patch: { title: "v1" } }));
       expect(log[0]).toBe("lock a");
-      expect(Arr.last(log)).toEqual(Option.some("update 1"));
+      expect(Array.last(log)).toEqual(Option.some("update 1"));
       const steps = Effect.fnUntraced(function* <A, E>(write: Effect.Effect<A, E>) {
         started();
         yield* actAs(as(member), write);
-        return Arr.filter(log, (step) => step !== "head");
+
+        return Array.filter(log, (step) => step !== "head");
       });
       expect(yield* steps(ops.delete("a"))).toEqual(["lock a", "delete 2"]);
       // Deleting a deleted node appends nothing.
@@ -5653,7 +5690,8 @@ describe("defineSubtype — `lock` and `appended`", () => {
         const steps = Effect.fnUntraced(function* <A, E>(write: Effect.Effect<A, E>) {
           started();
           yield* actAs(as(member), write);
-          return Arr.filter(log, (step) => step !== "head");
+
+          return Array.filter(log, (step) => step !== "head");
         });
         expect(yield* steps(publish("a"))).toEqual(["lock a"]);
         // The head is already live, so there is nothing to discard.

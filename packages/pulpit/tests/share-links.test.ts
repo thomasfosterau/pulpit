@@ -120,6 +120,7 @@ const setup = () => {
       const { token, link } = yield* links
         .create("albums", albumId, { shows, expiresAt })
         .pipe(as(member));
+
       return { albumId, first, second, token, link };
     });
   const shown = (token: string) =>

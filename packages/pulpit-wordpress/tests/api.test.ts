@@ -9,7 +9,7 @@
 
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
@@ -18,8 +18,8 @@ import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { Visibility } from "@thomasfosterau/pulpit/Content";
 import { always } from "@thomasfosterau/pulpit/Filter";
@@ -105,28 +105,28 @@ const COLUMNS = [
 
 /** A row's string column, or none. */
 const stringOf = (row: LeafRow, column: string) =>
-  Option.filter(Option.fromNullishOr(row[column]), P.isString);
+  Option.filter(Option.fromNullishOr(row[column]), Predicate.isString);
 const textOf = (row: LeafRow, column: string) => Option.getOrElse(stringOf(row, column), () => "");
 
 const fieldsOf = (row: LeafRow): PostFields => {
   const fields: PostFields = {
     id: row.id,
     slug: textOf(row, "slug"),
-    date: Option.liftPredicate(row["publishedAt"], P.isDate),
-    modified: P.isDate(row["updatedAt"]) ? row["updatedAt"] : PAST,
+    date: Option.liftPredicate(row["publishedAt"], Predicate.isDate),
+    modified: Predicate.isDate(row["updatedAt"]) ? row["updatedAt"] : PAST,
     title: textOf(row, "title"),
     content: textOf(row, "content"),
     excerpt: textOf(row, "excerpt"),
     author: stringOf(row, "ownerId"),
     featuredMedia: stringOf(row, "featuredMediaId"),
     parent: stringOf(row, "parentId"),
-    menuOrder: P.isNumber(row["menuOrder"]) ? row["menuOrder"] : 0,
+    menuOrder: Predicate.isNumber(row["menuOrder"]) ? row["menuOrder"] : 0,
     draft: row["draft"] !== false,
     visibility: Schema.is(Visibility)(row["visibility"]) ? row["visibility"] : "private",
     deleted: row.action === "delete",
   };
   const mimeType = row["mimeType"];
-  return P.isString(mimeType)
+  return Predicate.isString(mimeType)
     ? {
         ...fields,
         media: {
@@ -186,7 +186,7 @@ const titleBranch = (rows: ReadonlyArray<LeafRow>) =>
     name: "title",
     rows: () => rows,
     score: (row, text) => {
-      const title = P.isString(row["title"]) ? row["title"] : "";
+      const title = Predicate.isString(row["title"]) ? row["title"] : "";
       return title.includes(text) ? Option.some(1 / title.length) : Option.none();
     },
     now: NOW,
@@ -316,8 +316,8 @@ const site = (options: SiteOptions = {}) => {
         term: { alias: "term", column: "termId" },
       },
       assignment: (edge: EdgeRow) => ({
-        post: P.isString(edge["postId"]) ? edge["postId"] : "",
-        term: P.isString(edge["termId"]) ? edge["termId"] : "",
+        post: Predicate.isString(edge["postId"]) ? edge["postId"] : "",
+        term: Predicate.isString(edge["termId"]) ? edge["termId"] : "",
       }),
     });
   const nodes = makeInMemoryIdCodec();
@@ -410,11 +410,12 @@ const site = (options: SiteOptions = {}) => {
         : Effect.sync(() => {
             renders.push(requests);
             return requests.map(
-              ({ field, value }) => `<${field}>${P.isString(value) ? value : ""}</${field}>`,
+              ({ field, value }) =>
+                `<${field}>${Predicate.isString(value) ? value : ""}</${field}>`,
             );
           }),
     link: (type, fields) => `https://example.org/${type}/${fields.slug}`,
-    types: R.filter(
+    types: Record.filter(
       {
         post: postType(),
         page: bind({ ops: ops.pages, columns, fields: fieldsOf, serveable }),
@@ -432,7 +433,7 @@ const site = (options: SiteOptions = {}) => {
           serveable,
         }),
       },
-      (_, type) => options.bound === undefined || Arr.contains(options.bound, type),
+      (_, type) => options.bound === undefined || Array.contains(options.bound, type),
     ),
     authors: {
       ids: integerIds(accounts),
@@ -499,6 +500,7 @@ const site = (options: SiteOptions = {}) => {
           },
         }),
       );
+
       return { id, wireId: nodes.assign(id) };
     });
   const get = (
@@ -530,6 +532,7 @@ const site = (options: SiteOptions = {}) => {
           state: { name: "A term", slug: "a-term", description: "", ...state },
         }),
       );
+
       return { id, wireId: nodes.assign(id) };
     });
   /** Assign a post a term, as a moderator. */
@@ -626,10 +629,10 @@ describe("the wp/v2 read API — the read rule (SEC-AUTH-ENUM-001)", () => {
         // A list never shows a row the item route hides, nor counts it.
         const list = yield* wp.get("/wp/v2/posts", [["status", "publish"]], who);
         const shown = listed(list);
-        const readableIds = Arr.filter(rows, (_row, index) => reads[index] === 200).map(
+        const readableIds = Array.filter(rows, (_row, index) => reads[index] === 200).map(
           ({ wireId }) => wireId,
         );
-        expect(Arr.every(shown, (id) => Arr.contains(readableIds, id))).toBe(true);
+        expect(Array.every(shown, (id) => Array.contains(readableIds, id))).toBe(true);
         expect(list.headers["x-wp-total"]).toBe(String(shown.length));
       }),
   );
@@ -721,7 +724,7 @@ const seed = (count: number) =>
   Effect.gen(function* () {
     const wp = site();
     const rows = yield* Effect.forEach(
-      Arr.range(0, count - 1),
+      Array.range(0, count - 1),
       (index) =>
         wp.create("posts", {
           slug: `post-${index}`,
@@ -729,10 +732,12 @@ const seed = (count: number) =>
         }),
       { concurrency: 1 },
     );
+
     return { wp, ids: rows.map(({ wireId }) => wireId) };
   });
 
-const href = (n: number) => `<https://example.org/wp-json/wp/v2/posts?per_page=2&page=${n}>`;
+const href = (count: number) =>
+  `<https://example.org/wp-json/wp/v2/posts?per_page=2&page=${count}>`;
 
 describe("the wp/v2 read API — collections", () => {
   it.effect(
@@ -742,10 +747,10 @@ describe("the wp/v2 read API — collections", () => {
         const { wp } = yield* seed(5);
         const pages = yield* Effect.forEach(
           [1, 2, 3],
-          (n) =>
+          (count) =>
             wp.get("/wp/v2/posts", [
               ["per_page", "2"],
-              ["page", String(n)],
+              ["page", String(count)],
             ]),
           { concurrency: 1 },
         );
@@ -789,7 +794,7 @@ describe("the wp/v2 read API — collections", () => {
     () =>
       Effect.gen(function* () {
         const { wp, ids } = yield* seed(3);
-        expect(listed(yield* wp.get("/wp/v2/posts"))).toEqual(Arr.reverse(ids));
+        expect(listed(yield* wp.get("/wp/v2/posts"))).toEqual(Array.reverse(ids));
         expect(
           listed(
             yield* wp.get("/wp/v2/posts", [
@@ -798,7 +803,7 @@ describe("the wp/v2 read API — collections", () => {
             ]),
           ),
         ).toEqual(ids);
-        const picked = Arr.getSomes([Arr.get(ids, 2), Arr.get(ids, 0)]);
+        const picked = Array.getSomes([Array.get(ids, 2), Array.get(ids, 0)]);
         expect(
           listed(
             yield* wp.get("/wp/v2/posts", [
@@ -845,7 +850,7 @@ describe("the wp/v2 read API — collections", () => {
     () =>
       Effect.gen(function* () {
         const { wp } = yield* seed(1);
-        const many = Arr.range(1, MAX_LIST_PARAMETER + 1).join(",");
+        const many = Array.range(1, MAX_LIST_PARAMETER + 1).join(",");
         const decodesBefore = wp.nodes.decodeCalls().length;
         const exclude = yield* wp.get("/wp/v2/posts", [["exclude", many]]);
         expect([exclude.status, codeOf(exclude)]).toEqual([400, "rest_invalid_param"]);
@@ -885,18 +890,18 @@ describe("the wp/v2 read API — related nodes, _embed and _fields", () => {
 
         const shown = itemOf(yield* wp.get(`/wp/v2/posts/${withShown.wireId}`, embed));
         expect(shown.featured_media).toBe(shownMedia.wireId);
-        expect(R.has(shown._links, "wp:featuredmedia")).toBe(true);
+        expect(Record.has(shown._links, "wp:featuredmedia")).toBe(true);
         expect(shown._embedded?.["wp:featuredmedia"]?.map(({ id }) => id)).toEqual([
           shownMedia.wireId,
         ]);
 
         const hidden = itemOf(yield* wp.get(`/wp/v2/posts/${withHidden.wireId}`, embed));
         expect(hidden.featured_media).toBe(0);
-        expect(R.has(hidden._links, "wp:featuredmedia")).toBe(false);
-        expect(R.has(hidden._embedded ?? {}, "wp:featuredmedia")).toBe(false);
+        expect(Record.has(hidden._links, "wp:featuredmedia")).toBe(false);
+        expect(Record.has(hidden._embedded ?? {}, "wp:featuredmedia")).toBe(false);
 
         const page = itemOf(yield* wp.get(`/wp/v2/pages/${child.wireId}`, embed));
-        expect([page.parent, R.has(page._links, "up")]).toEqual([0, false]);
+        expect([page.parent, Record.has(page._links, "up")]).toEqual([0, false]);
         // The owner reads the hidden page, so the parent is theirs to see.
         const owned = itemOf(
           yield* wp.get(`/wp/v2/pages/${child.wireId}`, embed, Option.some(member)),
@@ -915,8 +920,8 @@ describe("the wp/v2 read API — related nodes, _embed and _fields", () => {
         const wp = site();
         const media = yield* wp.create("media", { mimeType: "image/jpeg" });
         yield* Effect.forEach(
-          Arr.range(0, 3),
-          (n) => wp.create("posts", { slug: `p-${n}`, featuredMediaId: media.id }),
+          Array.range(0, 3),
+          (count) => wp.create("posts", { slug: `p-${count}`, featuredMediaId: media.id }),
           { concurrency: 1 },
         );
         const encodes = wp.nodes.encodeCalls().length;
@@ -934,7 +939,7 @@ describe("the wp/v2 read API — related nodes, _embed and _fields", () => {
       const authorOnly = itemOf(
         yield* wp.get(`/wp/v2/posts/${post.wireId}`, [["_embed", "author"]]),
       );
-      expect(R.keys(authorOnly._embedded ?? {})).toEqual(["author"]);
+      expect(Record.keys(authorOnly._embedded ?? {})).toEqual(["author"]);
       expect(
         objectOf(
           yield* wp.get(`/wp/v2/posts/${post.wireId}`, [["_fields", "id,title.rendered,slug"]]),
@@ -1179,6 +1184,7 @@ const gatedSite = () =>
       wp.ops.posts.update({ id: edited.id, patch: { title: "v2" } }),
     );
     yield* publishAs(edited.id, { at: FUTURE, version: 1n });
+
     return { wp, live, fresh, soon, edited };
   });
 
@@ -1198,6 +1204,7 @@ describe("the wp/v2 read API — a publish-gated leaf", () => {
         const read = (post: { readonly wireId: number }, who: Viewer) =>
           Effect.gen(function* () {
             const response = yield* wp.get(`/wp/v2/posts/${post.wireId}`, [], who);
+
             return response.status === 200 ? statusAndDate(response).status : response.status;
           });
         const asOwner = Option.some(member);
@@ -1273,17 +1280,18 @@ const localisedSite = () =>
       "posts",
       {},
       member,
-      R.fromEntries([localeTitle("en", "Plain")]),
+      Record.fromEntries([localeTitle("en", "Plain")]),
     );
     const french = yield* wp.create(
       "posts",
       {},
       member,
-      R.fromEntries([localeTitle("fr", "Salut")]),
+      Record.fromEntries([localeTitle("fr", "Salut")]),
     );
     const draft = yield* wp.create("posts", { draft: true }, member, {
       pt: { title: "Rascunho" },
     });
+
     return { wp, hello, plain, french, draft };
   });
 
@@ -1304,6 +1312,7 @@ describe("the wp/v2 read API — lang", () => {
         const read = (post: { readonly wireId: number }, lang: string) =>
           Effect.gen(function* () {
             const response = yield* wp.get(`/wp/v2/posts/${post.wireId}`, [["lang", lang]]);
+
             return [
               response.status,
               response.headers["content-language"],
@@ -1427,6 +1436,7 @@ describe("the wp/v2 read API — lang", () => {
           ([path, lang]) =>
             Effect.gen(function* () {
               const response = yield* wp.get(path, [["lang", lang]]);
+
               return [response.status, codeOf(response)];
             }),
           { concurrency: 1 },
@@ -1450,6 +1460,7 @@ const searchSite = (search: "scoped" | "stale" = "scoped") =>
     const basil = yield* post("basil");
     const secret = yield* post("tomato secret", { visibility: "private" });
     const draft = yield* post("tomato draft", { draft: true });
+
     return { wp, soup, short, basil, secret, draft };
   });
 
@@ -1623,11 +1634,14 @@ describe("the wp/v2 read API — search", () => {
         ([path, query]) =>
           Effect.gen(function* () {
             const response = yield* wp.get(path, query);
+
             return [response.status, codeOf(response)];
           }),
         { concurrency: 1 },
       );
-      expect(refused).toEqual(Array.from({ length: 3 }, () => [400, "rest_invalid_param"]));
+      expect(refused).toEqual(
+        globalThis.Array.from({ length: 3 }, () => [400, "rest_invalid_param"]),
+      );
     }),
   );
 });
@@ -1665,7 +1679,7 @@ describe("the wp/v2 read API — routes", () => {
           }),
         )(yield* wp.get("/"));
         expect(index.namespaces).toEqual(["wp/v2"]);
-        expect(R.keys(index.routes)).toEqual([
+        expect(Record.keys(index.routes)).toEqual([
           "/wp/v2/posts",
           "/wp/v2/posts/(?P<id>[\\d]+)",
           "/wp/v2/pages",
@@ -1935,7 +1949,7 @@ describe("the wp/v2 read API — item forms and failures", () => {
         const withMedia = yield* wp.create("media", { mimeType: "image/jpeg", slug: "photo" });
         const embedOf = (wireId: number) =>
           Effect.gen(function* () {
-            return R.keys(
+            return Record.keys(
               objectOf(yield* wp.get(`/wp/v2/media/${wireId}`, [["context", "embed"]])),
             );
           });
@@ -1944,10 +1958,12 @@ describe("the wp/v2 read API — item forms and failures", () => {
         const embedded = decodeBody(Schema.Array(Schema.Record(Schema.String, Schema.Json)))(
           yield* wp.get("/wp/v2/media", [["context", "embed"]]),
         );
-        expect(embedded.map((item) => R.has(item, "description"))).toEqual([false, false]);
+        expect(embedded.map((item) => Record.has(item, "description"))).toEqual([false, false]);
         const post = yield* wp.create("posts", {});
         expect(
-          R.keys(objectOf(yield* wp.get(`/wp/v2/posts/${post.wireId}`, [["context", "embed"]]))),
+          Record.keys(
+            objectOf(yield* wp.get(`/wp/v2/posts/${post.wireId}`, [["context", "embed"]])),
+          ),
         ).not.toContain("content");
       }),
   );
@@ -2035,18 +2051,18 @@ describe("the wp/v2 read API — item forms and failures", () => {
 const isJsonList = Schema.is(Schema.Array(Schema.Json));
 const isJsonObject = Schema.is(Schema.Record(Schema.String, Schema.Json));
 const isFormObject = (form: WireForm): form is { readonly [key: string]: WireForm } =>
-  P.isObject(form) && !isJsonList(form);
+  Predicate.isObject(form) && !isJsonList(form);
 
 /** A value's wire form, as `tests/fixtures/wordpress-forms.ts` records WordPress's. */
 const formOf = (value: Schema.Json): WireForm => {
-  if (P.isNull(value)) return "null";
-  if (P.isString(value)) return "string";
-  if (P.isNumber(value)) return "number";
-  if (P.isBoolean(value)) return "boolean";
+  if (Predicate.isNull(value)) return "null";
+  if (Predicate.isString(value)) return "string";
+  if (Predicate.isNumber(value)) return "number";
+  if (Predicate.isBoolean(value)) return "boolean";
   if (isJsonList(value)) {
-    return Arr.fromOption(Option.map(Arr.head(value), formOf));
+    return Array.fromOption(Option.map(Array.head(value), formOf));
   }
-  return isJsonObject(value) ? R.map(value, formOf) : "unknown";
+  return isJsonObject(value) ? Record.map(value, formOf) : "unknown";
 };
 
 /**
@@ -2054,13 +2070,13 @@ const formOf = (value: Schema.Json): WireForm => {
  * fixture's registered meta key where a site with none registered answers
  * `[]`, and phase 1 has no terms, so `categories` is empty.
  */
-const ADJUSTED: R.ReadonlyRecord<string, WireForm> = { meta: [], categories: [] };
+const ADJUSTED: Record.ReadonlyRecord<string, WireForm> = { meta: [], categories: [] };
 const adjusted = (form: WireForm): WireForm =>
   isFormObject(form)
-    ? R.map(form, (field, key) => Option.getOrElse(R.get(ADJUSTED, key), () => field))
+    ? Record.map(form, (field, key) => Option.getOrElse(Record.get(ADJUSTED, key), () => field))
     : form;
 
-const withoutLinks = (response: WordPressResponse) => R.remove(objectOf(response), "_links");
+const withoutLinks = (response: WordPressResponse) => Record.remove(objectOf(response), "_links");
 
 describe("the wp/v2 read API — the wire forms WordPress core answers in (golden)", () => {
   it.effect("answers /posts and /posts/{id} in core's post form", () =>
@@ -2070,13 +2086,15 @@ describe("the wp/v2 read API — the wire forms WordPress core answers in (golde
       const [first] = decodeBody(Schema.Array(Schema.Record(Schema.String, Schema.Json)))(
         yield* wp.get("/wp/v2/posts"),
       );
-      expect(formOf(R.remove(first ?? {}, "_links"))).toEqual(adjusted(POST_FORM));
+      expect(formOf(Record.remove(first ?? {}, "_links"))).toEqual(adjusted(POST_FORM));
       const item = yield* wp.get(`/wp/v2/posts/${post.wireId}`);
       expect(formOf(withoutLinks(item))).toEqual(adjusted(POST_FORM));
       const links = itemOf(item)._links;
       expect(
         formOf(
-          R.filter(links, (_, rel) => Arr.contains(["self", "collection", "about", "curies"], rel)),
+          Record.filter(links, (_, rel) =>
+            Array.contains(["self", "collection", "about", "curies"], rel),
+          ),
         ),
       ).toEqual(LINKS_FORM);
     }),
@@ -2125,7 +2143,7 @@ const termOf = decodeBody(Term);
 const termsOf = decodeBody(Schema.Array(Term));
 const User = Schema.Struct({ id: Schema.Finite, slug: Schema.String });
 const usersOf = decodeBody(Schema.Array(User));
-const sorted = (values: ReadonlyArray<number>) => Arr.sort(values, Order.Number);
+const sorted = (values: ReadonlyArray<number>) => Array.sort(values, Order.Number);
 
 /**
  * A site with both taxonomies bound: `news` and its child `sport`
@@ -2151,6 +2169,7 @@ const taxonomySite = () =>
     yield* wp.assign("category", draft.id, news.id);
     yield* wp.assign("category", draft.id, sport.id);
     yield* wp.assign("post_tag", theirs.id, hot.id);
+
     return { wp, news, sport, hot, open, draft, theirs };
   });
 
@@ -2246,7 +2265,7 @@ describe("the wp/v2 read API — taxonomies (phase 2)", () => {
         const { wp, news, sport, hot } = yield* taxonomySite();
         const child = termOf(yield* wp.get(`/wp/v2/categories/${sport.wireId}`));
         expect(child.parent).toBe(news.wireId);
-        expect(R.has(child._links, "up")).toBe(true);
+        expect(Record.has(child._links, "up")).toBe(true);
         expect(termOf(yield* wp.get(`/wp/v2/tags/${hot.wireId}`)).parent).toBeUndefined();
         const missing = yield* wp.get("/wp/v2/categories/999");
         expect([missing.status, codeOf(missing)]).toEqual([404, "rest_term_invalid"]);
@@ -2453,7 +2472,7 @@ describe("the wp/v2 read API — phase 2 wire forms (golden)", () => {
       const index = decodeBody(
         Schema.Struct({ routes: Schema.Record(Schema.String, Schema.Json) }),
       )(yield* wp.get("/"));
-      expect(R.keys(index.routes)).toEqual(
+      expect(Record.keys(index.routes)).toEqual(
         expect.arrayContaining(["/wp/v2/categories", "/wp/v2/tags/(?P<id>[\\d]+)", "/wp/v2/users"]),
       );
     }),
@@ -2478,7 +2497,7 @@ describe("the wp/v2 read API — media from a file leaf", () => {
         expect(list.headers["x-wp-total"]).toBe("1");
         const item = itemOf(yield* wp.get(`/wp/v2/posts/${post.wireId}`, [["_embed", "1"]]));
         expect(item.featured_media).toBe(0);
-        expect(R.has(item._embedded ?? {}, "wp:featuredmedia")).toBe(false);
+        expect(Record.has(item._embedded ?? {}, "wp:featuredmedia")).toBe(false);
         // Its owner, too, reads it as missing until the bytes are there.
         expect(
           codeOf(yield* wp.get(`/wp/v2/media/${pending.wireId}`, [], Option.some(member))),

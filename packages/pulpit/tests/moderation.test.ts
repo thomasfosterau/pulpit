@@ -58,6 +58,7 @@ import { gardeneriaPolicy, member, moderator, NOW, otherMember } from "./fixture
 const tagOf = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const exit = yield* Effect.exit(effect);
+
     return Exit.isFailure(exit)
       ? Option.map(Exit.findErrorOption(exit), (error) => error._tag)
       : Option.none();
@@ -580,17 +581,17 @@ describe("reports and content moderation, linked", () => {
   it.effect("upholding a report rejects the target and closes every open report on it", () =>
     Effect.gen(function* () {
       const { reports, as, post, file, store, stateOfNode, statuses } = linked();
-      const [a, b] = [yield* post(), yield* post()];
-      const first = yield* file(a);
-      yield* file(a);
-      yield* file(b);
+      const [left, right] = [yield* post(), yield* post()];
+      const first = yield* file(left);
+      yield* file(left);
+      yield* file(right);
       yield* as(Option.some(moderator), reports.resolve(first.id, "resolved", Option.some("spam")));
-      expect(stateOfNode(a)).toBe("rejected");
-      expect(stateOfNode(b)).toBe("pending");
+      expect(stateOfNode(left)).toBe("rejected");
+      expect(stateOfNode(right)).toBe("pending");
       expect(statuses()).toEqual([
-        [a, "resolved"],
-        [a, "resolved"],
-        [b, "open"],
+        [left, "resolved"],
+        [left, "resolved"],
+        [right, "open"],
       ]);
       expect(store.rows()[1]).toMatchObject({
         resolvedBy: Option.some(moderator.id),
@@ -602,14 +603,14 @@ describe("reports and content moderation, linked", () => {
   it.effect("dismissing closes one report and leaves the content as it is", () =>
     Effect.gen(function* () {
       const { reports, as, post, file, stateOfNode, statuses } = linked();
-      const a = yield* post();
-      const first = yield* file(a);
-      yield* file(a);
+      const postText = yield* post();
+      const first = yield* file(postText);
+      yield* file(postText);
       yield* as(Option.some(moderator), reports.resolve(first.id, "dismissed", Option.none()));
-      expect(stateOfNode(a)).toBe("pending");
+      expect(stateOfNode(postText)).toBe("pending");
       expect(statuses()).toEqual([
-        [a, "dismissed"],
-        [a, "open"],
+        [postText, "dismissed"],
+        [postText, "open"],
       ]);
     }),
   );
@@ -619,31 +620,31 @@ describe("reports and content moderation, linked", () => {
     () =>
       Effect.gen(function* () {
         const { reports, as, post, file, target, statuses } = linked();
-        const a = yield* post();
-        const { id } = yield* file(a);
-        yield* as(Option.some(member), target.delete(a));
+        const postText = yield* post();
+        const { id } = yield* file(postText);
+        yield* as(Option.some(member), target.delete(postText));
         yield* as(Option.some(moderator), reports.resolve(id, "resolved", Option.none()));
-        expect(statuses()).toEqual([[a, "resolved"]]);
+        expect(statuses()).toEqual([[postText, "resolved"]]);
       }),
   );
 
   it.effect("a content decision through withReports settles the target's open reports", () =>
     Effect.gen(function* () {
       const { decide, as, post, file, stateOfNode, statuses } = linked();
-      const [a, b, c] = [yield* post(), yield* post(), yield* post()];
-      yield* file(a);
-      yield* file(b);
-      yield* file(c);
-      yield* as(Option.some(moderator), decide.moderate(a, "rejected"));
-      yield* as(Option.some(moderator), decide.moderate(b, "approved"));
-      expect(stateOfNode(a)).toBe("rejected");
-      expect(stateOfNode(b)).toBe("approved");
+      const [left, right, character] = [yield* post(), yield* post(), yield* post()];
+      yield* file(left);
+      yield* file(right);
+      yield* file(character);
+      yield* as(Option.some(moderator), decide.moderate(left, "rejected"));
+      yield* as(Option.some(moderator), decide.moderate(right, "approved"));
+      expect(stateOfNode(left)).toBe("rejected");
+      expect(stateOfNode(right)).toBe("approved");
       // A re-review sends content back to pending and leaves its reports open.
-      yield* as(Option.some(moderator), decide.moderate(b, "pending"));
+      yield* as(Option.some(moderator), decide.moderate(right, "pending"));
       expect(statuses()).toEqual([
-        [a, "resolved"],
-        [b, "dismissed"],
-        [c, "open"],
+        [left, "resolved"],
+        [right, "dismissed"],
+        [character, "open"],
       ]);
     }),
   );
@@ -651,15 +652,15 @@ describe("reports and content moderation, linked", () => {
   it.effect("withReports keeps moderate's gate: a refused decision closes nothing", () =>
     Effect.gen(function* () {
       const { decide, as, post, file, statuses } = linked();
-      const a = yield* post();
-      yield* file(a);
-      expect(yield* tagOf(as(Option.some(member), decide.moderate(a, "rejected")))).toEqual(
+      const postText = yield* post();
+      yield* file(postText);
+      expect(yield* tagOf(as(Option.some(member), decide.moderate(postText, "rejected")))).toEqual(
         Option.some("Forbidden"),
       );
       expect(
         yield* tagOf(as(Option.some(moderator), decide.moderate("missing", "rejected"))),
       ).toEqual(Option.some("NodeNotFound"));
-      expect(statuses()).toEqual([[a, "open"]]);
+      expect(statuses()).toEqual([[postText, "open"]]);
     }),
   );
 });

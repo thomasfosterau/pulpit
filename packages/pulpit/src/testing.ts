@@ -57,11 +57,11 @@ import {
   Transaction,
 } from "@thomasfosterau/effect-domain";
 import * as DomainTesting from "@thomasfosterau/effect-domain/Testing";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Eq from "effect/Equal";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import { format } from "effect/Formatter";
 import * as HashMap from "effect/HashMap";
@@ -69,8 +69,8 @@ import * as HashSet from "effect/HashSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { columnLeaf } from "./internal/column-leaf.ts";
@@ -198,9 +198,9 @@ const instantOf = (now: Option.Option<Date>): Effect.Effect<Date> =>
  * the `NULL`-locale row a left join gives.
  */
 const localeRows = (row: LeafRow, locales: LocaleStates): ReadonlyArray<LeafRow> =>
-  R.isEmptyRecord(locales)
+  Record.isEmptyRecord(locales)
     ? [row]
-    : Arr.map(R.toEntries(locales), ([tag, columns]): LeafRow => ({
+    : Array.map(Record.toEntries(locales), ([tag, columns]): LeafRow => ({
         ...row,
         ...columns,
         [LOCALE_COLUMN]: tag,
@@ -213,7 +213,7 @@ const localeRows = (row: LeafRow, locales: LocaleStates): ReadonlyArray<LeafRow>
  */
 const sharedColumns = ({ state, locales = {}, revisions }: VersionRow): ChainState => ({
   ...state,
-  ...(revisions !== undefined && Option.getOrElse(Arr.head(R.values(locales)), () => ({}))),
+  ...(revisions !== undefined && Option.getOrElse(Array.head(Record.values(locales)), () => ({}))),
 });
 
 /** The locale level of `id` at `version` in an in-memory chain, `{}` for none. */
@@ -223,7 +223,7 @@ const localesAt = (
   version: bigint,
 ): LocaleStates =>
   Option.match(
-    Arr.findFirst(chain.rows(), (row) => row.id === id && row.version === version),
+    Array.findFirst(chain.rows(), (row) => row.id === id && row.version === version),
     { onNone: () => ({}), onSome: localesOf },
   );
 
@@ -249,11 +249,11 @@ const distinctPage = (
   query: DistinctQuery,
   context: EvaluationContext,
 ): Page<string> => {
-  const values = Arr.sort(
-    Arr.dedupe(
-      Arr.flatMap(rows, (row) => {
+  const values = Array.sort(
+    Array.dedupe(
+      Array.flatMap(rows, (row) => {
         const value = row[query.column];
-        return evaluate(query.where, row, { ...context, columns }) && P.isString(value)
+        return evaluate(query.where, row, { ...context, columns }) && Predicate.isString(value)
           ? [value]
           : [];
       }),
@@ -276,7 +276,7 @@ const viewPage = (
   },
   context: EvaluationContext,
 ) => {
-  const matching = Arr.sort(
+  const matching = Array.sort(
     rows.filter((row) => evaluate(query.where, row, { ...context, columns })),
     rowOrder(query.orderBy),
   );
@@ -298,9 +298,9 @@ const fallbackPage = (
 ): Page<LeafRow> => {
   const rank = (row: LeafRow): number => {
     const tag = row[LOCALE_COLUMN];
-    return P.isString(tag) ? query.locales.indexOf(tag) : -1;
+    return Predicate.isString(tag) ? query.locales.indexOf(tag) : -1;
   };
-  const chosen = Arr.reduce(
+  const chosen = Array.reduce(
     rows.filter((row) => rank(row) >= 0 && evaluate(query.where, row, { ...context, columns })),
     HashMap.empty<string, LeafRow>(),
     (best, row) =>
@@ -327,7 +327,7 @@ export const makeInMemoryFollowers = (
 ): FollowerSeam<never, never> => {
   const follows = HashMap.fromIterable(table);
   const followedBy = (followerId: string): ReadonlyArray<string> =>
-    Option.getOrElse(HashMap.get(follows, followerId), Arr.empty);
+    Option.getOrElse(HashMap.get(follows, followerId), Array.empty);
   return {
     isFollower: (followerId, ownerId) => Effect.succeed(followedBy(followerId).includes(ownerId)),
     following: (followerId) => memberValues(followedBy(followerId)),
@@ -367,13 +367,13 @@ const entryOf = (row: VersionRow): VersionChainEntry => ({
 const logRowOf = (row: VersionRow, siblings: ReadonlyArray<VersionRow>): Leaf.LogRow => {
   const createdAt = Option.getOrElse(
     Option.map(
-      Arr.findFirst(siblings, (candidate) => candidate.version === 0n),
+      Array.findFirst(siblings, (candidate) => candidate.version === 0n),
       (candidate) => candidate.timestamp,
     ),
     () => row.timestamp,
   );
-  const substantive = Arr.last(
-    Arr.filter(siblings, (candidate) => candidate.version <= row.version && !candidate.minor),
+  const substantive = Array.last(
+    Array.filter(siblings, (candidate) => candidate.version <= row.version && !candidate.minor),
   );
   return {
     ...entryOf(row),
@@ -495,9 +495,9 @@ export const makeInMemoryLeafChain = <
     version,
     ...Leaf.changeOf(change),
     state,
-    ...(!R.isEmptyRecord(locales) && { locales }),
+    ...(!Record.isEmptyRecord(locales) && { locales }),
     ...(revisions !== undefined && { revisions }),
-    ...(version === 0n && !R.isEmptyRecord(stable) && { stable }),
+    ...(version === 0n && !Record.isEmptyRecord(stable) && { stable }),
     actorId: change.actor,
     proposedBy: change.details.proposedBy,
   });
@@ -516,6 +516,7 @@ export const makeInMemoryLeafChain = <
           });
         }),
       );
+
       return Context.empty().pipe(
         Context.add(Transaction.Transaction, yield* Transaction.Transaction),
         Context.add(Outbox.Outbox, yield* Outbox.Outbox),
@@ -535,7 +536,7 @@ export const makeInMemoryLeafChain = <
                   Effect.sync(() => {
                     log = [
                       ...log,
-                      ...Arr.map(Arr.fromOption(leaf.contentOf(write.state)), (content) =>
+                      ...Array.map(Array.fromOption(leaf.contentOf(write.state)), (content) =>
                         rowOf(write, content, version),
                       ),
                     ];
@@ -560,8 +561,8 @@ export const makeInMemoryLeafChain = <
       const limit = Number.isFinite(request.limit)
         ? Math.max(1, Math.min(Math.trunc(request.limit), MAX_HISTORY_LIMIT))
         : MAX_HISTORY_LIMIT;
-      const matching = Arr.sort(
-        Arr.filter(
+      const matching = Array.sort(
+        Array.filter(
           log,
           (row) =>
             (request.id === undefined || row.id === request.id) &&
@@ -574,13 +575,13 @@ export const makeInMemoryLeafChain = <
       const page = matching.slice(0, limit + 1);
       return {
         rows: page.slice(0, limit).map((row) => logRowOf(row, rowsOf(row.id))),
-        more: Arr.length(page) > limit,
+        more: Array.length(page) > limit,
       };
     });
 
   const purge = (id: string) =>
     Effect.sync(() => {
-      if (Arr.isReadonlyArrayEmpty(rowsOf(id))) return;
+      if (Array.isReadonlyArrayEmpty(rowsOf(id))) return;
       log = log.filter((row) => row.id !== id);
       purged = HashMap.set(
         purged,
@@ -753,7 +754,7 @@ export const versionChainConformance = <E, R, RHarness = never>(
 
   /** Fail the case unless `actual` is structurally `expected`. */
   const expectEqual = <A>(actual: A, expected: NoInfer<A>) =>
-    Eq.equals(actual, expected)
+    Equal.equals(actual, expected)
       ? Effect.void
       : Effect.fail(
           new ConformanceFailure({
@@ -773,7 +774,9 @@ export const versionChainConformance = <E, R, RHarness = never>(
     expected: Readonly<Record<string, ChainState | bigint | string>>,
   ) =>
     expectEqual(
-      R.map(expected, (_, key) => (P.hasProperty(actual, key) ? actual[key] : undefined)),
+      Record.map(expected, (_, key) =>
+        Predicate.hasProperty(actual, key) ? actual[key] : undefined,
+      ),
       expected,
     );
 
@@ -794,7 +797,9 @@ export const versionChainConformance = <E, R, RHarness = never>(
       return Option.match(Exit.findErrorOption(exit), {
         onNone: () => "defect",
         onSome: (error) =>
-          P.hasProperty(error, "_tag") && P.isString(error._tag) ? error._tag : "error",
+          Predicate.hasProperty(error, "_tag") && Predicate.isString(error._tag)
+            ? error._tag
+            : "error",
       });
     });
   /** The typed failure itself, failing the case when there is none. */
@@ -813,19 +818,21 @@ export const versionChainConformance = <E, R, RHarness = never>(
   const created = Effect.fnUntraced(function* () {
     const context = yield* harness.make;
     yield* value(context.chain.create({ id: Option.some(ID), state: initial, actorId: ACTOR }));
+
     return context;
   });
   /** A fresh chain holding `ID` and `OTHER`, each at version 0 with `initial`. */
   const createdWithOther = Effect.fnUntraced(function* () {
     const context = yield* created();
     yield* value(context.chain.create({ id: Option.some(OTHER), state: initial, actorId: ACTOR }));
+
     return context;
   });
   /** The chain's versions and actions, oldest first. */
   const actions = (chain: VersionChain<E, R>, id: string = ID) =>
     Effect.map(
       value(chain.history(id)),
-      Arr.map((entry) => [entry.version, entry.action] as const),
+      Array.map((entry) => [entry.version, entry.action] as const),
     );
   const stateAt = (chain: VersionChain<E, R>, version: bigint, id: string = ID) =>
     Effect.map(value(chain.getVersion(id, version)), (snapshot) => snapshot.state);
@@ -910,7 +917,7 @@ export const versionChainConformance = <E, R, RHarness = never>(
           yield* value(chain.update({ id: ID, patch: { title: "Second" }, actorId: ACTOR }));
           yield* value(chain.update({ id: ID, patch: { title: "Third" }, actorId: ACTOR }));
           yield* expectEqual(yield* stateAt(chain, 0n), initial);
-          yield* expectEqual(Arr.take(yield* value(chain.history(ID)), 1), [...before]);
+          yield* expectEqual(Array.take(yield* value(chain.history(ID)), 1), [...before]);
           yield* expectEqual(yield* actions(chain), [
             [0n, "create"],
             [1n, "update"],
@@ -1074,7 +1081,7 @@ export const versionChainConformance = <E, R, RHarness = never>(
           yield* value(chain.delete(ID, ACTOR));
           const entries = yield* value(chain.history(ID));
           yield* expectEqual(
-            Arr.map(entries, (entry) => [entry.version, entry.action]),
+            Array.map(entries, (entry) => [entry.version, entry.action]),
             [
               [0n, "create"],
               [1n, "update"],
@@ -1160,7 +1167,7 @@ export const versionChainConformance = <E, R, RHarness = never>(
           );
           const entries = yield* value(chain.history(ID));
           yield* expectEqual(
-            Arr.map(entries, (entry) => [entry.changeNote, entry.minor]),
+            Array.map(entries, (entry) => [entry.changeNote, entry.minor]),
             [
               [Option.some("Created"), false],
               [Option.some("Typo"), true],
@@ -1208,7 +1215,7 @@ export const versionChainConformance = <E, R, RHarness = never>(
             page: typeof first,
           ): Effect.fn.Return<ReadonlyArray<VersionChange>, ConformanceFailure, RHarness> {
             if (!page.more) return page.rows;
-            const last = Arr.last(page.rows);
+            const last = Array.last(page.rows);
             if (Option.isNone(last)) {
               return yield* new ConformanceFailure({
                 message: `${type} conformance: a page with more had no last row`,
@@ -1224,13 +1231,14 @@ export const versionChainConformance = <E, R, RHarness = never>(
                 },
               }),
             );
+
             return [...page.rows, ...(yield* walk(next))];
           });
           const all = yield* walk(first);
           yield* expectEqual(all.length, 5);
           yield* expectEqual(
             HashSet.size(
-              HashSet.fromIterable(Arr.map(all, (row) => versionKey(row.id, row.version))),
+              HashSet.fromIterable(Array.map(all, (row) => versionKey(row.id, row.version))),
             ),
             5,
           );
@@ -1247,9 +1255,9 @@ export const versionChainConformance = <E, R, RHarness = never>(
           );
 
           const exact = yield* value(chain.versions({ id: ID, version: 1n, limit: 10 }));
-          const minor = Arr.head(exact.rows);
+          const minor = Array.head(exact.rows);
           const createdPage = yield* value(chain.versions({ id: ID, version: 0n, limit: 1 }));
-          const creation = Arr.head(createdPage.rows);
+          const creation = Array.head(createdPage.rows);
           yield* expectEqual(
             Option.map(minor, (row) => row.changeNote),
             Option.some(Option.some("Typo")),
@@ -1267,7 +1275,7 @@ export const versionChainConformance = <E, R, RHarness = never>(
             Option.map(creation, (row) => row.timestamp),
           );
           const latestPage = yield* value(chain.versions({ id: ID, version: 2n, limit: 1 }));
-          const latest = Arr.head(latestPage.rows);
+          const latest = Array.head(latestPage.rows);
           yield* expectEqual(
             Option.map(latest, (row) => row.modifiedAt),
             Option.map(latest, (row) => row.timestamp),
@@ -1283,7 +1291,7 @@ export const versionChainConformance = <E, R, RHarness = never>(
     });
 
     describe("expectedVersion — a precondition on the append", () => {
-      Arr.forEach(extending, ([name, write]) => {
+      Array.forEach(extending, ([name, write]) => {
         it(`${name}: writes when the expected version is the head`, () =>
           Effect.gen(function* () {
             const { chain } = yield* created();
@@ -1379,9 +1387,9 @@ export const versionChainConformance = <E, R, RHarness = never>(
             ],
             { concurrency: "unbounded" },
           );
-          yield* expectEqual(Arr.filter(results, (result) => result === "success").length, 1);
+          yield* expectEqual(Array.filter(results, (result) => result === "success").length, 1);
           yield* expectEqual(
-            Arr.filter(
+            Array.filter(
               results,
               (result) => result === "StaleVersion" || result === "VersionConflict",
             ).length,
@@ -1443,7 +1451,7 @@ export const versionChainConformance = <E, R, RHarness = never>(
     });
 
     describe("faults the harness can inject", () => {
-      Arr.forEach(extending, ([name, write]) => {
+      Array.forEach(extending, ([name, write]) => {
         it(`${name}: a lost race at the append is VersionConflict, never retried over`, () =>
           Effect.gen(function* () {
             const context = yield* created();
@@ -1577,7 +1585,7 @@ export const makeInMemoryLeafStore = (
   const stableOf = (id: string): ChainState =>
     Option.getOrElse(
       Option.flatMapNullishOr(
-        Arr.findFirst(chain.rows(), (row) => row.id === id && row.version === 0n),
+        Array.findFirst(chain.rows(), (row) => row.id === id && row.version === 0n),
         (row) => row.stable,
       ),
       () => ({}),
@@ -1598,12 +1606,12 @@ export const makeInMemoryLeafStore = (
   /** The rows `list` reads: one per `(id, locale)` on a localised view. */
   const listed = (): ReadonlyArray<LeafRow> =>
     options.localised === true
-      ? Arr.flatMap(view(), (row) => localeRows(row, localesAt(chain, row.id, row.version)))
+      ? Array.flatMap(view(), (row) => localeRows(row, localesAt(chain, row.id, row.version)))
       : view();
   const view = (): ReadonlyArray<LeafRow> =>
-    Arr.sort(
+    Array.sort(
       HashMap.toValues(
-        Arr.reduce(chain.rows(), HashMap.empty<string, LeafRow>(), (heads, row) =>
+        Array.reduce(chain.rows(), HashMap.empty<string, LeafRow>(), (heads, row) =>
           HashMap.set(heads, row.id, headOf(row)),
         ),
       ),
@@ -1619,7 +1627,7 @@ export const makeInMemoryLeafStore = (
   );
   return {
     columns,
-    get: (id) => Effect.sync(() => Arr.findFirst(view(), (row) => row.id === id)),
+    get: (id) => Effect.sync(() => Array.findFirst(view(), (row) => row.id === id)),
     getMany: (ids) => Effect.sync(() => view().filter((row) => ids.includes(row.id))),
     list: (query) =>
       Effect.map(instantOf(fixedNow), (now) =>
@@ -1677,7 +1685,7 @@ export const makeInMemoryPathStore = (): InMemoryPathStore => {
   let entries = HashMap.empty<string, PathEntry>();
   const canonicalOf = (nodeId: string) =>
     Option.map(
-      Arr.findFirst(
+      Array.findFirst(
         HashMap.toEntries(entries),
         ([, entry]) => entry.canonical && entry.nodeId === nodeId,
       ),
@@ -1689,8 +1697,8 @@ export const makeInMemoryPathStore = (): InMemoryPathStore => {
     canonicalOfMany: (nodeIds) =>
       Effect.sync(() =>
         HashMap.fromIterable(
-          Arr.getSomes(
-            Arr.map(Arr.dedupe(nodeIds), (nodeId) =>
+          Array.getSomes(
+            Array.map(Array.dedupe(nodeIds), (nodeId) =>
               Option.map(canonicalOf(nodeId), (path) => [nodeId, path] as const),
             ),
           ),
@@ -1975,10 +1983,10 @@ export const makeInMemoryEdgeStore = (options: InMemoryEdgeStoreOptions): InMemo
   let race = Option.none<EdgeValues>();
 
   const collides = (values: EdgeValues) =>
-    Arr.findFirst(
+    Array.findFirst(
       stored,
       (row) =>
-        Arr.isReadonlyArrayNonEmpty(options.uniqueKey) &&
+        Array.isReadonlyArrayNonEmpty(options.uniqueKey) &&
         options.uniqueKey.every((column) => sameKey(row, values, column)),
     );
 
@@ -1994,14 +2002,14 @@ export const makeInMemoryEdgeStore = (options: InMemoryEdgeStoreOptions): InMemo
   const joined = (row: EdgeRow): Effect.Effect<Option.Option<FilterRow>> =>
     Effect.map(
       Effect.forEach(
-        R.toEntries(options.ends),
+        Record.toEntries(options.ends),
         ([alias, end]) => {
           const nodeId = row[end.column];
-          return P.isString(nodeId)
+          return Predicate.isString(nodeId)
             ? Effect.map(
                 end.nodes.get(nodeId),
                 Option.map((node) =>
-                  R.mapKeys(node, (column): string => endpointColumn(alias, column)),
+                  Record.mapKeys(node, (column): string => endpointColumn(alias, column)),
                 ),
               )
             : Effect.succeedNone;
@@ -2014,7 +2022,7 @@ export const makeInMemoryEdgeStore = (options: InMemoryEdgeStoreOptions): InMemo
   /** The stored edges whose join satisfies `where`, in the list's total order. */
   const matching = (where: ListFilter) =>
     Effect.flatMap(instantOf(fixedNow), (now) =>
-      Effect.filter(Arr.sort(stored, byCreation), (row) =>
+      Effect.filter(Array.sort(stored, byCreation), (row) =>
         Effect.map(
           joined(row),
           Option.exists((present) => evaluate(where, present, { now })),
@@ -2023,14 +2031,14 @@ export const makeInMemoryEdgeStore = (options: InMemoryEdgeStoreOptions): InMemo
     );
 
   return {
-    get: (id) => Effect.sync(() => Arr.findFirst(stored, (row) => row.id === id)),
+    get: (id) => Effect.sync(() => Array.findFirst(stored, (row) => row.id === id)),
     // The total as the SQL store's window column reads it: every matching
     // row when the page has one, and 0 for an empty page (past the end too).
     list: ({ where, limit, offset, total }) =>
       Effect.map(matching(where), (rows) => {
         if (total === false) return pageOf(rows, { limit, offset }, total);
         const page = rows.slice(offset, offset + limit);
-        return { rows: page, total: Arr.isReadonlyArrayNonEmpty(page) ? rows.length : 0 };
+        return { rows: page, total: Array.isReadonlyArrayNonEmpty(page) ? rows.length : 0 };
       }),
     // The count over the list's joins, as the SQL store's `count(*)` reads
     // them: the edges at the node that satisfy `where`.
@@ -2064,10 +2072,12 @@ export const makeInMemoryEdgeStore = (options: InMemoryEdgeStoreOptions): InMemo
     members: ({ column, otherColumn, ids, where }) =>
       Effect.map(matching(where), (rows) =>
         memberValues(
-          Arr.flatMap(rows, (row) => {
+          Array.flatMap(rows, (row) => {
             const member = row[column];
             const other = row[otherColumn];
-            return P.isString(member) && P.isString(other) && ids.includes(other) ? [member] : [];
+            return Predicate.isString(member) && Predicate.isString(other) && ids.includes(other)
+              ? [member]
+              : [];
           }),
         ),
       ),
@@ -2075,9 +2085,9 @@ export const makeInMemoryEdgeStore = (options: InMemoryEdgeStoreOptions): InMemo
     // node, the edges at it that satisfy `where`; a node with none, no key.
     countBy: ({ column, ids, where }) =>
       Effect.map(matching(where), (rows) =>
-        Arr.reduce(rows, HashMap.empty<string, number>(), (counts, row) => {
+        Array.reduce(rows, HashMap.empty<string, number>(), (counts, row) => {
           const node = row[column];
-          return P.isString(node) && ids.includes(node)
+          return Predicate.isString(node) && ids.includes(node)
             ? HashMap.set(counts, node, Option.getOrElse(HashMap.get(counts, node), () => 0) + 1)
             : counts;
         }),
@@ -2125,7 +2135,7 @@ const plainRowTable = <Row extends PlainRow>(options: {
   );
   // No plain-row column is a publication stamp, so `now` is never read.
   const context: EvaluationContext = { now: dateAt(0) };
-  const find = (id: string) => Arr.findFirst(rows, (row) => row.id === id);
+  const find = (id: string) => Array.findFirst(rows, (row) => row.id === id);
   return {
     rows: () => rows,
     find,
@@ -2140,7 +2150,7 @@ const plainRowTable = <Row extends PlainRow>(options: {
     lock: (id: string) => Effect.sync(() => find(id)),
     close: (id: string, closed: (row: Row) => Row) =>
       Effect.sync(() => {
-        rows = Arr.map(rows, (row) =>
+        rows = Array.map(rows, (row) =>
           row.id === id && row.status === options.open ? closed(row) : row,
         );
       }),
@@ -2148,8 +2158,8 @@ const plainRowTable = <Row extends PlainRow>(options: {
     closeWhere: (which: (row: Row) => boolean, closed: (row: Row) => Row) => {
       const picked = (row: Row) => row.status === options.open && which(row);
       return Effect.sync(() => {
-        const count = Arr.filter(rows, picked).length;
-        rows = Arr.map(rows, (row) => (picked(row) ? closed(row) : row));
+        const count = Array.filter(rows, picked).length;
+        rows = Array.map(rows, (row) => (picked(row) ? closed(row) : row));
         return count;
       });
     },
@@ -2160,11 +2170,11 @@ const plainRowTable = <Row extends PlainRow>(options: {
      */
     erase: (limit: number, erase: (row: Row) => Row | "delete" | "keep") =>
       Effect.sync(() => {
-        const touched = Arr.take(
-          Arr.filter(rows, (row) => erase(row) !== "keep"),
+        const touched = Array.take(
+          Array.filter(rows, (row) => erase(row) !== "keep"),
           limit,
         );
-        rows = Arr.filterMap(rows, (row) => {
+        rows = Array.filterMap(rows, (row) => {
           if (!touched.includes(row)) return Result.succeed(row);
           const next = erase(row);
           return next === "delete" ? Result.failVoid : Result.succeed(next === "keep" ? row : next);
@@ -2172,8 +2182,8 @@ const plainRowTable = <Row extends PlainRow>(options: {
         return touched.length;
       }),
     matching: (where: ListFilter) =>
-      Arr.sort(
-        Arr.filter(rows, (row) => evaluate(where, options.filterRow(row), context)),
+      Array.sort(
+        Array.filter(rows, (row) => evaluate(where, options.filterRow(row), context)),
         newestFirst,
       ),
   };
@@ -2412,11 +2422,11 @@ export const makeInMemoryBlobStore = (): InMemoryBlobStore => {
     publicUrl: (key) => Option.some(`memory://${key}`),
     list: (prefix, { after, limit }) =>
       Effect.sync(() => {
-        const keys = Arr.filter(
-          Arr.sort(HashMap.keys(objects), Order.String),
+        const keys = Array.filter(
+          Array.sort(HashMap.keys(objects), Order.String),
           (key) => key.startsWith(prefix) && Option.getOrElse(after, () => "") < key,
         );
-        return Arr.take(keys, Math.max(0, limit));
+        return Array.take(keys, Math.max(0, limit));
       }),
     objects: () => objects,
     failNextPut: () => {
@@ -2492,12 +2502,15 @@ export const makeInMemoryBlobStaging = (
 
 /** A chain's file columns, for a row that has them. */
 const fileOfRow = (row: VersionRow) =>
-  Option.map(Option.filter(Option.some(row.state["contentHash"]), P.isString), (contentHash) => ({
-    id: row.id,
-    version: row.version,
-    contentHash,
-    bytesPending: row.state["bytesPending"] !== false,
-  }));
+  Option.map(
+    Option.filter(Option.some(row.state["contentHash"]), Predicate.isString),
+    (contentHash) => ({
+      id: row.id,
+      version: row.version,
+      contentHash,
+      bytesPending: row.state["bytesPending"] !== false,
+    }),
+  );
 
 /**
  * In-memory `PendingFiles` and `ReferencedHashes` (docs/seams.md) over file
@@ -2508,25 +2521,25 @@ const fileOfRow = (row: VersionRow) =>
 export const makeInMemoryFileIndex = (
   chains: ReadonlyArray<InMemoryVersionChain>,
 ): PendingFiles<never, never> & ReferencedHashes<never, never> => {
-  const rows = () => Arr.flatMap(chains, (chain) => chain.rows());
+  const rows = () => Array.flatMap(chains, (chain) => chain.rows());
   return {
     pending: ({ before, after, limit }) =>
       Effect.sync(() => {
         const all = rows();
-        const heads = Arr.filter(
+        const heads = Array.filter(
           all,
           (row) =>
             row.action !== "delete" &&
             row.timestamp < before &&
-            !Arr.some(all, (other) => other.id === row.id && other.version > row.version),
+            !Array.some(all, (other) => other.id === row.id && other.version > row.version),
         );
-        const pending = Arr.filter(
-          Arr.getSomes(Arr.map(heads, fileOfRow)),
+        const pending = Array.filter(
+          Array.getSomes(Array.map(heads, fileOfRow)),
           (file) => file.bytesPending && Option.getOrElse(after, () => "") < file.id,
         );
-        return Arr.map(
-          Arr.take(
-            Arr.sortWith(pending, ({ id }) => id, Order.String),
+        return Array.map(
+          Array.take(
+            Array.sortWith(pending, ({ id }) => id, Order.String),
             limit,
           ),
           ({ id, version, contentHash }) => ({ id, version, contentHash }),
@@ -2534,16 +2547,16 @@ export const makeInMemoryFileIndex = (
       }),
     referenced: ({ after, limit }) =>
       Effect.sync(() => {
-        const confirmed = Arr.filter(
-          Arr.getSomes(Arr.map(rows(), fileOfRow)),
+        const confirmed = Array.filter(
+          Array.getSomes(Array.map(rows(), fileOfRow)),
           (file) => !file.bytesPending,
         );
-        const hashes = Arr.sort(
-          Arr.dedupe(Arr.map(confirmed, ({ contentHash }) => contentHash)),
+        const hashes = Array.sort(
+          Array.dedupe(Array.map(confirmed, ({ contentHash }) => contentHash)),
           Order.String,
         );
-        return Arr.take(
-          Arr.filter(hashes, (hash) => Option.getOrElse(after, () => "") < hash),
+        return Array.take(
+          Array.filter(hashes, (hash) => Option.getOrElse(after, () => "") < hash),
           limit,
         );
       }),
@@ -2565,7 +2578,8 @@ export interface InMemoryMediaReferences extends MediaReferences<never, never> {
   readonly removeNode: (ref: NodeRef) => void;
 }
 
-const sameNode = (a: NodeRef, b: NodeRef) => a.type === b.type && a.id === b.id;
+const sameNode = (left: NodeRef, right: NodeRef) =>
+  left.type === right.type && left.id === right.id;
 
 /**
  * An in-memory `MediaReferences` (docs/seams.md → `MediaReferences`): the
@@ -2579,9 +2593,9 @@ export const makeInMemoryMediaReferences = (): InMemoryMediaReferences => {
   return {
     referencing: (contentHash, { after, limit }) =>
       Effect.sync(() => {
-        const nodes = Arr.dedupeWith(
-          Arr.map(
-            Arr.filter(refs, (entry) => entry.contentHash === contentHash),
+        const nodes = Array.dedupeWith(
+          Array.map(
+            Array.filter(refs, (entry) => entry.contentHash === contentHash),
             (entry) => entry.ref,
           ),
           sameNode,
@@ -2590,13 +2604,13 @@ export const makeInMemoryMediaReferences = (): InMemoryMediaReferences => {
           onNone: () => 0,
           onSome: (last) => nodes.findIndex((ref) => sameNode(ref, last)) + 1,
         });
-        return Arr.take(Arr.drop(nodes, start), Math.max(0, limit));
+        return Array.take(Array.drop(nodes, start), Math.max(0, limit));
       }),
     add: (contentHash, ref) => {
       refs = [...refs, { contentHash, ref }];
     },
     removeNode: (ref) => {
-      refs = Arr.filter(refs, (entry) => !sameNode(entry.ref, ref));
+      refs = Array.filter(refs, (entry) => !sameNode(entry.ref, ref));
     },
   };
 };
@@ -2646,7 +2660,7 @@ export const makeInMemoryPublication = (options: {
   const { relations } = options.leaves;
   let log: ReadonlyArray<PublicationFact> = [];
   const effectiveAt = (id: string, now: Date) =>
-    Arr.findLast(log, (fact) => fact.id === id && fact.at.getTime() <= now.getTime());
+    Array.findLast(log, (fact) => fact.id === id && fact.at.getTime() <= now.getTime());
   const liveVersion = (id: string, now: Date) =>
     Option.flatMap(effectiveAt(id, now), (fact) =>
       Option.map(fact.version, (version) => ({ version, at: fact.at })),
@@ -2654,7 +2668,10 @@ export const makeInMemoryPublication = (options: {
   const liveOf = (head: LeafRow, now: Date): Option.Option<LeafRow> =>
     Option.flatMap(liveVersion(head.id, now), ({ version, at }) =>
       Option.map(
-        Arr.findFirst(options.chain.rows(), (row) => row.id === head.id && row.version === version),
+        Array.findFirst(
+          options.chain.rows(),
+          (row) => row.id === head.id && row.version === version,
+        ),
         (row): LeafRow => {
           const base: LeafRow = {
             ...sharedColumns(row),
@@ -2678,13 +2695,13 @@ export const makeInMemoryPublication = (options: {
   const atNow = <A>(read: (now: Date) => Effect.Effect<A>) =>
     Effect.flatMap(instantOf(fixedNow), read);
   const heads = () =>
-    options.leaves.getMany(Arr.dedupe(Arr.map(options.chain.rows(), (row) => row.id)));
+    options.leaves.getMany(Array.dedupe(Array.map(options.chain.rows(), (row) => row.id)));
   /** The rows a live list reads: per node, its head for `headFor`, else its live row, else none. */
   const chosen = (headFor: ListFilter, now: Date) =>
     Effect.map(heads(), (rows) =>
-      Arr.flatMap(
-        Arr.getSomes(
-          Arr.map(rows, (head) =>
+      Array.flatMap(
+        Array.getSomes(
+          Array.map(rows, (head) =>
             evaluate(headFor, head, { now, relations })
               ? Option.some(headOf(head, now))
               : liveOf(head, now),
@@ -2702,17 +2719,17 @@ export const makeInMemoryPublication = (options: {
     facts: (id, limit) => Effect.sync(() => log.filter((fact) => fact.id === id).slice(0, limit)),
     scheduled: (ids) =>
       Effect.map(instantOf(fixedNow), (now) =>
-        Arr.flatMap(Arr.dedupe(ids), (id) => {
-          const own = Arr.filter(log, (fact) => fact.id === id);
+        Array.flatMap(Array.dedupe(ids), (id) => {
+          const own = Array.filter(log, (fact) => fact.id === id);
           // The latest record naming a version, still ahead, that no later record overtakes.
           return Option.toArray(
-            Arr.findLast(
+            Array.findLast(
               own,
               (fact, index) =>
                 Option.isSome(fact.version) &&
                 fact.at.getTime() > now.getTime() &&
-                !Arr.some(
-                  Arr.drop(own, index + 1),
+                !Array.some(
+                  Array.drop(own, index + 1),
                   (later) => later.at.getTime() <= fact.at.getTime(),
                 ),
             ),
@@ -2730,7 +2747,7 @@ export const makeInMemoryPublication = (options: {
     getMany: (ids) =>
       atNow((now) =>
         Effect.map(options.leaves.getMany(ids), (rows) =>
-          Arr.getSomes(Arr.map(rows, (row) => liveOf(row, now))),
+          Array.getSomes(Array.map(rows, (row) => liveOf(row, now))),
         ),
       ),
     list: (query) =>
@@ -2760,14 +2777,16 @@ export const makeInMemoryPublication = (options: {
       ),
     getMany: (ids) =>
       atNow((now) =>
-        Effect.map(options.leaves.getMany(ids), (rows) => Arr.map(rows, (row) => headOf(row, now))),
+        Effect.map(options.leaves.getMany(ids), (rows) =>
+          Array.map(rows, (row) => headOf(row, now)),
+        ),
       ),
     list: (query) =>
       atNow((now) =>
         Effect.map(heads(), (rows) =>
           viewPage(
             options.leaves.columns,
-            Arr.flatMap(rows, (row) => listed(headOf(row, now))),
+            Array.flatMap(rows, (row) => listed(headOf(row, now))),
             query,
             { now, relations },
           ),
@@ -2778,7 +2797,7 @@ export const makeInMemoryPublication = (options: {
         Effect.map(heads(), (rows) =>
           fallbackPage(
             options.leaves.columns,
-            Arr.flatMap(rows, (row) => listed(headOf(row, now))),
+            Array.flatMap(rows, (row) => listed(headOf(row, now))),
             query,
             { now, relations },
           ),
@@ -2789,7 +2808,7 @@ export const makeInMemoryPublication = (options: {
         Effect.map(heads(), (rows) =>
           distinctPage(
             options.leaves.columns,
-            Arr.flatMap(rows, (row) => listed(headOf(row, now))),
+            Array.flatMap(rows, (row) => listed(headOf(row, now))),
             query,
             { now, relations },
           ),
@@ -2834,8 +2853,8 @@ export const makeInMemoryWorkingCopyStore = (): InMemoryWorkingCopyStore => {
       }),
     eraseAccount: (userId, limit) =>
       Effect.sync(() => {
-        const erased = Arr.take(
-          Arr.filter(HashMap.keys(copies), (key) => key.endsWith(`:${userId}`)),
+        const erased = Array.take(
+          Array.filter(HashMap.keys(copies), (key) => key.endsWith(`:${userId}`)),
           limit,
         );
         copies = HashMap.removeMany(copies, erased);
@@ -2879,11 +2898,11 @@ const hashesIn = (
   rows: ReadonlyArray<VersionRow>,
   columns: ReadonlyArray<string>,
 ): ReadonlyArray<string> =>
-  Arr.dedupe(
-    Arr.flatMap(rows, (row) =>
-      Arr.flatMap(columns, (column) => {
+  Array.dedupe(
+    Array.flatMap(rows, (row) =>
+      Array.flatMap(columns, (column) => {
         const value = row.state[column];
-        return P.isString(value) ? [value] : [];
+        return Predicate.isString(value) ? [value] : [];
       }),
     ),
   );
@@ -2903,7 +2922,7 @@ export const makeInMemoryPurgeStore = (
 ): PurgeStore<never, never> => {
   const documentColumns = options.documentColumns ?? [];
   const blobColumns = options.blobColumns ?? [];
-  const remaining = () => Arr.flatMap(options.chains, (chain) => chain.rows());
+  const remaining = () => Array.flatMap(options.chains, (chain) => chain.rows());
   const unreferenced = <A extends string>(
     hashes: ReadonlyArray<A>,
     columns: ReadonlyArray<string>,
@@ -2914,7 +2933,7 @@ export const makeInMemoryPurgeStore = (
   return {
     eraseNode: (id) =>
       Effect.sync((): ErasedReferences => {
-        const erased = Arr.flatMap(options.chains, (chain) =>
+        const erased = Array.flatMap(options.chains, (chain) =>
           chain.rows().filter((row) => row.id === id),
         );
         return {
@@ -2967,16 +2986,16 @@ export interface InMemoryErasureLeaf {
 export const makeInMemoryAccountErasureStore = (
   leaves: ReadonlyArray<InMemoryErasureLeaf>,
 ): AccountErasureStore<never, never> => {
-  const leafOf = (type: string) => Arr.findFirst(leaves, (leaf) => leaf.type === type);
+  const leafOf = (type: string) => Array.findFirst(leaves, (leaf) => leaf.type === type);
   return {
     ownedNodes: ({ accountId, type, limit }) =>
       Effect.sync(() =>
         Option.match(leafOf(type), {
           onNone: () => [],
           onSome: (leaf) =>
-            Arr.take(
-              Arr.sort(
-                Arr.filterMap(HashMap.toEntries(leaf.leaves.owners()), ([id, owner]) =>
+            Array.take(
+              Array.sort(
+                Array.filterMap(HashMap.toEntries(leaf.leaves.owners()), ([id, owner]) =>
                   owner === accountId ? Result.succeed(id) : Result.failVoid,
                 ),
                 byCodePoint,
@@ -3002,11 +3021,11 @@ export const makeInMemoryAccountErasureStore = (
           onNone: () => [],
           onSome: (leaf) => {
             const rows = leaf.chain.rows();
-            const ids = Arr.sort(Arr.dedupe(Arr.map(rows, (row) => row.id)), byCodePoint);
-            return Arr.take(
-              Arr.filter(ids, (id) =>
+            const ids = Array.sort(Array.dedupe(Array.map(rows, (row) => row.id)), byCodePoint);
+            return Array.take(
+              Array.filter(ids, (id) =>
                 needsRedaction(
-                  Arr.filter(rows, (row) => row.id === id),
+                  Array.filter(rows, (row) => row.id === id),
                   accountId,
                   redactedAs,
                 ),
@@ -3030,8 +3049,8 @@ const needsRedaction = (
   accountId: string,
   redactedAs: Option.Option<string>,
 ): boolean => {
-  const live = Option.exists(Arr.last(chain), (head) => head.action !== "delete");
-  const named = Arr.findLastIndex(
+  const live = Option.exists(Array.last(chain), (head) => head.action !== "delete");
+  const named = Array.findLastIndex(
     chain,
     (row) => Option.contains(row.actorId, accountId) || Option.contains(row.proposedBy, accountId),
   );
@@ -3042,7 +3061,7 @@ const needsRedaction = (
       (index) =>
         !chain
           .slice(index + 1)
-          .some((row) => Eq.equals(row.actorId, redactedAs) && Option.isNone(row.proposedBy)),
+          .some((row) => Equal.equals(row.actorId, redactedAs) && Option.isNone(row.proposedBy)),
     )
   );
 };
@@ -3082,11 +3101,11 @@ export const makeInMemorySearchBranch = (options: {
     name: options.name,
     search: (request) =>
       Effect.sync(() =>
-        Arr.take(
-          Arr.sort(
-            Arr.getSomes(
-              Arr.map(
-                Arr.filter(options.rows(), (row) =>
+        Array.take(
+          Array.sort(
+            Array.getSomes(
+              Array.map(
+                Array.filter(options.rows(), (row) =>
                   evaluate(request.scope, row, { now: options.now }),
                 ),
                 (row) => Option.map(options.score(row, request.query), (score) => ({ row, score })),
@@ -3120,8 +3139,8 @@ export const scopeCheckedBranch = <E, R>(
   ...branch,
   search: (request) =>
     Effect.flatMap(branch.search(request), (hits) => {
-      const byId = HashMap.fromIterable(Arr.map(options.rows(), (row) => [row.id, row] as const));
-      const leak = Arr.findFirst(
+      const byId = HashMap.fromIterable(Array.map(options.rows(), (row) => [row.id, row] as const));
+      const leak = Array.findFirst(
         hits,
         (hit) =>
           !Option.exists(HashMap.get(byId, hit.id), (row) =>
@@ -3165,7 +3184,7 @@ export const makeInMemoryEmbeddingStore = (): InMemoryEmbeddingStore => {
   let vectors = HashMap.empty<DocumentHash, ReadonlyArray<number>>();
   let models = HashMap.empty<DocumentHash, EmbeddingModel>();
   const dequeue = (hashes: ReadonlyArray<DocumentHash>) => {
-    queue = Arr.filter(queue, (hash) => !Arr.contains(hashes, hash));
+    queue = Array.filter(queue, (hash) => !Array.contains(hashes, hash));
   };
   const store = (hash: DocumentHash, vector: ReadonlyArray<number>, model: EmbeddingModel) => {
     vectors = HashMap.set(vectors, hash, vector);
@@ -3174,26 +3193,26 @@ export const makeInMemoryEmbeddingStore = (): InMemoryEmbeddingStore => {
   return {
     enqueue: (hash) =>
       Effect.sync(() => {
-        if (!Arr.contains(queue, hash) && !HashMap.has(vectors, hash)) queue = [...queue, hash];
+        if (!Array.contains(queue, hash) && !HashMap.has(vectors, hash)) queue = [...queue, hash];
       }),
     pending: (limit, model) =>
       Effect.sync(() => {
-        const stale = Arr.sort(
-          Arr.map(
-            Arr.filter(
-              Arr.fromIterable(models),
-              ([hash, made]) => !sameEmbeddingModel(made, model) && !Arr.contains(queue, hash),
+        const stale = Array.sort(
+          Array.map(
+            Array.filter(
+              Array.fromIterable(models),
+              ([hash, made]) => !sameEmbeddingModel(made, model) && !Array.contains(queue, hash),
             ),
             ([hash]) => hash,
           ),
           byCodePoint,
         );
-        return Arr.take([...queue, ...stale], Math.max(0, limit));
+        return Array.take([...queue, ...stale], Math.max(0, limit));
       }),
     write: (written, model) =>
       Effect.sync(() => {
-        Arr.forEach(written, ({ hash, vector }) => store(hash, vector, model));
-        dequeue(Arr.map(written, ({ hash }) => hash));
+        Array.forEach(written, ({ hash, vector }) => store(hash, vector, model));
+        dequeue(Array.map(written, ({ hash }) => hash));
       }),
     discard: (hashes) => Effect.sync(() => dequeue(hashes)),
     queued: () => queue,
@@ -3233,17 +3252,17 @@ export const makeInMemoryImageEmbeddingStore = (options: {
   ) =>
     Effect.sync(() => {
       const referenced = options.images();
-      Arr.forEach(entries, ([hash, vector]) => {
-        if (Arr.contains(referenced, hash)) stored = HashMap.set(stored, hash, { model, vector });
+      Array.forEach(entries, ([hash, vector]) => {
+        if (Array.contains(referenced, hash)) stored = HashMap.set(stored, hash, { model, vector });
       });
     });
   return {
     pending: (limit, model) =>
       Effect.sync(() =>
-        Arr.take(
-          Arr.sort(
-            Arr.filter(
-              Arr.dedupe(options.images()),
+        Array.take(
+          Array.sort(
+            Array.filter(
+              Array.dedupe(options.images()),
               (hash) =>
                 !Option.exists(HashMap.get(stored, hash), (entry) =>
                   sameEmbeddingModel(entry.model, model),
@@ -3256,12 +3275,12 @@ export const makeInMemoryImageEmbeddingStore = (options: {
       ),
     write: (vectors, model) =>
       put(
-        Arr.map(vectors, ({ hash, vector }) => [hash, Option.some(vector)] as const),
+        Array.map(vectors, ({ hash, vector }) => [hash, Option.some(vector)] as const),
         model,
       ),
     discard: (hashes, model) =>
       put(
-        Arr.map(hashes, (hash) => [hash, Option.none()] as const),
+        Array.map(hashes, (hash) => [hash, Option.none()] as const),
         model,
       ),
     erase: (hashes) =>
@@ -3272,16 +3291,19 @@ export const makeInMemoryImageEmbeddingStore = (options: {
   };
 };
 
-const dot = (a: ReadonlyArray<number>, b: ReadonlyArray<number>) =>
-  Arr.reduce(
-    Arr.zipWith(a, b, (x, y) => x * y),
+const dot = (left: ReadonlyArray<number>, right: ReadonlyArray<number>) =>
+  Array.reduce(
+    Array.zipWith(left, right, (xValue, yValue) => xValue * yValue),
     0,
     (sum, product) => sum + product,
   );
 
 /** Two vectors' cosine similarity, or none when either has no direction. */
-const cosineSimilarity = (a: ReadonlyArray<number>, b: ReadonlyArray<number>) =>
-  Option.liftPredicate(dot(a, b) / Math.sqrt(dot(a, a) * dot(b, b)), Number.isFinite);
+const cosineSimilarity = (left: ReadonlyArray<number>, right: ReadonlyArray<number>) =>
+  Option.liftPredicate(
+    dot(left, right) / Math.sqrt(dot(left, left) * dot(right, right)),
+    Number.isFinite,
+  );
 
 /**
  * An in-memory {@link ImageRanking} over `rows`, each naming its image in
@@ -3301,7 +3323,7 @@ export const makeInMemoryImageRanking = (options: {
       rows: options.rows,
       now: options.now,
       score: (row) =>
-        Option.liftPredicate(row["contentHash"], P.isString).pipe(
+        Option.liftPredicate(row["contentHash"], Predicate.isString).pipe(
           Option.flatMap((hash) => HashMap.get(options.store.stored(), hash)),
           Option.filter((entry) => sameEmbeddingModel(entry.model, model)),
           Option.flatMap((entry) => entry.vector),
@@ -3354,7 +3376,7 @@ export const makeInMemoryBudgetCounter = (): InMemoryBudgetCounter => {
   return {
     take: (request) =>
       Effect.sync(() => {
-        const used = Arr.filter(
+        const used = Array.filter(
           spends,
           (spend) =>
             sameBudgetKey(spend, request) && spend.now.getTime() >= request.since.getTime(),
@@ -3393,7 +3415,7 @@ export const makeInMemoryWriteCountStore = (): InMemoryWriteCountStore => {
     countSince: (query) =>
       Effect.sync(
         () =>
-          Arr.filter(
+          Array.filter(
             writes,
             (write) => sameBudgetKey(write, query) && write.at.getTime() >= query.since.getTime(),
           ).length,
@@ -3435,44 +3457,44 @@ export const makeInMemoryReactionStore = (): InMemoryReactionStore => {
   return {
     upsert: (row) =>
       Effect.sync(() => {
-        const before = Arr.findFirst(rows, same(row.nodeId, row.accountId));
-        rows = [...Arr.filter(rows, (held) => !same(row.nodeId, row.accountId)(held)), row];
+        const before = Array.findFirst(rows, same(row.nodeId, row.accountId));
+        rows = [...Array.filter(rows, (held) => !same(row.nodeId, row.accountId)(held)), row];
         return Option.map(before, (held) => held.kind);
       }),
     delete: (nodeId, accountId) =>
       Effect.sync(() => {
         const before = rows.length;
-        rows = Arr.filter(rows, (held) => !same(nodeId, accountId)(held));
+        rows = Array.filter(rows, (held) => !same(nodeId, accountId)(held));
         return rows.length < before;
       }),
     tally: (nodeIds) =>
       Effect.sync(() =>
-        Arr.reduce(
-          Arr.filter(rows, (row) => Arr.contains(nodeIds, row.nodeId)),
+        Array.reduce(
+          Array.filter(rows, (row) => Array.contains(nodeIds, row.nodeId)),
           HashMap.empty<string, { readonly [kind: string]: number }>(),
           (acc, row) => {
             const counts = Option.getOrElse(HashMap.get(acc, row.nodeId), () => ({}));
             return HashMap.set(acc, row.nodeId, {
               ...counts,
-              [row.kind]: Option.getOrElse(R.get(counts, row.kind), () => 0) + 1,
+              [row.kind]: Option.getOrElse(Record.get(counts, row.kind), () => 0) + 1,
             });
           },
         ),
       ),
     byAccount: ({ accountId, limit, offset }) =>
       Effect.sync(() =>
-        Arr.sort(
-          Arr.filter(rows, (row) => row.accountId === accountId),
+        Array.sort(
+          Array.filter(rows, (row) => row.accountId === accountId),
           newestFirst,
         ).slice(offset, offset + limit),
       ),
     eraseAccount: (accountId, limit) =>
       Effect.sync(() => {
-        const erased = Arr.take(
-          Arr.filter(rows, (row) => row.accountId === accountId),
+        const erased = Array.take(
+          Array.filter(rows, (row) => row.accountId === accountId),
           limit,
         );
-        rows = Arr.filter(rows, (row) => !erased.includes(row));
+        rows = Array.filter(rows, (row) => !erased.includes(row));
         return erased.length;
       }),
     rows: () => rows,
@@ -3506,10 +3528,10 @@ export const makeInMemoryShareLinkStore = (): InMemoryShareLinkStore => {
     Order.mapInput(byCodePoint, (link: ShareLink) => link.id),
   );
   const find = (which: (row: (typeof stored)[number]) => boolean) =>
-    Effect.sync(() => Option.map(Arr.findFirst(stored, which), ({ link }) => link));
+    Effect.sync(() => Option.map(Array.findFirst(stored, which), ({ link }) => link));
   const keep = (which: (link: ShareLink) => boolean): number => {
     const before = stored.length;
-    stored = Arr.filter(stored, ({ link }) => which(link));
+    stored = Array.filter(stored, ({ link }) => which(link));
     return before - stored.length;
   };
   return {
@@ -3521,29 +3543,29 @@ export const makeInMemoryShareLinkStore = (): InMemoryShareLinkStore => {
     byId: (id) => find(({ link }) => link.id === id),
     list: ({ by, limit, offset }) =>
       Effect.sync(() => {
-        const found = Arr.filter(
-          Arr.map(stored, ({ link }) => link),
+        const found = Array.filter(
+          Array.map(stored, ({ link }) => link),
           (link) =>
             "sharerId" in by
               ? link.sharerId === by.sharerId
               : link.targetType === by.targetType && link.targetId === by.targetId,
         );
-        return pageOf(Arr.sort(found, newestFirst), { limit, offset });
+        return pageOf(Array.sort(found, newestFirst), { limit, offset });
       }),
     setExpiry: (id, expiresAt) =>
       Effect.sync(() => {
-        stored = Arr.map(stored, (row) =>
+        stored = Array.map(stored, (row) =>
           row.link.id === id ? { ...row, link: { ...row.link, expiresAt } } : row,
         );
       }),
     delete: (id) => Effect.sync(() => keep((link) => link.id !== id) > 0),
     eraseAccount: (accountId, limit) =>
       Effect.sync(() => {
-        const erased = Arr.take(
-          Arr.filter(stored, ({ link }) => link.sharerId === accountId),
+        const erased = Array.take(
+          Array.filter(stored, ({ link }) => link.sharerId === accountId),
           limit,
         );
-        stored = Arr.filter(stored, (row) => !erased.includes(row));
+        stored = Array.filter(stored, (row) => !erased.includes(row));
         return erased.length;
       }),
     stored: () => stored,
@@ -3569,7 +3591,7 @@ export interface InMemoryTagStore extends TagStore<never, never> {
 }
 
 const tagsByKey = (tags: ReadonlyArray<Tag>): ReadonlyArray<Tag> =>
-  Arr.sort(
+  Array.sort(
     tags,
     Order.mapInput(byCodePoint, (tag: Tag) => tag.key),
   );
@@ -3586,10 +3608,10 @@ export const makeInMemoryTagStore = (): InMemoryTagStore => {
   let tags: ReadonlyArray<Tag> = [];
   let aliases = HashMap.empty<string, string>();
   let taggings: ReadonlyArray<{ readonly nodeId: string; readonly tagId: string }> = [];
-  const find = (id: string) => Arr.findFirst(tags, (tag) => tag.id === id);
+  const find = (id: string) => Array.findFirst(tags, (tag) => tag.id === id);
   const resolve = (key: string): Option.Option<Tag> =>
     Option.orElse(
-      Arr.findFirst(tags, (tag) => tag.key === key),
+      Array.findFirst(tags, (tag) => tag.key === key),
       () => Option.flatMap(HashMap.get(aliases, key), find),
     );
   const create = ({ key, name }: Pick<Tag, "key" | "name">): Tag => {
@@ -3599,14 +3621,14 @@ export const makeInMemoryTagStore = (): InMemoryTagStore => {
     return tag;
   };
   const drop = (id: string) => {
-    tags = Arr.filter(tags, (tag) => tag.id !== id);
-    taggings = Arr.filter(taggings, (tagging) => tagging.tagId !== id);
+    tags = Array.filter(tags, (tag) => tag.id !== id);
+    taggings = Array.filter(taggings, (tagging) => tagging.tagId !== id);
     aliases = HashMap.filter(aliases, (tagId) => tagId !== id);
   };
   const joined = () =>
-    Arr.flatMap(tagsByKey(tags), (tag) =>
-      Arr.map(
-        Arr.filter(taggings, ({ tagId }) => tagId === tag.id),
+    Array.flatMap(tagsByKey(tags), (tag) =>
+      Array.map(
+        Array.filter(taggings, ({ tagId }) => tagId === tag.id),
         ({ nodeId }) => ({ nodeId, tag }),
       ),
     );
@@ -3615,23 +3637,23 @@ export const makeInMemoryTagStore = (): InMemoryTagStore => {
     byId: (id) => Effect.sync(() => find(id)),
     ensure: (names) =>
       Effect.sync(() =>
-        Arr.map(names, (name) => Option.getOrElse(resolve(name.key), () => create(name))),
+        Array.map(names, (name) => Option.getOrElse(resolve(name.key), () => create(name))),
       ),
     replace: (nodeId, tagIds) =>
       Effect.sync(() => {
         taggings = [
-          ...Arr.filter(taggings, (tagging) => tagging.nodeId !== nodeId),
-          ...Arr.map(
-            Arr.filter(Arr.dedupe(tagIds), (id) => Option.isSome(find(id))),
+          ...Array.filter(taggings, (tagging) => tagging.nodeId !== nodeId),
+          ...Array.map(
+            Array.filter(Array.dedupe(tagIds), (id) => Option.isSome(find(id))),
             (tagId) => ({ nodeId, tagId }),
           ),
         ];
       }),
     ofNodes: (nodeIds) =>
-      Effect.sync(() => Arr.filter(joined(), ({ nodeId }) => Arr.contains(nodeIds, nodeId))),
+      Effect.sync(() => Array.filter(joined(), ({ nodeId }) => Array.contains(nodeIds, nodeId))),
     list: ({ prefix, limit, offset }) =>
       Effect.sync(() =>
-        tagsByKey(Arr.filter(tags, (tag) => tag.key.startsWith(prefix))).slice(
+        tagsByKey(Array.filter(tags, (tag) => tag.key.startsWith(prefix))).slice(
           offset,
           offset + limit,
         ),
@@ -3641,7 +3663,7 @@ export const makeInMemoryTagStore = (): InMemoryTagStore => {
         const held = find(next.id);
         if (Option.isNone(held)) return "missing" as const;
         if (Option.exists(resolve(next.key), (tag) => tag.id !== next.id)) return "taken" as const;
-        tags = Arr.map(tags, (tag) => (tag.id === next.id ? next : tag));
+        tags = Array.map(tags, (tag) => (tag.id === next.id ? next : tag));
         aliases = HashMap.remove(HashMap.set(aliases, held.value.key, next.id), next.key);
         return "renamed" as const;
       }),
@@ -3649,13 +3671,13 @@ export const makeInMemoryTagStore = (): InMemoryTagStore => {
       Effect.sync(() => {
         const source = find(from);
         if (from === into || Option.isNone(source) || Option.isNone(find(into))) return false;
-        const carrying = Arr.filter(taggings, ({ tagId }) => tagId === into);
-        const moved = Arr.filter(
+        const carrying = Array.filter(taggings, ({ tagId }) => tagId === into);
+        const moved = Array.filter(
           taggings,
           ({ nodeId, tagId }) =>
-            tagId === from && !Arr.some(carrying, (tagging) => tagging.nodeId === nodeId),
+            tagId === from && !Array.some(carrying, (tagging) => tagging.nodeId === nodeId),
         );
-        taggings = [...taggings, ...Arr.map(moved, ({ nodeId }) => ({ nodeId, tagId: into }))];
+        taggings = [...taggings, ...Array.map(moved, ({ nodeId }) => ({ nodeId, tagId: into }))];
         aliases = HashMap.map(aliases, (tagId) => (tagId === from ? into : tagId));
         drop(from);
         aliases = HashMap.set(aliases, source.value.key, into);
@@ -3690,20 +3712,20 @@ export const makeInMemoryTagBranch = (options: {
     Effect.sync(() => {
       const { now, relations = {} } = options;
       const shown = HashSet.fromIterable(
-        Arr.map(
-          Arr.filter(options.rows(headFor), (row) => evaluate(scope, row, { now, relations })),
+        Array.map(
+          Array.filter(options.rows(headFor), (row) => evaluate(scope, row, { now, relations })),
           (row) => row.id,
         ),
       );
-      const counted = Arr.filter(
+      const counted = Array.filter(
         options.tags.taggings(),
         ({ nodeId, tag }) =>
           HashSet.has(shown, nodeId) &&
           tag.key.startsWith(prefix) &&
           Option.getOrElse(tagId, () => tag.id) === tag.id,
       );
-      return Arr.map(R.values(Arr.groupBy(counted, ({ tag }) => tag.id)), (group) => ({
-        tag: Arr.headNonEmpty(group).tag,
+      return Array.map(Record.values(Array.groupBy(counted, ({ tag }) => tag.id)), (group) => ({
+        tag: Array.headNonEmpty(group).tag,
         count: group.length,
       }));
     }),
@@ -3780,8 +3802,8 @@ export const makeInMemoryCollectionStore = (): InMemoryCollectionStore => {
   return {
     entries: (parentId, limit) =>
       Effect.sync(() =>
-        Arr.take(
-          Arr.sort(Option.getOrElse(HashMap.get(byParent, parentId), Arr.empty), entryOrder),
+        Array.take(
+          Array.sort(Option.getOrElse(HashMap.get(byParent, parentId), Array.empty), entryOrder),
           Math.max(0, limit),
         ),
       ),
@@ -3824,8 +3846,8 @@ export const makeInMemorySocialStore = (): InMemorySocialStore => {
   let rows: ReadonlyArray<Relationship> = [];
   const toIds = (from: string, kinds: ReadonlyArray<string>) =>
     memberValues(
-      Arr.map(
-        Arr.filter(rows, (row) => row.from === from && kinds.includes(row.kind)),
+      Array.map(
+        Array.filter(rows, (row) => row.from === from && kinds.includes(row.kind)),
         (row) => row.to,
       ),
     );
@@ -3856,12 +3878,12 @@ export const makeInMemorySocialStore = (): InMemorySocialStore => {
         }
         if (rows.some(relationshipIs(kind, from, to))) {
           if (kind === "follow") {
-            rows = Arr.filter(rows, (row) => !relationshipIs("follow_request", from, to)(row));
+            rows = Array.filter(rows, (row) => !relationshipIs("follow_request", from, to)(row));
           }
           return "present" as const;
         }
         rows = [
-          ...Arr.filter(
+          ...Array.filter(
             rows,
             (row) => !(kind === "follow" && relationshipIs("follow_request", from, to)(row)),
           ),
@@ -3881,7 +3903,7 @@ export const makeInMemorySocialStore = (): InMemorySocialStore => {
         if (!rows.some(relationshipIs("follow_request", from, to))) return "missing" as const;
         const present = rows.some(relationshipIs("follow", from, to));
         rows = [
-          ...Arr.filter(rows, (row) => !relationshipIs("follow_request", from, to)(row)),
+          ...Array.filter(rows, (row) => !relationshipIs("follow_request", from, to)(row)),
           ...(present ? [] : [relationship]),
         ];
         return present ? ("present" as const) : ("approved" as const);
@@ -3891,7 +3913,7 @@ export const makeInMemorySocialStore = (): InMemorySocialStore => {
         const { from, to } = relationship;
         const written = !rows.some(relationshipIs("block", from, to));
         rows = [
-          ...Arr.filter(
+          ...Array.filter(
             rows,
             (row) =>
               !["follow", "follow_request"].some(
@@ -3906,7 +3928,7 @@ export const makeInMemorySocialStore = (): InMemorySocialStore => {
     remove: (kind, from, to) =>
       Effect.sync(() => {
         const before = rows.length;
-        rows = Arr.filter(rows, (row) => !relationshipIs(kind, from, to)(row));
+        rows = Array.filter(rows, (row) => !relationshipIs(kind, from, to)(row));
         return rows.length < before;
       }),
     has: (kind, from, to) => Effect.sync(() => rows.some(relationshipIs(kind, from, to))),
@@ -3918,9 +3940,9 @@ export const makeInMemorySocialStore = (): InMemorySocialStore => {
       ),
     list: ({ kind, side, accountId, limit, offset, total }) =>
       Effect.sync(() => {
-        const related = Arr.sort(
-          Arr.map(
-            Arr.filter(rows, (row) => row.kind === kind && row[side] === accountId),
+        const related = Array.sort(
+          Array.map(
+            Array.filter(rows, (row) => row.kind === kind && row[side] === accountId),
             (row) => ({ accountId: side === "from" ? row.to : row.from, at: row.at }),
           ),
           newestFirst,
@@ -3933,11 +3955,11 @@ export const makeInMemorySocialStore = (): InMemorySocialStore => {
     silencedBy: (viewer) => toIds(viewer, ["mute", "block"]),
     eraseAccount: (accountId, limit) =>
       Effect.sync(() => {
-        const erased = Arr.take(
-          Arr.filter(rows, (row) => row.from === accountId || row.to === accountId),
+        const erased = Array.take(
+          Array.filter(rows, (row) => row.from === accountId || row.to === accountId),
           limit,
         );
-        rows = Arr.filter(rows, (row) => !erased.includes(row));
+        rows = Array.filter(rows, (row) => !erased.includes(row));
         return erased.length;
       }),
     rows: () => rows,
@@ -4002,8 +4024,8 @@ export const makeInMemoryMembershipStore = (): InMemoryMembershipStore => {
   ) =>
     Effect.sync(() => {
       const before = rows.length + pending.length;
-      rows = Arr.filter(rows, (row) => !dropActive(row));
-      pending = Arr.filter(pending, (row) => !dropPending(row));
+      rows = Array.filter(rows, (row) => !dropActive(row));
+      pending = Array.filter(pending, (row) => !dropPending(row));
       return before - rows.length - pending.length;
     });
   const takenKey = (groupId: string, accountId: string) =>
@@ -4013,7 +4035,7 @@ export const makeInMemoryMembershipStore = (): InMemoryMembershipStore => {
       Effect.sync(() => {
         if (rows.some(matches(membership.groupId, membership.accountId))) return false;
         // A direct add supersedes a pending invitation at the same key.
-        pending = Arr.filter(
+        pending = Array.filter(
           pending,
           (row) => !matches(membership.groupId, membership.accountId)(row),
         );
@@ -4023,20 +4045,22 @@ export const makeInMemoryMembershipStore = (): InMemoryMembershipStore => {
     setRole: (groupId, accountId, role) =>
       Effect.sync(() => {
         const changed = rows.some((row) => matches(groupId, accountId)(row) && row.role !== role);
-        rows = Arr.map(rows, (row) => (matches(groupId, accountId)(row) ? { ...row, role } : row));
+        rows = Array.map(rows, (row) =>
+          matches(groupId, accountId)(row) ? { ...row, role } : row,
+        );
         return changed;
       }),
     remove: (groupId, accountId) =>
       Effect.map(removeWhere(matches(groupId, accountId)), (count) => count > 0),
     roleOf: (groupId, accountId) =>
       Effect.sync(() =>
-        Option.map(Arr.findFirst(rows, matches(groupId, accountId)), (row) => row.role),
+        Option.map(Array.findFirst(rows, matches(groupId, accountId)), (row) => row.role),
       ),
     list: ({ groupId, limit, offset, total }) =>
       Effect.sync(() => {
-        const members = Arr.map(
-          Arr.sort(
-            Arr.filter(rows, (row) => row.groupId === groupId),
+        const members = Array.map(
+          Array.sort(
+            Array.filter(rows, (row) => row.groupId === groupId),
             oldestFirstBy((row: Membership) => row.accountId),
           ),
           ({ accountId, role, at }) => ({ accountId, role, at }),
@@ -4051,8 +4075,8 @@ export const makeInMemoryMembershipStore = (): InMemoryMembershipStore => {
     isMember: (accountId, groupId) => Effect.sync(() => rows.some(matches(groupId, accountId))),
     groupsOf: (accountId) =>
       memberValues(
-        Arr.map(
-          Arr.filter(rows, (row) => row.accountId === accountId),
+        Array.map(
+          Array.filter(rows, (row) => row.accountId === accountId),
           (row) => row.groupId,
         ),
       ),
@@ -4060,16 +4084,19 @@ export const makeInMemoryMembershipStore = (): InMemoryMembershipStore => {
       Effect.sync(() => {
         // One `limit` across both statuses: the active rows first, then the
         // pending invitations to or from the account.
-        const active = Arr.take(
-          Arr.filter(rows, (row) => row.accountId === accountId),
+        const active = Array.take(
+          Array.filter(rows, (row) => row.accountId === accountId),
           limit,
         );
-        const invitations = Arr.take(
-          Arr.filter(pending, (row) => row.accountId === accountId || row.invitedBy === accountId),
+        const invitations = Array.take(
+          Array.filter(
+            pending,
+            (row) => row.accountId === accountId || row.invitedBy === accountId,
+          ),
           Math.max(0, limit - active.length),
         );
-        rows = Arr.filter(rows, (row) => !active.includes(row));
-        pending = Arr.filter(pending, (row) => !invitations.includes(row));
+        rows = Array.filter(rows, (row) => !active.includes(row));
+        pending = Array.filter(pending, (row) => !invitations.includes(row));
         return active.length + invitations.length;
       }),
     invite: (invitation) =>
@@ -4079,13 +4106,13 @@ export const makeInMemoryMembershipStore = (): InMemoryMembershipStore => {
         return true;
       }),
     invitationOf: (groupId, accountId) =>
-      Effect.sync(() => Arr.findFirst(pending, matches(groupId, accountId))),
+      Effect.sync(() => Array.findFirst(pending, matches(groupId, accountId))),
     accept: (groupId, accountId, at) =>
       Effect.sync(() =>
-        Option.match(Arr.findFirst(pending, matches(groupId, accountId)), {
+        Option.match(Array.findFirst(pending, matches(groupId, accountId)), {
           onNone: () => false,
           onSome: (invitation) => {
-            pending = Arr.filter(pending, (row) => !matches(groupId, accountId)(row));
+            pending = Array.filter(pending, (row) => !matches(groupId, accountId)(row));
             rows = [...rows, { groupId, accountId, role: invitation.role, at }];
             return true;
           },
@@ -4098,8 +4125,8 @@ export const makeInMemoryMembershipStore = (): InMemoryMembershipStore => {
       ),
     invitations: (query) =>
       Effect.sync(() => {
-        const selected = Arr.sort(
-          Arr.filter(pending, (row) =>
+        const selected = Array.sort(
+          Array.filter(pending, (row) =>
             query.by === "group"
               ? row.groupId === query.groupId
               : row.accountId === query.accountId,
@@ -4164,16 +4191,16 @@ export const makeInMemoryGroupOwners = (
     ownerOf: (groupId) => Effect.sync(() => HashMap.get(groups, groupId)),
     reassignOwner: (accountId, to, limit) =>
       Effect.sync(() => {
-        const owned = Arr.take(
-          Arr.sort(
-            Arr.filterMap(HashMap.toEntries(groups), ([groupId, ownerId]) =>
+        const owned = Array.take(
+          Array.sort(
+            Array.filterMap(HashMap.toEntries(groups), ([groupId, ownerId]) =>
               ownerId === accountId ? Result.succeed(groupId) : Result.failVoid,
             ),
             byCodePoint,
           ),
           limit,
         );
-        groups = Arr.reduce(owned, groups, (map, groupId) => HashMap.set(map, groupId, to));
+        groups = Array.reduce(owned, groups, (map, groupId) => HashMap.set(map, groupId, to));
         return owned.length;
       }),
     owners: () => groups,
@@ -4226,7 +4253,7 @@ export const makeInMemoryOutbox = <Kind extends string>(): InMemoryOutbox<Kind> 
     enqueue: (drafts, at) =>
       Effect.sync(() => {
         events.push(
-          ...Arr.map(drafts, (draft, index) => ({
+          ...Array.map(drafts, (draft, index) => ({
             ...draft,
             id: `n-${String(events.length + index + 1).padStart(6, "0")}`,
             at,
@@ -4235,9 +4262,9 @@ export const makeInMemoryOutbox = <Kind extends string>(): InMemoryOutbox<Kind> 
       }),
     pending: (limit) =>
       Effect.sync(() =>
-        Arr.take(
-          Arr.sort(
-            Arr.filter(events, (event) => !HashSet.has(processed, event.id)),
+        Array.take(
+          Array.sort(
+            Array.filter(events, (event) => !HashSet.has(processed, event.id)),
             oldestFirst,
           ),
           limit,
@@ -4280,7 +4307,7 @@ export const makeInMemoryInbox = <Kind extends string>(): InboxStore<Kind, never
     ),
   );
   const mine = (recipientId: string, unreadOnly: boolean) =>
-    Arr.filter(
+    Array.filter(
       entries,
       (entry) =>
         entry.event.recipientId === recipientId && (!unreadOnly || Option.isNone(entry.readAt)),
@@ -4294,16 +4321,16 @@ export const makeInMemoryInbox = <Kind extends string>(): InboxStore<Kind, never
       }),
     list: ({ recipientId, unreadOnly, limit, offset }) =>
       Effect.sync(() => {
-        const rows = Arr.sort(mine(recipientId, unreadOnly), newestFirst);
+        const rows = Array.sort(mine(recipientId, unreadOnly), newestFirst);
         return { rows: rows.slice(offset, offset + limit), total: rows.length };
       }),
     markRead: (recipientId, ids, at) =>
       Effect.sync(() => {
         const wanted = HashSet.fromIterable(ids);
-        const unread = Arr.filter(mine(recipientId, true), (entry) =>
+        const unread = Array.filter(mine(recipientId, true), (entry) =>
           HashSet.has(wanted, entry.event.id),
         );
-        Arr.forEach(unread, (entry) => {
+        Array.forEach(unread, (entry) => {
           entries[entries.indexOf(entry)] = { ...entry, readAt: Option.some(at) };
         });
         return unread.length;
@@ -4368,18 +4395,18 @@ export const makeInMemoryDelivery = <Kind extends string>(): InMemoryDelivery<Ki
 /** A JSON value's members, when it is an object (not an array). */
 const jsonMembers = (value: Schema.Json): Option.Option<{ readonly [key: string]: Schema.Json }> =>
   value === null ||
-  P.isBoolean(value) ||
-  P.isNumber(value) ||
-  P.isString(value) ||
-  Arr.isArray<Schema.Json>(value)
+  Predicate.isBoolean(value) ||
+  Predicate.isNumber(value) ||
+  Predicate.isString(value) ||
+  Array.isArray<Schema.Json>(value)
     ? Option.none()
     : Option.some(value);
 
 /** The `attrs.id` string of a mention node's members, if any. */
 const mentionId = (members: { readonly [key: string]: Schema.Json }): ReadonlyArray<string> =>
   Option.toArray(
-    Option.flatMap(Option.flatMap(R.get(members, "attrs"), jsonMembers), (attrs) =>
-      Option.filter(R.get(attrs, "id"), P.isString),
+    Option.flatMap(Option.flatMap(Record.get(members, "attrs"), jsonMembers), (attrs) =>
+      Option.filter(Record.get(attrs, "id"), Predicate.isString),
     ),
   );
 
@@ -4411,14 +4438,14 @@ const mentionId = (members: { readonly [key: string]: Schema.Json }): ReadonlyAr
  * @since 0.2.0
  */
 export const jsonMentionExtractor: MentionExtractor<Schema.Json> = (document) =>
-  Arr.isArray<Schema.Json>(document)
-    ? Arr.flatMap(document, jsonMentionExtractor)
+  Array.isArray<Schema.Json>(document)
+    ? Array.flatMap(document, jsonMentionExtractor)
     : Option.match(jsonMembers(document), {
         onNone: () => [],
         onSome: (members) =>
-          Arr.appendAll(
+          Array.appendAll(
             members["type"] === "mention" ? mentionId(members) : [],
-            Arr.flatMap(R.values(members), jsonMentionExtractor),
+            Array.flatMap(Record.values(members), jsonMentionExtractor),
           ),
       });
 
@@ -4428,14 +4455,14 @@ const mergeReferences = (
   into: DocumentReferences,
   refs: DocumentReferences,
 ): DocumentReferences => ({
-  accounts: Arr.appendAll(into.accounts, refs.accounts),
-  nodes: Arr.appendAll(into.nodes, refs.nodes),
+  accounts: Array.appendAll(into.accounts, refs.accounts),
+  nodes: Array.appendAll(into.nodes, refs.nodes),
 });
 
 /** The references of a JSON tree, walked once: mention atoms' string `attrs.id` to `accounts`, `node-ref` atoms' to `nodes`, each in document order at any depth. */
 const jsonReferences = (document: Schema.Json): DocumentReferences =>
-  Arr.isArray<Schema.Json>(document)
-    ? Arr.reduce(document, emptyReferences, (acc, child) =>
+  Array.isArray<Schema.Json>(document)
+    ? Array.reduce(document, emptyReferences, (acc, child) =>
         mergeReferences(acc, jsonReferences(child)),
       )
     : Option.match(jsonMembers(document), {
@@ -4447,7 +4474,7 @@ const jsonReferences = (document: Schema.Json): DocumentReferences =>
               : members["type"] === "node-ref"
                 ? { accounts: [], nodes: mentionId(members) }
                 : emptyReferences;
-          return Arr.reduce(R.values(members), self, (acc, value) =>
+          return Array.reduce(Record.values(members), self, (acc, value) =>
             mergeReferences(acc, jsonReferences(value)),
           );
         },
@@ -4515,10 +4542,10 @@ export const makeInMemoryExternalIdStore = (): InMemoryExternalIdStore => {
     lookup: (authority, externalIds) =>
       Effect.sync(() =>
         HashMap.fromIterable(
-          Arr.flatMap(externalIds, (externalId) =>
+          Array.flatMap(externalIds, (externalId) =>
             Option.toArray(
               Option.map(
-                Arr.findFirst(links, named(authority, externalId)),
+                Array.findFirst(links, named(authority, externalId)),
                 (link) => [externalId, link] as const,
               ),
             ),
@@ -4527,7 +4554,7 @@ export const makeInMemoryExternalIdStore = (): InMemoryExternalIdStore => {
       ),
     link: (authority, externalId, nodeId) =>
       Effect.sync(() => {
-        const byId = Arr.findFirst(links, named(authority, externalId));
+        const byId = Array.findFirst(links, named(authority, externalId));
         if (Option.isSome(byId)) return byId.value.nodeId === nodeId ? "present" : "taken";
         if (links.some((link) => link.authority === authority && link.nodeId === nodeId)) {
           return "taken";
@@ -4537,7 +4564,7 @@ export const makeInMemoryExternalIdStore = (): InMemoryExternalIdStore => {
       }),
     recordBaseline: (authority, externalId, baseline) =>
       Effect.sync(() => {
-        links = Arr.map(links, (link) =>
+        links = Array.map(links, (link) =>
           named(authority, externalId)(link) ? { ...link, baseline: Option.some(baseline) } : link,
         );
       }),
@@ -4585,11 +4612,14 @@ export const makeInMemoryContributionStore = (): InMemoryContributionStore => {
       }),
     forNode: (nodeId, upTo) =>
       Effect.sync(() => {
-        const held = Arr.filter(contributions, (c) => c.nodeId === nodeId && c.version <= upTo);
-        const ids = HashSet.fromIterable(Arr.map(held, (c) => c.id));
+        const held = Array.filter(
+          contributions,
+          (contribution) => contribution.nodeId === nodeId && contribution.version <= upTo,
+        );
+        const ids = HashSet.fromIterable(Array.map(held, (current) => current.id));
         return {
           contributions: held,
-          reviews: Arr.filter(reviews, (r) => HashSet.has(ids, r.contributionId)),
+          reviews: Array.filter(reviews, (review) => HashSet.has(ids, review.contributionId)),
         };
       }),
     contributions: () => contributions,

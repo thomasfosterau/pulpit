@@ -19,7 +19,7 @@ import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import * as Column from "@thomasfosterau/effect-orm-pg/Column";
 import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
 import type { WorkingCopy, WorkingCopyStore } from "@thomasfosterau/pulpit/WorkingCopy";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -77,7 +77,9 @@ export const makeWorkingCopyTable = (options: {
       baseVersion: Column.bigint().named("base_version"),
       savedAt: timestamptz().named("saved_at"),
     },
-    (t) => [Constraint.primaryKey({ name: `${name}_pkey`, columns: [t.nodeId, t.userId] })],
+    (target) => [
+      Constraint.primaryKey({ name: `${name}_pkey`, columns: [target.nodeId, target.userId] }),
+    ],
   );
   return storeTable(table, Index.make(`${name}_user`, table, [table.userId]));
 };
@@ -194,7 +196,8 @@ export const makeWorkingCopyStore = <I>(config: {
               .where(keyOf(key))
               .limit(1);
             const decoded = yield* Effect.orDie(decodeStored(rows));
-            return Option.map(Arr.head(decoded), toCopy);
+
+            return Option.map(Array.head(decoded), toCopy);
           }),
     discard: (key) =>
       !isNodeId(key.id)

@@ -5,10 +5,10 @@
  * @internal
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { sha256Hex } from "@thomasfosterau/pulpit/Blobs";
 import type { AccessPolicy } from "@thomasfosterau/pulpit/Viewer";
@@ -74,14 +74,14 @@ export const contextOf = <R>(config: WordPressConfig<R>): Context<R> => {
     apiLink: linkValue(`${root}/`, "https://api.w.org/"),
     bound: (type) => Option.fromNullishOr(config.types[type]),
     taxonomiesOf: (type) =>
-      Arr.getSomes(
+      Array.getSomes(
         TAXONOMIES.map(([, taxonomy]) =>
           Option.filter(
             Option.map(
               Option.fromNullishOr(config.taxonomies?.[taxonomy]),
               (binding) => [taxonomy, binding] as const,
             ),
-            ([, binding]) => Arr.contains(binding.postTypes, type),
+            ([, binding]) => Array.contains(binding.postTypes, type),
           ),
         ),
       ),
@@ -102,7 +102,7 @@ export const decodeOne = <R>(
   missing: () => WpRestError,
 ) =>
   Effect.flatMap(internal(wireIds.decode([rawId])), (decoded) =>
-    Effect.fromOption(Option.flatten(Arr.head(decoded))).pipe(Effect.mapError(missing)),
+    Effect.fromOption(Option.flatten(Array.head(decoded))).pipe(Effect.mapError(missing)),
   );
 
 /** The row the read gate lets through, or `missing` exactly as for an unknown id. */
@@ -119,11 +119,14 @@ export const decodeLists = Effect.fnUntraced(function* <R>(
   wireIds: WireIds<WireId, unknown, unknown, R>,
   lists: ReadonlyArray<ReadonlyArray<string>>,
 ) {
-  const flat = Arr.flatten(lists);
-  const decodedIds = Arr.isReadonlyArrayNonEmpty(flat) ? yield* internal(wireIds.decode(flat)) : [];
-  const starts = Arr.scan(lists, 0, (at, list) => at + list.length);
+  const flat = Array.flatten(lists);
+  const decodedIds = Array.isReadonlyArrayNonEmpty(flat)
+    ? yield* internal(wireIds.decode(flat))
+    : [];
+
+  const starts = Array.scan(lists, 0, (at, list) => at + list.length);
   return lists.map((list, index) =>
-    Arr.getSomes(decodedIds.slice(starts[index] ?? 0, (starts[index] ?? 0) + list.length)),
+    Array.getSomes(decodedIds.slice(starts[index] ?? 0, (starts[index] ?? 0) + list.length)),
   );
 });
 
@@ -147,7 +150,7 @@ export const cacheControl = (
 ];
 
 export const nodeTags = (type: string, ids: ReadonlyArray<string>): ReadonlyArray<string> =>
-  Arr.map(ids, (id) => `node:${type}:${id}`);
+  Array.map(ids, (id) => `node:${type}:${id}`);
 
 export const boundNodeTags = (
   binding: Option.Option<{ readonly type: string }>,
@@ -163,8 +166,8 @@ export const cacheTags = <R>(
   isPublic: boolean,
   tags: ReadonlyArray<string>,
 ): ReadonlyArray<readonly [string, string]> =>
-  isPublic && api.config.caching?.cacheTags === true && Arr.isReadonlyArrayNonEmpty(tags)
-    ? [["cache-tag", Arr.dedupe(tags).join(", ")]]
+  isPublic && api.config.caching?.cacheTags === true && Array.isReadonlyArrayNonEmpty(tags)
+    ? [["cache-tag", Array.dedupe(tags).join(", ")]]
     : [];
 
 /** A JSON body as the text an `ETag` hashes: its wire form. */
@@ -188,7 +191,7 @@ export const tagged =
             ? yield* Effect.orDie(
                 encodeBody([
                   text,
-                  R.filter(
+                  Record.filter(
                     response.headers,
                     (_, name) =>
                       name === "x-wp-total" || name === "x-wp-totalpages" || name === "link",
@@ -197,6 +200,7 @@ export const tagged =
               )
             : text;
           const etag = weakEtag(yield* sha256Hex(new TextEncoder().encode(representation)));
+
           const matched =
             request.ifNoneMatch !== undefined && matchesIfNoneMatch(request.ifNoneMatch, etag);
           return matched
@@ -204,7 +208,7 @@ export const tagged =
                 status: 304,
                 headers: {
                   etag,
-                  ...R.filter(
+                  ...Record.filter(
                     response.headers,
                     (_, name) => name === "cache-control" || name === "cache-tag",
                   ),
@@ -250,12 +254,12 @@ export const respond = <R>(
   body: Schema.Json,
   headers: ReadonlyArray<readonly [string, string]> = [],
 ): WordPressResponse => {
-  const links = Arr.filter(headers, ([name]) => name === "link").map(([, value]) => value);
+  const links = Array.filter(headers, ([name]) => name === "link").map(([, value]) => value);
   return {
     status,
-    headers: R.fromEntries([
+    headers: Record.fromEntries([
       ["content-type", "application/json; charset=UTF-8"],
-      ...Arr.filter(headers, ([name]) => name !== "link"),
+      ...Array.filter(headers, ([name]) => name !== "link"),
       ["link", [api.apiLink, ...links].join(", ")],
     ]),
     body: Option.some(body),

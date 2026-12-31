@@ -17,13 +17,13 @@ import {
 } from "@thomasfosterau/pulpit/testing";
 import type { LocalePatch, LocaleStates } from "@thomasfosterau/pulpit/VersionChain";
 import { sql } from "@thomasfosterau/effect-orm/Expr";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { beforeAll, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makePublications } from "../../src/Publication.ts";
@@ -51,7 +51,8 @@ const memoryLeaves = makeInMemoryLeafStore(memoryChain, {
 });
 const memory = makeInMemoryPublication({ chain: memoryChain, leaves: memoryLeaves });
 
-const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const id = (count: number) =>
+  `00000000-0000-4000-8000-${globalThis.String(count).padStart(12, "0")}`;
 const instant = (iso: string) => DateTime.toDate(DateTime.makeUnsafe(iso));
 const PAST = instant("2020-01-01T00:00:00.000Z");
 const FUTURE = instant("2100-01-01T00:00:00.000Z");
@@ -97,23 +98,23 @@ beforeAll(() =>
     yield* run(
       Effect.forEach(
         notes,
-        ([n, owner, versions, fact]) =>
+        ([count, owner, versions, fact]) =>
           Effect.gen(function* () {
             const [first, ...rest] = versions;
             const create = {
-              id: Option.some(id(n)),
-              state: { title: `note ${String(n)}`, body: null, summary: null },
+              id: Option.some(id(count)),
+              state: { title: `note ${globalThis.String(count)}`, body: null, summary: null },
               locales: first,
               actorId: Option.some(owner),
             };
             yield* chains.notes.create(create);
             yield* memoryChain.create(create);
-            yield* gated.leaves.stampOwner(id(n), owner);
-            yield* memoryLeaves.stampOwner(id(n), owner);
+            yield* gated.leaves.stampOwner(id(count), owner);
+            yield* memoryLeaves.stampOwner(id(count), owner);
             yield* Effect.forEach(
               rest,
               (locales) => {
-                const update = { id: id(n), patch: {}, locales, actorId: Option.some(owner) };
+                const update = { id: id(count), patch: {}, locales, actorId: Option.some(owner) };
                 return Effect.andThen(chains.notes.update(update), memoryChain.update(update));
               },
               { concurrency: 1 },
@@ -122,7 +123,7 @@ beforeAll(() =>
               Option.toArray(fact),
               ([version, at]) => {
                 const recorded = {
-                  id: id(n),
+                  id: id(count),
                   version: Option.some(version),
                   at,
                   actorId: Option.some(owner),
@@ -151,12 +152,12 @@ const agreed = (row: LeafRow) => ({
 });
 
 const byIdThenLocale = Order.combine(
-  Order.mapInput(Str.Order, (row: ReturnType<typeof agreed>) => row.id),
-  Order.mapInput(Str.Order, (row: ReturnType<typeof agreed>) => row.locale ?? ""),
+  Order.mapInput(String.Order, (row: ReturnType<typeof agreed>) => row.id),
+  Order.mapInput(String.Order, (row: ReturnType<typeof agreed>) => row.locale ?? ""),
 );
 /** Rows compared as a set when no key orders them (the two tie a node's locale rows differently). */
 const rowsOf = (page: { readonly rows: ReadonlyArray<LeafRow> }, ordered: boolean) =>
-  ordered ? Arr.map(page.rows, agreed) : Arr.sort(Arr.map(page.rows, agreed), byIdThenLocale);
+  ordered ? Array.map(page.rows, agreed) : Array.sort(Array.map(page.rows, agreed), byIdThenLocale);
 
 const heads: ReadonlyArray<readonly [string, ListFilter]> = [
   ["a reader (no heads)", never],
@@ -173,7 +174,7 @@ const chosen = (headFor: ListFilter) =>
       offset: 0,
       locales: ["fr", "en"],
     }),
-    (page) => Arr.map(page.rows, (row) => [row.id, row["locale"], row["heading"]]),
+    (page) => Array.map(page.rows, (row) => [row.id, row["locale"], row["heading"]]),
   );
 
 describe("the localised live view agrees with the in-memory one", () => {
@@ -183,15 +184,15 @@ describe("the localised live view agrees with the in-memory one", () => {
     ["a translated column", eq("heading", "Four!"), []],
     ["ordered by the translated column", always, [{ column: "heading", direction: "asc" }]],
   ];
-  const listCases = Arr.flatMap(heads, ([who, headFor]) =>
-    Arr.map(lists, ([what, where, orderBy]) => [who, what, headFor, where, orderBy] as const),
+  const listCases = Array.flatMap(heads, ([who, headFor]) =>
+    Array.map(lists, ([what, where, orderBy]) => [who, what, headFor, where, orderBy] as const),
   );
   it.live.each(listCases)("list, %s: %s", ([_who, _what, headFor, where, orderBy]) =>
     Effect.gen(function* () {
       const query = { headFor, where, orderBy, limit: 100, offset: 0 };
       const fromSql = yield* run(gated.live.list(query));
       const fromMemory = yield* memory.live.list(query);
-      const ordered = Arr.isReadonlyArrayNonEmpty(orderBy);
+      const ordered = Array.isReadonlyArrayNonEmpty(orderBy);
       expect({ total: fromSql.total, rows: rowsOf(fromSql, ordered) }).toEqual({
         total: fromMemory.total,
         rows: rowsOf(fromMemory, ordered),
@@ -206,17 +207,17 @@ describe("the localised live view agrees with the in-memory one", () => {
     ["an exact tag only", ["en-AU"]],
     ["none", []],
   ];
-  const localisedCases = Arr.flatMap(heads, ([who, headFor]) =>
-    Arr.map(preferences, ([what, locales]) => [who, what, headFor, locales] as const),
+  const localisedCases = Array.flatMap(heads, ([who, headFor]) =>
+    Array.map(preferences, ([what, locales]) => [who, what, headFor, locales] as const),
   );
   it.live.each(localisedCases)("listLocalised, %s: %s", ([_who, _what, headFor, locales]) =>
     Effect.gen(function* () {
       const query = { headFor, where: always, orderBy: [], limit: 100, offset: 0, locales };
       const fromSql = yield* run(gated.live.listLocalised(query));
       const fromMemory = yield* memory.live.listLocalised(query);
-      expect({ total: fromSql.total, rows: Arr.map(fromSql.rows, agreed) }).toEqual({
+      expect({ total: fromSql.total, rows: Array.map(fromSql.rows, agreed) }).toEqual({
         total: fromMemory.total,
-        rows: Arr.map(fromMemory.rows, agreed),
+        rows: Array.map(fromMemory.rows, agreed),
       });
     }),
   );
@@ -235,11 +236,11 @@ describe("the localised live view agrees with the in-memory one", () => {
       const fromSql = yield* run(gated.live.listLocalised(query));
       const fromMemory = yield* memory.live.listLocalised(query);
       expect({
-        rows: Arr.map(fromSql.rows, agreed),
+        rows: Array.map(fromSql.rows, agreed),
         total: fromSql.total,
         more: fromSql.more,
       }).toEqual({
-        rows: Arr.map(fromMemory.rows, agreed),
+        rows: Array.map(fromMemory.rows, agreed),
         total: fromMemory.total,
         more: fromMemory.more,
       });
@@ -276,9 +277,9 @@ describe("the localised live view agrees with the in-memory one", () => {
     Effect.gen(function* () {
       const shown = yield* run(gated.live.getMany([id(1), id(2), id(3), id(5)]));
       expect(
-        Arr.sort(
-          Arr.map(shown, (row) => row.id),
-          Str.Order,
+        Array.sort(
+          Array.map(shown, (row) => row.id),
+          String.Order,
         ),
       ).toEqual([id(1), id(3)]);
     }),
@@ -329,7 +330,7 @@ describe("the localised gated store agrees with the in-memory one", () => {
       const query = { where: always, orderBy: [], limit: 100, offset: 0, locales: ["fr", "en"] };
       const fromSql = yield* run(gated.leaves.listLocalised(query));
       const fromMemory = yield* memory.leaves.listLocalised(query);
-      expect(Arr.map(fromSql.rows, agreed)).toEqual(Arr.map(fromMemory.rows, agreed));
+      expect(Array.map(fromSql.rows, agreed)).toEqual(Array.map(fromMemory.rows, agreed));
     }),
   );
 });

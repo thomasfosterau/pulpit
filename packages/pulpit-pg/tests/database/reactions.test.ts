@@ -10,13 +10,13 @@
 import type { ReactionRow } from "@thomasfosterau/pulpit/Reactions";
 import { makeInMemoryReactionStore } from "@thomasfosterau/pulpit/testing";
 import { inArray } from "@thomasfosterau/effect-orm/Expr";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { beforeEach, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeReactionStore } from "../../src/Reactions.ts";
@@ -30,10 +30,13 @@ const chains = makeVersionChains({ tree, tables, client: Db });
 const store = makeReactionStore({ table: reactions, client: Db });
 let memory = makeInMemoryReactionStore();
 
-const node = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const [n1 = "", n2 = "", n3 = "", n4 = ""] = Arr.map([1, 2, 3, 4], node);
+const node = (count: number) =>
+  `00000000-0000-4000-8000-${globalThis.String(count).padStart(12, "0")}`;
+const [n1 = "", n2 = "", n3 = "", n4 = ""] = Array.map([1, 2, 3, 4], node);
 const at = (minute: number) =>
-  DateTime.toDate(DateTime.makeUnsafe(`2026-11-01T12:${String(minute).padStart(2, "0")}:00.000Z`));
+  DateTime.toDate(
+    DateTime.makeUnsafe(`2026-11-01T12:${globalThis.String(minute).padStart(2, "0")}:00.000Z`),
+  );
 
 beforeEach(() =>
   run(
@@ -44,10 +47,10 @@ beforeEach(() =>
       yield* db.insert(accounts).values([{ id: "ana" }, { id: "ben" }, { id: "cy" }]);
       yield* Effect.forEach(
         [1, 2, 3, 4],
-        (n) =>
+        (count) =>
           chains.links.create({
-            id: Option.some(node(n)),
-            state: { title: `link ${String(n)}`, href: null },
+            id: Option.some(node(count)),
+            state: { title: `link ${globalThis.String(count)}`, href: null },
             actorId: Option.none(),
           }),
         { concurrency: 1 },
@@ -64,8 +67,8 @@ const both = <A, E>(fromSql: Effect.Effect<A, E, Db>, fromMemory: Effect.Effect<
 const upsertBoth = (row: ReactionRow) => both(store.upsert(row), memory.upsert(row));
 
 const byKey = Order.combine(
-  Order.mapInput(Str.Order, (row: ReactionRow) => row.nodeId),
-  Order.mapInput(Str.Order, (row: ReactionRow) => row.accountId),
+  Order.mapInput(String.Order, (row: ReactionRow) => row.nodeId),
+  Order.mapInput(String.Order, (row: ReactionRow) => row.accountId),
 );
 const stored = () =>
   run(
@@ -82,9 +85,9 @@ const stored = () =>
     }),
   );
 const tallies = (map: HashMap.HashMap<string, { readonly [kind: string]: number }>) =>
-  Arr.sort(
+  Array.sort(
     HashMap.toEntries(map),
-    Order.mapInput(Str.Order, ([id]: readonly [string, unknown]) => id),
+    Order.mapInput(String.Order, ([id]: readonly [string, unknown]) => id),
   );
 
 const calls: ReadonlyArray<ReactionRow> = [
@@ -101,11 +104,11 @@ describe("ReactionStore over PostgreSQL agrees with the in-memory store", () => 
   it.live("upsert answers none for a first reaction and the replaced kind after", () =>
     Effect.gen(function* () {
       const answers = yield* seedReactions();
-      expect(Arr.map(answers, (answer) => answer.sql)).toEqual(
-        Arr.map(answers, (answer) => answer.memory),
+      expect(Array.map(answers, (answer) => answer.sql)).toEqual(
+        Array.map(answers, (answer) => answer.memory),
       );
       expect(answers[3]?.sql).toEqual(Option.some("like"));
-      expect(Arr.sort(yield* stored(), byKey)).toEqual(Arr.sort(memory.rows(), byKey));
+      expect(Array.sort(yield* stored(), byKey)).toEqual(Array.sort(memory.rows(), byKey));
     }),
   );
 
@@ -138,9 +141,9 @@ describe("ReactionStore over PostgreSQL agrees with the in-memory store", () => 
         },
         { concurrency: 1 },
       );
-      expect(Arr.map(reads, (read) => read.sql)).toEqual(Arr.map(reads, (read) => read.memory));
+      expect(Array.map(reads, (read) => read.sql)).toEqual(Array.map(reads, (read) => read.memory));
       const all = yield* run(store.byAccount({ accountId: "ana", limit: 10, offset: 0 }));
-      expect(Arr.map(all, (row) => row.nodeId)).toEqual([n1, n3, n2]);
+      expect(Array.map(all, (row) => row.nodeId)).toEqual([n1, n3, n2]);
     }),
   );
 
@@ -173,7 +176,7 @@ describe("ReactionStore over PostgreSQL agrees with the in-memory store", () => 
         sql: 0,
         memory: 0,
       });
-      expect(Arr.sort(yield* stored(), byKey)).toEqual(Arr.sort(memory.rows(), byKey));
+      expect(Array.sort(yield* stored(), byKey)).toEqual(Array.sort(memory.rows(), byKey));
     }),
   );
 });
@@ -197,7 +200,7 @@ describe("beyond the in-memory fake", () => {
         yield* run(store.upsert({ nodeId: n1, accountId: "ana", kind: "like", reactedAt: at(9) }));
         yield* run(store.upsert({ nodeId: n2, accountId: "cy", kind: "like", reactedAt: at(10) }));
         yield* run(chains.links.purge(n1));
-        expect(Arr.map(yield* stored(), (row) => row.nodeId)).not.toContain(n1);
+        expect(Array.map(yield* stored(), (row) => row.nodeId)).not.toContain(n1);
         yield* run(
           Effect.gen(function* () {
             const db = yield* Db;

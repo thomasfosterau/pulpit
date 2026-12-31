@@ -5,11 +5,11 @@
  * @internal
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashMap from "effect/HashMap";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import type { WireId } from "../Ids.ts";
 import type {
@@ -57,14 +57,14 @@ const wireOf = (related: Related, id: Option.Option<string>): WireId =>
 const termIdsOf = (related: Related, taxonomy: Taxonomy, itemId: string) =>
   Option.getOrElse(
     Option.flatMap(
-      Arr.findFirst(related.terms, ([held]) => held === taxonomy),
+      Array.findFirst(related.terms, ([held]) => held === taxonomy),
       ([, byItem]) => HashMap.get(byItem, itemId),
     ),
     () => [],
   );
 
 const termWires = (related: Related, taxonomy: Taxonomy, itemId: string) =>
-  Arr.getSomes(termIdsOf(related, taxonomy, itemId).map((id) => HashMap.get(related.wire, id)));
+  Array.getSomes(termIdsOf(related, taxonomy, itemId).map((id) => HashMap.get(related.wire, id)));
 
 const rendered = (related: Related, id: string, field: string): string =>
   Option.getOrElse(HashMap.get(related.rendered, renderKey(id, field)), () => "");
@@ -88,7 +88,7 @@ const termLinks = <R>(
   wireId: WireId,
 ): ReadonlyArray<LinkEntry> => {
   const taxonomies = api.taxonomiesOf(type);
-  return Arr.isReadonlyArrayNonEmpty(taxonomies)
+  return Array.isReadonlyArrayNonEmpty(taxonomies)
     ? [
         [
           "wp:term",
@@ -165,7 +165,7 @@ const linksOf = <R>(
     ...termLinks(api, type, wireId),
     ["curies", [{ name: "wp", href: "https://api.w.org/{rel}", templated: true }]],
   ];
-  return R.fromEntries(entries);
+  return Record.fromEntries(entries);
 };
 
 /** One item on the wire, in `view` or `embed` context. */
@@ -203,7 +203,7 @@ export const itemBody = <R>(
   const media = Option.fromNullishOr(fields.media);
   const _links = linksOf(api, type, item, related);
   /** The term fields of a page or attachment a taxonomy is bound to (a post always has both). */
-  const termFields = R.fromEntries(
+  const termFields = Record.fromEntries(
     related.terms.map(([taxonomy]) => [
       taxonomyBase(taxonomy),
       termWires(related, taxonomy, fields.id),
@@ -314,12 +314,12 @@ export const itemBody = <R>(
       caption,
       ...Option.match(media, { onNone: () => ({}), onSome: mediaFields }),
       post: parent === 0 ? null : parent,
-      source_url: Option.match(media, { onNone: () => "", onSome: (m) => m.sourceUrl }),
+      source_url: Option.match(media, { onNone: () => "", onSome: (match) => match.sourceUrl }),
       filename: Option.getOrElse(
-        Option.flatMap(media, (m) => Arr.last(m.sourceUrl.split("/"))),
+        Option.flatMap(media, (match) => Array.last(match.sourceUrl.split("/"))),
         () => "",
       ),
-      filesize: Option.getOrNull(Option.flatMap(media, (m) => m.fileSize)),
+      filesize: Option.getOrNull(Option.flatMap(media, (match) => match.fileSize)),
       ...termFields,
       _links,
     })),
@@ -367,8 +367,14 @@ export const termBody = <R>(
   const { fields } = term;
   const base = taxonomyBase(taxonomy);
   const binding = Option.fromNullishOr(api.config.taxonomies?.[taxonomy]);
-  const link = Option.match(binding, { onNone: () => "", onSome: (b) => b.link(fields) });
-  const postTypes = Option.match(binding, { onNone: () => [], onSome: (b) => b.postTypes });
+  const link = Option.match(binding, {
+    onNone: () => "",
+    onSome: (boundTaxonomy) => boundTaxonomy.link(fields),
+  });
+  const postTypes = Option.match(binding, {
+    onNone: () => [],
+    onSome: (boundTaxonomy) => boundTaxonomy.postTypes,
+  });
   const entries: ReadonlyArray<LinkEntry> = [
     ["self", [{ href: api.restUrl(`/wp/v2/${base}/${wireId}`), targetHints: { allow: ["GET"] } }]],
     ["collection", [{ href: api.restUrl(`/wp/v2/${base}`) }]],
@@ -378,7 +384,7 @@ export const termBody = <R>(
       : []),
     [
       "wp:post_type",
-      Arr.filter(postTypes, (type) => Option.isSome(api.bound(type))).map((type) => ({
+      Array.filter(postTypes, (type) => Option.isSome(api.bound(type))).map((type) => ({
         href: withQuery(
           api.restUrl(`/wp/v2/${baseOf(type)}`),
           [[base, String(wireId)]],
@@ -388,7 +394,7 @@ export const termBody = <R>(
     ],
     ["curies", [{ name: "wp", href: "https://api.w.org/{rel}", templated: true }]],
   ];
-  const _links = R.fromEntries(entries);
+  const _links = Record.fromEntries(entries);
   if (context === "embed") {
     return { id: wireId, link, name: fields.name, slug: fields.slug, taxonomy, _links };
   }
@@ -453,12 +459,12 @@ const embeddedOf = <R>(
           ),
         )
       : []),
-    ...(embed("wp:term") && Arr.isReadonlyArrayNonEmpty(related.terms)
+    ...(embed("wp:term") && Array.isReadonlyArrayNonEmpty(related.terms)
       ? [
           [
             "wp:term",
             related.terms.map(([taxonomy]) =>
-              Arr.getSomes(
+              Array.getSomes(
                 termIdsOf(related, taxonomy, fields.id).map((id) =>
                   Option.map(
                     Option.all([HashMap.get(related.termItems, id), HashMap.get(related.wire, id)]),
@@ -471,7 +477,7 @@ const embeddedOf = <R>(
         ]
       : []),
   ];
-  return Arr.isReadonlyArrayNonEmpty(members) ? [["_embedded", R.fromEntries(members)]] : [];
+  return Array.isReadonlyArrayNonEmpty(members) ? [["_embedded", Record.fromEntries(members)]] : [];
 };
 
 /** The item with its `_embedded`, filtered to the `_fields` asked for. */
@@ -484,8 +490,8 @@ export const itemResponse = <R>(
   query: Query,
 ): Schema.Json =>
   fieldsFilterOf(query)(
-    R.fromEntries([
-      ...R.toEntries(itemBody(api, type, item, related, context)),
+    Record.fromEntries([
+      ...Record.toEntries(itemBody(api, type, item, related, context)),
       ...embeddedOf(api, type, item, related, embedsOf(query)),
     ]),
   );

@@ -48,7 +48,7 @@
 
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { always, and, eq, MAX_PAGE_LIMIT, or, type ListFilter, type Page } from "./Filter.ts";
 import type { ModerationDeclaration } from "./Moderation.ts";
@@ -125,7 +125,7 @@ export const canViewModerated = (
     viewer,
     (account) =>
       policy.canModerate(account) ||
-      (P.isString(row[columns.authorColumn]) && row[columns.authorColumn] === account.id),
+      (Predicate.isString(row[columns.authorColumn]) && row[columns.authorColumn] === account.id),
   );
 
 /**
@@ -266,7 +266,7 @@ export interface CommentOps<Resource, E, R> {
 /** A row's stored depth: `0` for a top-level comment; a value that is no number reads as past every limit. */
 const depthOf = (row: LeafRow): number => {
   const depth = row["depth"];
-  return P.isNumber(depth) ? depth : Number.POSITIVE_INFINITY;
+  return Predicate.isNumber(depth) ? depth : Number.POSITIVE_INFINITY;
 };
 
 /**
@@ -307,7 +307,7 @@ export const defineComments = <Resource, E, R>(
     }
     const targetType = row.value["targetType"];
     const targetId = row.value["targetId"];
-    if (!P.isString(targetType) || !P.isString(targetId)) {
+    if (!Predicate.isString(targetType) || !Predicate.isString(targetId)) {
       return yield* new NodeNotFound({ type, id });
     }
     // A comment on a target the viewer can't read is missing to them.
@@ -315,6 +315,7 @@ export const defineComments = <Resource, E, R>(
       targetReadable(targetType, targetId),
       () => new NodeNotFound({ type, id }),
     );
+
     return { resource, row: row.value };
   });
 

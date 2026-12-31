@@ -19,14 +19,14 @@ import {
   type RelationshipKey,
 } from "@thomasfosterau/pulpit/Social";
 import { makeInMemorySocialStore } from "@thomasfosterau/pulpit/testing";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Order from "effect/Order";
 import * as SqlError from "effect/sql/SqlError";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { beforeEach, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeSocialStore } from "../../src/Social.ts";
@@ -41,7 +41,9 @@ const store = makeSocialStore({ table: relationships, client: Db });
 let memory = makeInMemorySocialStore();
 
 const at = (minute: number) =>
-  DateTime.toDate(DateTime.makeUnsafe(`2026-11-01T12:${String(minute).padStart(2, "0")}:00.000Z`));
+  DateTime.toDate(
+    DateTime.makeUnsafe(`2026-11-01T12:${globalThis.String(minute).padStart(2, "0")}:00.000Z`),
+  );
 const rel = <Kind extends Relationship["kind"]>(
   kind: Kind,
   from: string,
@@ -62,7 +64,7 @@ beforeEach(() =>
       const db = yield* Db;
       yield* db
         .insert(accounts)
-        .values(Arr.map(["ana", "ben", "cy", "dee", "eve", "fay", "gus"], (id) => ({ id })));
+        .values(Array.map(["ana", "ben", "cy", "dee", "eve", "fay", "gus"], (id) => ({ id })));
     }),
   ),
 );
@@ -82,10 +84,10 @@ const sequence = <A, E = StoreError>(
 
 const byKey = Order.combine(
   Order.combine(
-    Order.mapInput(Str.Order, (row: Relationship) => row.kind),
-    Order.mapInput(Str.Order, (row: Relationship) => row.from),
+    Order.mapInput(String.Order, (row: Relationship) => row.kind),
+    Order.mapInput(String.Order, (row: Relationship) => row.from),
   ),
-  Order.mapInput(Str.Order, (row: Relationship) => row.to),
+  Order.mapInput(String.Order, (row: Relationship) => row.to),
 );
 const stored = () =>
   run(
@@ -111,11 +113,12 @@ const ids = (set: MemberSet) =>
         .from(accounts)
         .where(renderWhere(isIn("id", set), { id: accounts.id }, store.relations))
         .orderBy(accounts.id);
-      return Arr.map(rows, (row) => row.id);
+
+      return Array.map(rows, (row) => row.id);
     }),
   );
 const sorted = (set: MemberSet) =>
-  Arr.filter(["ana", "ben", "cy", "dee", "eve", "fay", "gus"], (id) =>
+  Array.filter(["ana", "ben", "cy", "dee", "eve", "fay", "gus"], (id) =>
     evaluate(isIn("id", set), { id }, { now: at(0) }),
   );
 
@@ -130,12 +133,14 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
         rel("follow", "ana", "cy", 4),
       ];
       const follows = yield* sequence(
-        Arr.map([...writes, rel("follow", "ana", "ben", 9)], (row) => ({
+        Array.map([...writes, rel("follow", "ana", "ben", 9)], (row) => ({
           sql: store.addFollow(row),
           memory: memory.addFollow(row),
         })),
       );
-      expect(Arr.map(follows, (a) => a.sql)).toEqual(Arr.map(follows, (a) => a.memory));
+      expect(Array.map(follows, (follow) => follow.sql)).toEqual(
+        Array.map(follows, (follow) => follow.memory),
+      );
       expect(follows.at(-1)?.sql).toBe("present");
 
       const block = rel("block", "ben", "ana", 5);
@@ -143,8 +148,8 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
         { sql: store.addBlock(block), memory: memory.addBlock(block) },
         { sql: store.addBlock(block), memory: memory.addBlock(block) },
       ]);
-      expect(Arr.map(blocks, (a) => a.sql)).toEqual([true, false]);
-      expect(Arr.map(blocks, (a) => a.memory)).toEqual([true, false]);
+      expect(Array.map(blocks, (value) => value.sql)).toEqual([true, false]);
+      expect(Array.map(blocks, (value) => value.memory)).toEqual([true, false]);
 
       const after = yield* sequence([
         {
@@ -156,8 +161,8 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
           memory: memory.addFollow(rel("follow", "ben", "ana", 6)),
         },
       ]);
-      expect(Arr.map(after, (a) => a.sql)).toEqual(["blocked", "blocked"]);
-      expect(Arr.map(after, (a) => a.memory)).toEqual(["blocked", "blocked"]);
+      expect(Array.map(after, (value) => value.sql)).toEqual(["blocked", "blocked"]);
+      expect(Array.map(after, (value) => value.memory)).toEqual(["blocked", "blocked"]);
 
       const mutes = yield* sequence([
         {
@@ -169,9 +174,9 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
           memory: memory.add(rel("mute", "ana", "eve", 8)),
         },
       ]);
-      expect(Arr.map(mutes, (a) => a.sql)).toEqual([true, false]);
-      expect(Arr.map(mutes, (a) => a.memory)).toEqual([true, false]);
-      expect(Arr.sort(yield* stored(), byKey)).toEqual(Arr.sort(memory.rows(), byKey));
+      expect(Array.map(mutes, (mute) => mute.sql)).toEqual([true, false]);
+      expect(Array.map(mutes, (mute) => mute.memory)).toEqual([true, false]);
+      expect(Array.sort(yield* stored(), byKey)).toEqual(Array.sort(memory.rows(), byKey));
     }),
   );
 
@@ -194,8 +199,10 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
         { sql: store.isFollowing("cy", "ana"), memory: memory.isFollowing("cy", "ana") },
         { sql: store.isFollowing("eve", "ana"), memory: memory.isFollowing("eve", "ana") },
       ]);
-      expect(Arr.map(answers, (a) => a.sql)).toEqual(Arr.map(answers, (a) => a.memory));
-      expect(Arr.map(answers, (a) => a.sql)).toEqual([true, false, true, true, false]);
+      expect(Array.map(answers, (answer) => answer.sql)).toEqual(
+        Array.map(answers, (answer) => answer.memory),
+      );
+      expect(Array.map(answers, (answer) => answer.sql)).toEqual([true, false, true, true, false]);
       const removed = yield* sequence([
         {
           sql: store.remove("follow", "ana", "cy"),
@@ -206,8 +213,8 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
           memory: memory.remove("follow", "ana", "cy"),
         },
       ]);
-      expect(Arr.map(removed, (a) => a.sql)).toEqual([true, false]);
-      expect(Arr.map(removed, (a) => a.memory)).toEqual([true, false]);
+      expect(Array.map(removed, (value) => value.sql)).toEqual([true, false]);
+      expect(Array.map(removed, (value) => value.memory)).toEqual([true, false]);
     }),
   );
 
@@ -231,11 +238,11 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
         [],
       ];
       const answers = yield* sequence(
-        Arr.map(batches, (keys) => ({ sql: hasAny(store, keys), memory: memory.anyOf(keys) })),
+        Array.map(batches, (keys) => ({ sql: hasAny(store, keys), memory: memory.anyOf(keys) })),
       );
-      expect(Arr.map(answers, (answer) => answer.sql)).toEqual([true, false, false]);
-      expect(Arr.map(answers, (answer) => answer.sql)).toEqual(
-        Arr.map(answers, (answer) => answer.memory),
+      expect(Array.map(answers, (answer) => answer.sql)).toEqual([true, false, false]);
+      expect(Array.map(answers, (answer) => answer.sql)).toEqual(
+        Array.map(answers, (answer) => answer.memory),
       );
     }),
   );
@@ -303,9 +310,9 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
         { kind: "follow", side: "to", accountId: "ana", limit: 5, offset: 7, total: false },
       ] as const;
       const pages = yield* sequence(
-        Arr.map(queries, (query) => ({ sql: store.list(query), memory: memory.list(query) })),
+        Array.map(queries, (query) => ({ sql: store.list(query), memory: memory.list(query) })),
       );
-      expect(Arr.map(pages, (p) => p.sql)).toEqual(Arr.map(pages, (p) => p.memory));
+      expect(Array.map(pages, (page) => page.sql)).toEqual(Array.map(pages, (page) => page.memory));
       expect(pages[0]?.sql.rows.map((row) => row.accountId)).toEqual(["cy", "dee"]);
       expect(pages[3]?.sql).toEqual({ rows: [], total: 2 });
       expect(pages[7]?.sql.more).toBe(true);
@@ -360,9 +367,11 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
           { sql: store.eraseAccount("cy", 2), memory: memory.eraseAccount("cy", 2) },
           { sql: store.eraseAccount("cy", 2), memory: memory.eraseAccount("cy", 2) },
         ]);
-        expect(Arr.map(counts, (c) => c.sql)).toEqual(Arr.map(counts, (c) => c.memory));
-        expect(Arr.map(counts, (c) => c.sql)).toEqual([2, 1, 0]);
-        expect(Arr.sort(yield* stored(), byKey)).toEqual(Arr.sort(memory.rows(), byKey));
+        expect(Array.map(counts, (count) => count.sql)).toEqual(
+          Array.map(counts, (count) => count.memory),
+        );
+        expect(Array.map(counts, (count) => count.sql)).toEqual([2, 1, 0]);
+        expect(Array.sort(yield* stored(), byKey)).toEqual(Array.sort(memory.rows(), byKey));
         expect(yield* run(store.eraseAccount("ana", 0))).toBe(0);
       }),
   );
@@ -374,9 +383,9 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
         { sql: store.addFollow(request), memory: memory.addFollow(request) },
         { sql: store.addFollow(request), memory: memory.addFollow(request) },
       ]);
-      expect(Arr.map(pending, (answer) => answer.sql)).toEqual(["added", "present"]);
-      expect(Arr.map(pending, (answer) => answer.sql)).toEqual(
-        Arr.map(pending, (answer) => answer.memory),
+      expect(Array.map(pending, (answer) => answer.sql)).toEqual(["added", "present"]);
+      expect(Array.map(pending, (answer) => answer.sql)).toEqual(
+        Array.map(pending, (answer) => answer.memory),
       );
       const access = yield* both(store.isFollowing("dee", "eve"), memory.isFollowing("dee", "eve"));
       expect(access).toEqual({ sql: false, memory: false });
@@ -446,10 +455,10 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
           memory: memory.has("follow_request", "ana", "dee"),
         },
       ]);
-      expect(Arr.map(approved, (answer) => answer.sql)).toEqual(
-        Arr.map(approved, (answer) => answer.memory),
+      expect(Array.map(approved, (answer) => answer.sql)).toEqual(
+        Array.map(approved, (answer) => answer.memory),
       );
-      expect(Arr.map(approved, (answer) => answer.sql)).toEqual([
+      expect(Array.map(approved, (answer) => answer.sql)).toEqual([
         "approved",
         true,
         false,
@@ -462,7 +471,7 @@ describe("SocialStore over PostgreSQL agrees with the in-memory store", () => {
         "added",
         false,
       ]);
-      expect(Arr.sort(yield* stored(), byKey)).toEqual(Arr.sort(memory.rows(), byKey));
+      expect(Array.sort(yield* stored(), byKey)).toEqual(Array.sort(memory.rows(), byKey));
     }),
   );
 });
@@ -477,6 +486,7 @@ describe("beyond the in-memory fake", () => {
           const written = yield* store.addBlock(rel("block", "fay", "gus", 20));
           const db = yield* Db;
           yield* db.sql`SELECT pg_sleep(0.3)`;
+
           return written;
         }),
       );

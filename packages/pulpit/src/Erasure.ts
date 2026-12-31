@@ -115,10 +115,10 @@
  * @since 0.2.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import type { GroupOwnerStore, MembershipStore } from "./Audience.ts";
 import type { BlobStore } from "./Blobs.ts";
@@ -533,6 +533,7 @@ export const defineAccountErasure = <E, EB, R>(
               concurrency: 1,
               discard: true,
             });
+
             return { changed: ids.length, purged: nothingPurged };
           }),
   });
@@ -564,7 +565,8 @@ export const defineAccountErasure = <E, EB, R>(
         ),
       { concurrency: 1 },
     );
-    return { changed: ids.length, purged: Arr.getSomes(reports) };
+
+    return { changed: ids.length, purged: Array.getSomes(reports) };
   });
 
   /**
@@ -578,15 +580,15 @@ export const defineAccountErasure = <E, EB, R>(
     version: bigint,
   ): Effect.Effect<ChainPatch, E, R> => {
     const columns = family.accountColumns ?? [];
-    if (!Arr.isReadonlyArrayNonEmpty(columns)) return Effect.succeed({});
+    if (!Array.isReadonlyArrayNonEmpty(columns)) return Effect.succeed({});
     const replacement = family.disposition === "reassign" ? tombstoneAccountId : null;
     // The head the store just reported must be readable: a broken chain is a defect.
     return Effect.map(
       Effect.catchIf(family.chain.getVersion(id, version), isVersionNotFound, Effect.die),
       (head) =>
-        R.fromEntries(
-          Arr.map(
-            Arr.filter(columns, (column) => head.state[column] === accountId),
+        Record.fromEntries(
+          Array.map(
+            Array.filter(columns, (column) => head.state[column] === accountId),
             (column) => [column, replacement] as const,
           ),
         ),
@@ -610,6 +612,7 @@ export const defineAccountErasure = <E, EB, R>(
         actorId: redactedAs(family),
         expectedVersion: head.value.version,
       });
+
       return Option.some(write);
     },
     Effect.catchIf(isNodeNotFound, () => Effect.succeedNone),
@@ -637,7 +640,7 @@ export const defineAccountErasure = <E, EB, R>(
                 Effect.forEach(ids, (id) => redactNode(family, accountId, id), {
                   concurrency: 1,
                 }),
-                (written) => ({ found: ids.length, writes: Arr.getSomes(written) }),
+                (written) => ({ found: ids.length, writes: Array.getSomes(written) }),
               ),
           ),
         );
@@ -648,6 +651,7 @@ export const defineAccountErasure = <E, EB, R>(
             discard: true,
           });
         }
+
         return { changed: found, purged: nothingPurged };
       }),
   });
@@ -712,14 +716,14 @@ export const defineAccountErasure = <E, EB, R>(
         counted("memberships", memberships.eraseAccount),
       ),
     ),
-    ...Arr.map(definition.relations ?? [], (relation) =>
+    ...Array.map(definition.relations ?? [], (relation) =>
       counted(relation.name, (accountId, limit) => relation.erase(replaced(accountId, limit))),
     ),
   ];
 
   const steps: ReadonlyArray<Step<ErasureError<E>, R>> = [
-    ...Arr.map(definition.families, ownedStep),
-    ...Arr.map(definition.families, redactStep),
+    ...Array.map(definition.families, ownedStep),
+    ...Array.map(definition.families, redactStep),
     ...storeSteps,
   ];
 
@@ -793,6 +797,7 @@ export const defineAccountErasure = <E, EB, R>(
       (progress, step) =>
         progress.complete ? drain(step, accountId, budget, progress) : Effect.succeed(progress),
     );
+
     const summary: ErasureSummary = {
       accountId,
       complete: done.complete,

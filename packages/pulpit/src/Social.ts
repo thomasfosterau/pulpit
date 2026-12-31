@@ -38,7 +38,7 @@
  * @since 0.1.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
@@ -237,14 +237,14 @@ export const hasAny = <E, R>(
   store: Pick<SocialStore<E, R>, "has" | "anyOf">,
   relationships: ReadonlyArray<RelationshipKey>,
 ): Effect.Effect<boolean, E, R> => {
-  if (Arr.isReadonlyArrayEmpty(relationships)) return Effect.succeed(false);
+  if (Array.isReadonlyArrayEmpty(relationships)) return Effect.succeed(false);
   if (store.anyOf !== undefined) return store.anyOf(relationships);
   return Effect.map(
     Effect.all(
-      Arr.map(relationships, ({ kind, from, to }) => store.has(kind, from, to)),
+      Array.map(relationships, ({ kind, from, to }) => store.has(kind, from, to)),
       { concurrency: 1 },
     ),
-    Arr.some((found) => found),
+    Array.some((found) => found),
   );
 };
 
@@ -499,6 +499,7 @@ export const defineSocial = <E, R>(definition: SocialDefinition<E, R>): SocialOp
     if (accounts === undefined) return true;
     const shown = yield* accounts.visible(Option.some(account), [to]);
     if (!HashSet.has(shown, to)) return yield* new AccountNotVisible({ accountId: to });
+
     return true;
   });
 
@@ -515,21 +516,23 @@ export const defineSocial = <E, R>(definition: SocialDefinition<E, R>): SocialOp
   const retract = (kind: RelationshipKind, operation: string) =>
     Effect.fn(`social.${operation}`)(function* (to: string) {
       const account = yield* signedIn;
+
       return { changed: yield* store.remove(kind, account.id, to) };
     });
 
   const interactionAllowed = Effect.fn("social.interactionAllowed")(function* (
-    a: string,
-    b: string,
+    left: string,
+    right: string,
   ) {
-    if (a === b) return true;
+    if (left === right) return true;
     if (store.anyOf !== undefined) {
       return !(yield* store.anyOf([
-        { kind: "block", from: a, to: b },
-        { kind: "block", from: b, to: a },
+        { kind: "block", from: left, to: right },
+        { kind: "block", from: right, to: left },
       ]));
     }
-    return !(yield* store.has("block", a, b)) && !(yield* store.has("block", b, a));
+
+    return !(yield* store.has("block", left, right)) && !(yield* store.has("block", right, left));
   });
 
   const follow = Effect.fn("social.follow")(function* (to: string) {
@@ -549,6 +552,7 @@ export const defineSocial = <E, R>(definition: SocialDefinition<E, R>): SocialOp
     ) {
       return { changed: false, status: "following" as const };
     }
+
     return {
       changed: outcome === "added",
       status: kind === "follow" ? ("following" as const) : ("pending" as const),
@@ -559,6 +563,7 @@ export const defineSocial = <E, R>(definition: SocialDefinition<E, R>): SocialOp
     const account = yield* signedIn;
     const following = yield* store.remove("follow", account.id, to);
     const requested = yield* store.remove("follow_request", account.id, to);
+
     return { changed: following || requested };
   });
 
@@ -576,11 +581,13 @@ export const defineSocial = <E, R>(definition: SocialDefinition<E, R>): SocialOp
       return yield* new FollowRequestNotFound({ accountId: from });
     }
     if (outcome === "blocked") return yield* new InteractionBlocked({ accountId: from });
+
     return { changed: outcome === "approved" };
   });
 
   const rejectFollow = Effect.fn("social.rejectFollow")(function* (from: string) {
     const account = yield* signedIn;
+
     return { changed: yield* store.remove("follow_request", from, account.id) };
   });
 
@@ -595,6 +602,7 @@ export const defineSocial = <E, R>(definition: SocialDefinition<E, R>): SocialOp
     yield* notSelf("block", account, to);
     // A block ends both follows and requests between the accounts in one atomic step.
     const at = yield* nowDate;
+
     return { changed: yield* store.addBlock({ kind: "block", from: account.id, to, at }) };
   });
 
@@ -617,14 +625,15 @@ export const defineSocial = <E, R>(definition: SocialDefinition<E, R>): SocialOp
         ...pageWindow(request),
         total: false,
       });
-      const shown = Arr.isReadonlyArrayNonEmpty(page.rows)
+      const shown = Array.isReadonlyArrayNonEmpty(page.rows)
         ? yield* accounts.visible(
             viewer,
-            Arr.map(page.rows, (row) => row.accountId),
+            Array.map(page.rows, (row) => row.accountId),
           )
         : HashSet.empty<string>();
+
       return {
-        rows: Arr.filter(page.rows, (row) => HashSet.has(shown, row.accountId)),
+        rows: Array.filter(page.rows, (row) => HashSet.has(shown, row.accountId)),
         total: Option.none(),
       };
     });

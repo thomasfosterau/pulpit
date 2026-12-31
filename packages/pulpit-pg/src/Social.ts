@@ -25,7 +25,7 @@ import type {
   SocialStore,
 } from "@thomasfosterau/pulpit/Social";
 import type { Page } from "@thomasfosterau/pulpit/Filter";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -80,11 +80,14 @@ export const makeRelationshipTable = (options: {
       toId: account("to_id"),
       at: timestamptz().defaultSql("now()"),
     },
-    (t) => [
-      Constraint.primaryKey({ name: `${name}_pkey`, columns: [t.kind, t.fromId, t.toId] }),
+    (target) => [
+      Constraint.primaryKey({
+        name: `${name}_pkey`,
+        columns: [target.kind, target.fromId, target.toId],
+      }),
       Constraint.check(
         `${name}_kind`,
-        sql`${t.kind} IN ('follow', 'follow_request', 'mute', 'block')`,
+        sql`${target.kind} IN ('follow', 'follow_request', 'mute', 'block')`,
       ),
     ],
   );
@@ -195,16 +198,17 @@ export const makeSocialStore = <I>(config: {
       .from(table)
       .where(key(kind, from, to))
       .limit(1);
-    return Arr.isReadonlyArrayNonEmpty(rows);
+
+    return Array.isReadonlyArrayNonEmpty(rows);
   });
   const anyOf = Effect.fnUntraced(function* (relationships: ReadonlyArray<RelationshipKey>) {
-    if (Arr.isReadonlyArrayEmpty(relationships)) return false;
+    if (Array.isReadonlyArrayEmpty(relationships)) return false;
     const db = yield* client;
     const raw = rawOf(db);
     const keys = raw.sql.join(
       ", ",
       false,
-    )(Arr.map(relationships, ({ kind, from, to }) => raw.sql`(${kind}, ${from}, ${to})`));
+    )(Array.map(relationships, ({ kind, from, to }) => raw.sql`(${kind}, ${from}, ${to})`));
     const rows = yield* selectRows(
       raw.sql`SELECT EXISTS (
         SELECT 1 FROM ${raw.table(table)}
@@ -213,8 +217,9 @@ export const makeSocialStore = <I>(config: {
       ) AS "hasRelationship"`,
       Schema.Struct({ hasRelationship: Schema.Boolean }),
     );
+
     return Option.getOrElse(
-      Option.map(Arr.head(rows), (row) => row.hasRelationship),
+      Option.map(Array.head(rows), (row) => row.hasRelationship),
       () => false,
     );
   });
@@ -234,7 +239,8 @@ export const makeSocialStore = <I>(config: {
           })
           .onConflictDoNothing()
           .returning({ kind: table.kind });
-        return Arr.isReadonlyArrayNonEmpty(written);
+
+        return Array.isReadonlyArrayNonEmpty(written);
       }),
     addFollow: (relationship) => {
       const { from, to, kind } = relationship;
@@ -267,7 +273,8 @@ export const makeSocialStore = <I>(config: {
           SELECT (SELECT blocked FROM blocked) AS "wasBlocked", EXISTS (SELECT 1 FROM inserted) AS "wasInserted"`,
           Schema.Struct({ wasBlocked: Schema.Boolean, wasInserted: Schema.Boolean }),
         );
-        return Option.match(Arr.head(outcome), {
+
+        return Option.match(Array.head(outcome), {
           onNone: () => "present" as const,
           onSome: ({ wasBlocked, wasInserted }) =>
             wasBlocked
@@ -317,7 +324,8 @@ export const makeSocialStore = <I>(config: {
             wasInserted: Schema.Boolean,
           }),
         );
-        return Option.match(Arr.head(outcome), {
+
+        return Option.match(Array.head(outcome), {
           onNone: () => "missing" as const,
           onSome: ({ wasBlocked, wasRequested, wasInserted }) =>
             wasBlocked
@@ -348,6 +356,7 @@ export const makeSocialStore = <I>(config: {
           SELECT count(*)::int AS n FROM blocked`,
           Schema.Struct({ n: Schema.Int }),
         );
+
         return (yield* countOf(rows)) > 0;
       });
     },
@@ -359,7 +368,8 @@ export const makeSocialStore = <I>(config: {
             .deleteFrom(table)
             .where(key(kind, from, to))
             .returning({ kind: table.kind });
-          return Arr.isReadonlyArrayNonEmpty(gone);
+
+          return Array.isReadonlyArrayNonEmpty(gone);
         });
       }
       return Effect.gen(function* () {
@@ -369,7 +379,8 @@ export const makeSocialStore = <I>(config: {
             raw.sql`DELETE FROM ${relationships} WHERE ${direct(kind)} RETURNING kind`,
           Schema.Struct({ kind: Schema.String }),
         );
-        return Arr.isReadonlyArrayNonEmpty(gone);
+
+        return Array.isReadonlyArrayNonEmpty(gone);
       });
     },
     has: exists,
@@ -392,7 +403,7 @@ export const makeSocialStore = <I>(config: {
             .offset(skip);
           const page = yield* Effect.orDie(decodeRelated(rows));
           return {
-            rows: Arr.map(page.slice(0, take), ({ accountId: id, at: since }) => ({
+            rows: Array.map(page.slice(0, take), ({ accountId: id, at: since }) => ({
               accountId: id,
               at: since,
             })),
@@ -411,7 +422,7 @@ export const makeSocialStore = <I>(config: {
           .limit(take)
           .offset(skip);
         const page = yield* Effect.orDie(decodeRelatedPage(rows));
-        const exact = yield* Option.match(Arr.head(page), {
+        const exact = yield* Option.match(Array.head(page), {
           onSome: ({ total: counted }) => Effect.succeed(counted),
           onNone: () =>
             Effect.flatMap(
@@ -422,8 +433,9 @@ export const makeSocialStore = <I>(config: {
               countOf,
             ),
         });
+
         return {
-          rows: Arr.map(page, ({ accountId: id, at: since }) => ({ accountId: id, at: since })),
+          rows: Array.map(page, ({ accountId: id, at: since }) => ({ accountId: id, at: since })),
           total: exact,
         } satisfies Page<{ readonly accountId: string; readonly at: Date }>;
       }),
