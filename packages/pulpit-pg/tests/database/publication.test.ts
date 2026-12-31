@@ -16,12 +16,12 @@ import {
   makeInMemoryVersionChain,
 } from "@thomasfosterau/pulpit/testing";
 import type { ChainState } from "@thomasfosterau/pulpit/VersionChain";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { beforeAll, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeLeafStores } from "../../src/LeafStore.ts";
@@ -49,7 +49,8 @@ const memoryLeaves = makeInMemoryLeafStore(memoryChain, {
 });
 const memory = makeInMemoryPublication({ chain: memoryChain, leaves: memoryLeaves });
 
-const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const id = (count: number) =>
+  `00000000-0000-4000-8000-${globalThis.String(count).padStart(12, "0")}`;
 const instant = (iso: string) => DateTime.toDate(DateTime.makeUnsafe(iso));
 const PAST = instant("2020-01-01T00:00:00.000Z");
 const LATER_PAST = instant("2021-01-01T00:00:00.000Z");
@@ -67,45 +68,45 @@ interface Story {
 }
 
 const story = (
-  n: number,
+  count: number,
   owner: string,
   titles: ReadonlyArray<string>,
   facts: Story["facts"],
   deleted = false,
-): Story => ({ n, owner, titles, facts, deleted });
-const v = (version: bigint) => Option.some(version);
+): Story => ({ n: count, owner, titles, facts, deleted });
+const callback = (version: bigint) => Option.some(version);
 const unpublish = Option.none<bigint>();
 
 const stories: ReadonlyArray<Story> = [
-  story(1, "u-1", ["one", "one edited"], [[v(0n), PAST]]),
+  story(1, "u-1", ["one", "one edited"], [[callback(0n), PAST]]),
   story(
     2,
     "u-1",
     ["two", "two edited"],
     [
-      [v(1n), PAST],
+      [callback(1n), PAST],
       [unpublish, LATER_PAST],
     ],
   ),
-  story(3, "u-2", ["three"], [[v(0n), FUTURE]]),
+  story(3, "u-2", ["three"], [[callback(0n), FUTURE]]),
   story(
     4,
     "u-2",
     ["four", "four next"],
     [
-      [v(0n), PAST],
-      [v(1n), FUTURE],
+      [callback(0n), PAST],
+      [callback(1n), FUTURE],
     ],
   ),
   story(5, "u-2", ["five"], []),
-  story(6, "u-3", ["six"], [[v(0n), PAST]], true),
+  story(6, "u-3", ["six"], [[callback(0n), PAST]], true),
   story(
     7,
     "u-3",
     ["seven"],
     [
-      [v(0n), FUTURE],
-      [v(0n), PAST],
+      [callback(0n), FUTURE],
+      [callback(0n), PAST],
     ],
   ),
   story(
@@ -113,7 +114,7 @@ const stories: ReadonlyArray<Story> = [
     "u-3",
     ["eight"],
     [
-      [v(0n), FURTHER],
+      [callback(0n), FURTHER],
       [unpublish, FUTURE],
     ],
   ),
@@ -178,7 +179,7 @@ beforeAll(() =>
   ),
 );
 
-const ids = Arr.map(stories, (node) => id(node.n));
+const ids = Array.map(stories, (node) => id(node.n));
 
 /** The fields a live or gated row carries that the two stores must agree on. */
 const agreed = (row: LeafRow) => ({
@@ -212,25 +213,25 @@ describe("the publication log", () => {
     Effect.gen(function* () {
       const pending = yield* run(gated.facts.scheduled([...ids, ids[0] ?? "", "x"]));
       expect(
-        Arr.map(
-          Arr.sort(
+        Array.map(
+          Array.sort(
             pending,
-            Order.mapInput(Str.Order, (fact: PublicationFact) => fact.id),
+            Order.mapInput(String.Order, (fact: PublicationFact) => fact.id),
           ),
           (fact) => [fact.id, fact.version, fact.at],
         ),
       ).toEqual([
-        [id(3), v(0n), FUTURE],
-        [id(4), v(1n), FUTURE],
+        [id(3), callback(0n), FUTURE],
+        [id(4), callback(1n), FUTURE],
       ]);
       expect(yield* run(gated.facts.scheduled([]))).toEqual([]);
     }),
   );
 });
 const byId = (rows: ReadonlyArray<{ readonly id: string }>) =>
-  Arr.sort(
-    Arr.map(rows, (row) => row.id),
-    Str.Order,
+  Array.sort(
+    Array.map(rows, (row) => row.id),
+    String.Order,
   );
 
 describe("the live view agrees with the in-memory one", () => {
@@ -275,9 +276,9 @@ describe("the live view agrees with the in-memory one", () => {
       const query = { headFor, where, orderBy, limit: 100, offset: 0 };
       const fromSql = yield* run(gated.live.list(query));
       const fromMemory = yield* memory.live.list(query);
-      expect({ total: fromSql.total, rows: Arr.map(fromSql.rows, agreed) }).toEqual({
+      expect({ total: fromSql.total, rows: Array.map(fromSql.rows, agreed) }).toEqual({
         total: fromMemory.total,
-        rows: Arr.map(fromMemory.rows, agreed),
+        rows: Array.map(fromMemory.rows, agreed),
       });
     }),
   );
@@ -295,11 +296,11 @@ describe("the live view agrees with the in-memory one", () => {
       const fromSql = yield* run(gated.live.list(query));
       const fromMemory = yield* memory.live.list(query);
       expect({
-        ids: Arr.map(fromSql.rows, (row) => row.id),
+        ids: Array.map(fromSql.rows, (row) => row.id),
         total: fromSql.total,
         more: fromSql.more,
       }).toEqual({
-        ids: Arr.map(fromMemory.rows, (row) => row.id),
+        ids: Array.map(fromMemory.rows, (row) => row.id),
         total: fromMemory.total,
         more: fromMemory.more,
       });
@@ -329,10 +330,10 @@ describe("the gated current-version store", () => {
       const query = { where: always, orderBy: [], limit: 100, offset: 0 };
       const fromSql = yield* run(gated.leaves.list(query));
       const fromMemory = yield* memory.leaves.list(query);
-      expect(Arr.map(fromSql.rows, agreed)).toEqual(Arr.map(fromMemory.rows, agreed));
+      expect(Array.map(fromSql.rows, agreed)).toEqual(Array.map(fromMemory.rows, agreed));
       expect(
-        Arr.map(
-          Arr.filter(fromSql.rows, (row) => row["draft"] === false),
+        Array.map(
+          Array.filter(fromSql.rows, (row) => row["draft"] === false),
           (row) => row.id,
         ),
       ).toEqual([id(1), id(4), id(6), id(7)]);

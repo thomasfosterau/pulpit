@@ -9,7 +9,7 @@
 
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -87,6 +87,7 @@ describe("bindBudget — the limit and its window", () => {
           yield* TestClock.adjust("31 seconds");
           const afterRoll = yield* failureOf(bound.spend(who, "create", "c-4"));
           const overAgain = yield* failureOf(bound.spend(who, "create", "c-5"));
+
           return [third, afterRoll, overAgain];
         });
         expect(outcomes).toEqual([rateLimited, Option.none(), rateLimited]);
@@ -98,6 +99,7 @@ describe("bindBudget — the limit and its window", () => {
       const bound = budget({ limit: 1 });
       const outcomes = yield* Effect.gen(function* () {
         yield* bound.spend(Option.some(member), "create", "c-1");
+
         return [
           yield* failureOf(bound.spend(Option.some(otherMember), "create", "c-2")),
           yield* failureOf(bound.spend(Option.some(member), "update", "c-1")),
@@ -147,7 +149,7 @@ describe("bindBudget — the limit and its window", () => {
   );
 
   it("throws at declaration for a limit or window that is not a positive safe integer", () => {
-    Arr.forEach(
+    Array.forEach(
       [{ limit: 0 }, { limit: 1.5 }, { windowSeconds: -1 }, { windowSeconds: Number.NaN }],
       (bad) => expect(() => budget(bad)).toThrow(BudgetDeclarationError),
     );
@@ -362,6 +364,7 @@ describe("opt-in budgets on proposals and reports", () => {
           const secondSubmit = yield* failureOf(submit("Best"));
           yield* file();
           const secondFile = yield* failureOf(file());
+
           return [invalid, secondSubmit, secondFile];
         });
         expect(outcomes).toEqual([Option.some("InvalidProposalPatch"), rateLimited, rateLimited]);

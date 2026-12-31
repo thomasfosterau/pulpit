@@ -28,9 +28,9 @@ import {
   type Tree,
 } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import type { LeafRow, LeafStore } from "@thomasfosterau/pulpit/Subtype";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import type { FilterRelations } from "./Filter.ts";
 import type * as Client from "./internal/client.ts";
 import { levelOf } from "./internal/level.ts";
@@ -109,11 +109,14 @@ const levelKeys = (level: {
   readonly stable: Table.AnyTable;
   readonly version: Table.AnyTable;
 }): ReadonlyArray<string> => [
-  ...Arr.filter(
-    R.keys(Table.getColumns(level.version)),
+  ...Array.filter(
+    Record.keys(Table.getColumns(level.version)),
     (key) => key !== "id" && key !== "version",
   ),
-  ...Arr.filter(R.keys(Table.getColumns(level.stable)), (key) => key !== "id" && key !== "type"),
+  ...Array.filter(
+    Record.keys(Table.getColumns(level.stable)),
+    (key) => key !== "id" && key !== "type",
+  ),
 ];
 
 /** The keys a leaf view projects itself, beside the levels' columns. */
@@ -127,9 +130,9 @@ const checkMerge = (
   leaf: string,
   sources: ReadonlyArray<readonly [source: string, keys: ReadonlyArray<string>]>,
 ): void => {
-  Arr.reduce(sources, R.empty<string, string>(), (seen, [source, keys]) =>
-    Arr.reduce(keys, seen, (acc, key) =>
-      Option.match(R.get(acc, key), {
+  Array.reduce(sources, Record.empty<string, string>(), (seen, [source, keys]) =>
+    Array.reduce(keys, seen, (acc, key) =>
+      Option.match(Record.get(acc, key), {
         onNone: () => ({ ...acc, [key]: source }),
         onSome: (earlier) => {
           throw new VersionTreeError({
@@ -176,14 +179,14 @@ export const makeLeafStores = <S, Leaf extends string, I>(config: {
   readonly client: ClientKey<I>;
 }): LeafStores<Leaf, I> => {
   const { tree, tables, owners, relations, client } = config;
-  const identityExtras = Arr.filter(
-    R.keys(Table.getColumns(tables.root.identity)),
+  const identityExtras = Array.filter(
+    Record.keys(Table.getColumns(tables.root.identity)),
     (key) => key !== "id" && key !== "type",
   );
 
   const storeOf = (leaf: string, view: Table.AnyTable): LeafStore<LeafRow, StoreError, I> => {
     const path = Option.match(
-      Arr.findFirst(tree.levels, (level) => level.name === leaf),
+      Array.findFirst(tree.levels, (level) => level.name === leaf),
       {
         onNone: () => [leaf],
         onSome: (level) => [...level.ancestors, leaf],
@@ -192,17 +195,17 @@ export const makeLeafStores = <S, Leaf extends string, I>(config: {
     checkMerge(leaf, [
       ["the view's own projection", PROJECTED],
       ["the identity table", identityExtras],
-      ...Arr.flatMap(path, (name) =>
-        Arr.fromOption(
+      ...Array.flatMap(path, (name) =>
+        Array.fromOption(
           Option.map(
-            R.get(tables.levels, name),
+            Record.get(tables.levels, name),
             (level) => [`level "${name}"`, levelKeys(level)] as const,
           ),
         ),
       ),
     ]);
     const shared = relating(leafRows(leaf, view, owners), relations);
-    return Option.match(R.get(config.views.keyed ?? {}, leaf), {
+    return Option.match(Record.get(config.views.keyed ?? {}, leaf), {
       onNone: () => storeOver(leaf, shared, ownedKeys(view), owners, client),
       onSome: (keyedView) =>
         localisedStoreOver(
@@ -216,7 +219,7 @@ export const makeLeafStores = <S, Leaf extends string, I>(config: {
     });
   };
 
-  return R.map(config.views.leaves, (view, leaf) => storeOf(leaf, view));
+  return Record.map(config.views.leaves, (view, leaf) => storeOf(leaf, view));
 };
 
 /**
@@ -251,9 +254,9 @@ export const makeLeafStore = <S, I>(config: {
   const level = levelOf(type, leaves);
   const stores = makeLeafStores({
     ...rest,
-    views: { ...views, leaves: R.filter(views.leaves, (_, name) => name === level) },
+    views: { ...views, leaves: Record.filter(views.leaves, (_, name) => name === level) },
   });
-  return Option.getOrElse(R.get(stores, level), () => {
+  return Option.getOrElse(Record.get(stores, level), () => {
     throw new VersionTreeError({
       message: `makeLeafStore: type "${type}" has no view: its level would be "${level}"`,
     });

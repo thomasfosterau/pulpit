@@ -72,11 +72,11 @@
  * @since 0.1.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import type { BoundBudget } from "./Budgets.ts";
 import { always, eq, never, or, type ListFilter, type Page } from "./Filter.ts";
@@ -350,22 +350,23 @@ export const classifyProposalConflict = (
   const conflictingAttributes = conflictsIn(base.state, current.state, touchedKeys);
   const before = localesOf(base);
   const after = localesOf(current);
-  const conflictingLocales = R.filter(
-    R.map(touchedLocales, (keys, locale) =>
-      Option.match(R.get(before, locale), {
+  const conflictingLocales = Record.filter(
+    Record.map(touchedLocales, (keys, locale) =>
+      Option.match(Record.get(before, locale), {
         // A locale neither version carries is a new translation; one only the head carries was added since.
-        onNone: () => (R.has(after, locale) ? keys : []),
+        onNone: () => (Record.has(after, locale) ? keys : []),
         onSome: (from) =>
-          Option.match(R.get(after, locale), {
+          Option.match(Record.get(after, locale), {
             // Dropped since the base.
             onNone: () => keys,
             onSome: (to) => conflictsIn(from, to, keys),
           }),
       }),
     ),
-    Arr.isReadonlyArrayNonEmpty,
+    Array.isReadonlyArrayNonEmpty,
   );
-  return Arr.isReadonlyArrayNonEmpty(conflictingAttributes) || !R.isEmptyRecord(conflictingLocales)
+  return Array.isReadonlyArrayNonEmpty(conflictingAttributes) ||
+    !Record.isEmptyRecord(conflictingLocales)
     ? { state: "conflicting", conflictingAttributes, conflictingLocales }
     : { state: "stale", conflictingAttributes: [], conflictingLocales: {} };
 };
@@ -377,7 +378,10 @@ const conflictsIn = (
   keys: ReadonlyArray<string>,
 ): ReadonlyArray<string> => {
   const changes = diffStates(from, to);
-  return Arr.filter(keys, (key) => !R.has(from, key) || !R.has(to, key) || R.has(changes, key));
+  return Array.filter(
+    keys,
+    (key) => !Record.has(from, key) || !Record.has(to, key) || Record.has(changes, key),
+  );
 };
 
 // ── Patch validation ──────────────────────────────────────────────────
@@ -415,7 +419,7 @@ export interface ValidatedPatch {
   readonly touchedLocales: TouchedLocales;
 }
 
-const quoted = (keys: ReadonlyArray<string>) => Arr.map(keys, (key) => `\`${key}\``).join(", ");
+const quoted = (keys: ReadonlyArray<string>) => Array.map(keys, (key) => `\`${key}\``).join(", ");
 
 /**
  * Why `keys` is not an admissible key set, or none. Forbidden is checked
@@ -427,14 +431,14 @@ const keyViolation = (
   attributes: ReadonlyArray<string>,
   forbidden: ReadonlyArray<string>,
 ): Option.Option<string> => {
-  const refused = Arr.filter(keys, (key) => Arr.contains(forbidden, key));
-  if (Arr.isReadonlyArrayNonEmpty(refused)) {
+  const refused = Array.filter(keys, (key) => Array.contains(forbidden, key));
+  if (Array.isReadonlyArrayNonEmpty(refused)) {
     return Option.some(
       `${quoted(refused)} can't be proposed: identity and publication are the owner's to set`,
     );
   }
-  const unknown = Arr.filter(keys, (key) => !Arr.contains(attributes, key));
-  return Arr.isReadonlyArrayNonEmpty(unknown)
+  const unknown = Array.filter(keys, (key) => !Array.contains(attributes, key));
+  return Array.isReadonlyArrayNonEmpty(unknown)
     ? Option.some(`${quoted(unknown)} is not a proposable attribute`)
     : Option.none();
 };
@@ -444,12 +448,12 @@ const jsonMembers = (
   value: Schema.Json,
 ): Option.Option<ReadonlyArray<readonly [string, Schema.Json]>> =>
   value === null ||
-  P.isBoolean(value) ||
-  P.isNumber(value) ||
-  P.isString(value) ||
-  Arr.isArray<Schema.Json>(value)
+  Predicate.isBoolean(value) ||
+  Predicate.isNumber(value) ||
+  Predicate.isString(value) ||
+  Array.isArray<Schema.Json>(value)
     ? Option.none()
-    : Option.some(R.toEntries(value));
+    : Option.some(Record.toEntries(value));
 
 /**
  * Check a submitted patch's shape and keys against the leaf's proposable
@@ -484,25 +488,25 @@ export const validateProposalPatch = <R>(
   },
 ): Effect.Effect<ValidatedPatch, InvalidProposalPatch, R> => {
   const invalid = (reason: string) => Effect.fail(new InvalidProposalPatch({ type, reason }));
-  if (!P.isObject(patch) || Array.isArray(patch)) {
+  if (!Predicate.isObject(patch) || globalThis.Array.isArray(patch)) {
     return invalid("expected an object of attribute changes");
   }
   const localeMembers = jsonMembers(options.locales ?? {});
   if (Option.isNone(localeMembers)) return invalid("expected an object of changes per locale");
-  const keys = R.keys(patch);
+  const keys = Record.keys(patch);
   const locales = localeMembers.value;
-  if (!Arr.isReadonlyArrayNonEmpty(keys) && !Arr.isReadonlyArrayNonEmpty(locales)) {
+  if (!Array.isReadonlyArrayNonEmpty(keys) && !Array.isReadonlyArrayNonEmpty(locales)) {
     return invalid("it proposes no changes");
   }
   const translated = options.localeAttributes ?? [];
-  const localeProblem = Arr.findFirst(locales, ([locale, changes]) =>
+  const localeProblem = Array.findFirst(locales, ([locale, changes]) =>
     localeViolation(locale, changes, translated, options.forbidden),
   );
   if (Option.isSome(localeProblem)) return invalid(localeProblem.value);
   return Option.match(keyViolation(keys, options.attributes, options.forbidden), {
     onSome: invalid,
     onNone: Effect.fnUntraced(function* () {
-      const decoded = Arr.isReadonlyArrayNonEmpty(keys) ? yield* options.decode(patch) : {};
+      const decoded = Array.isReadonlyArrayNonEmpty(keys) ? yield* options.decode(patch) : {};
       const decodedLocales = yield* Effect.forEach(
         locales,
         ([locale, changes]) =>
@@ -512,17 +516,21 @@ export const validateProposalPatch = <R>(
           ),
         { concurrency: 1 },
       );
+
       return {
         patch: decoded,
-        touchedKeys: Arr.filter(options.attributes, (key) => Arr.contains(keys, key)),
-        locales: R.fromEntries(decodedLocales),
-        touchedLocales: R.fromEntries(
-          Arr.map(locales, ([locale, changes]) => {
+        touchedKeys: Array.filter(options.attributes, (key) => Array.contains(keys, key)),
+        locales: Record.fromEntries(decodedLocales),
+        touchedLocales: Record.fromEntries(
+          Array.map(locales, ([locale, changes]) => {
             const touched = Option.match(jsonMembers(changes), {
               onNone: () => [],
-              onSome: Arr.map(([key]) => key),
+              onSome: Array.map(([key]) => key),
             });
-            return [locale, Arr.filter(translated, (key) => Arr.contains(touched, key))] as const;
+            return [
+              locale,
+              Array.filter(translated, (key) => Array.contains(touched, key)),
+            ] as const;
           }),
         ),
       };
@@ -537,7 +545,7 @@ const localeViolation = (
   translated: ReadonlyArray<string>,
   forbidden: ReadonlyArray<string>,
 ): Option.Option<string> => {
-  if (!Arr.isReadonlyArrayNonEmpty(translated)) {
+  if (!Array.isReadonlyArrayNonEmpty(translated)) {
     return Option.some("this leaf takes no translated attributes");
   }
   const misspelt = tagViolation(locale);
@@ -549,8 +557,8 @@ const localeViolation = (
   if (Option.isNone(members)) {
     return Option.some(`expected an object of attribute changes for \`${locale}\``);
   }
-  const keys = Arr.map(members.value, ([key]) => key);
-  if (!Arr.isReadonlyArrayNonEmpty(keys)) {
+  const keys = Array.map(members.value, ([key]) => key);
+  if (!Array.isReadonlyArrayNonEmpty(keys)) {
     return Option.some(`it proposes no changes for \`${locale}\``);
   }
   return Option.map(
@@ -867,6 +875,7 @@ export const defineProposals = <Resource, E, R>(
     if (row.value.status !== "pending") {
       return yield* new ProposalClosed({ id, status: row.value.status });
     }
+
     return { row: row.value, account };
   });
 
@@ -880,6 +889,7 @@ export const defineProposals = <Resource, E, R>(
   const classify = Effect.fnUntraced(function* (row: ProposalRow, head: bigint) {
     const validated = yield* validate(row.patch, row.locales);
     const comparison = yield* target.compare(row.targetId, row.baseVersion, head);
+
     return {
       validated,
       conflict: classifyProposalConflict(
@@ -937,6 +947,7 @@ export const defineProposals = <Resource, E, R>(
       decisionNote: Option.none(),
       appliedVersion: Option.none(),
     });
+
     return { id };
   });
 
@@ -962,6 +973,7 @@ export const defineProposals = <Resource, E, R>(
     ) {
       return yield* new ProposalNotFound({ id });
     }
+
     return viewOf(listing.value);
   });
 
@@ -984,7 +996,8 @@ export const defineProposals = <Resource, E, R>(
   }) {
     const viewer = yield* knownViewerOf(definition.viewer);
     const page = yield* proposals.list(plainRowQuery(type, readFilter(viewer), request));
-    return { ...page, rows: Arr.map(page.rows, viewOf) };
+
+    return { ...page, rows: Array.map(page.rows, viewOf) };
   });
 
   const review = Effect.fn(`${type}.proposals.review`)(function* (id: string) {
@@ -997,6 +1010,7 @@ export const defineProposals = <Resource, E, R>(
     if (row.status !== "pending") return yield* new ProposalClosed({ id, status: row.status });
     const head = yield* headOf(row.targetId);
     const { conflict } = yield* classify(row, head.version);
+
     return {
       proposal: row,
       baseState: Option.some(classifyProposalBase(row.baseVersion, head.version)),
@@ -1035,6 +1049,7 @@ export const defineProposals = <Resource, E, R>(
         reviewerId: account.id,
       });
     }
+
     return written;
   });
 

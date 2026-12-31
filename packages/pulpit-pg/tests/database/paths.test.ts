@@ -7,11 +7,11 @@
 
 import type { PathStore, PathTaken } from "@thomasfosterau/pulpit/Paths";
 import { makeInMemoryPathStore } from "@thomasfosterau/pulpit/testing";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { beforeEach, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makePathStore } from "../../src/Paths.ts";
@@ -26,10 +26,10 @@ const run = <A, E>(effect: Effect.Effect<A, E, Db>) => Effect.exit(transact(effe
 
 const store = makePathStore({ table: paths, client: Db });
 const chains = makeVersionChains({ tree, tables, client: Db });
-const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const A = id(1);
-const B = id(2);
-const C = id(3);
+const id = (count: number) => `00000000-0000-4000-8000-${String(count).padStart(12, "0")}`;
+const firstText = id(1);
+const secondText = id(2);
+const thirdText = id(3);
 
 /** A step's outcome, comparable across the two stores: its value, or its failure's tag. */
 const outcome = <A, E>(exit: Exit.Exit<A, E>) =>
@@ -38,7 +38,7 @@ const outcome = <A, E>(exit: Exit.Exit<A, E>) =>
     onFailure: (cause) => ({
       failed: Option.match(Exit.findErrorOption(Exit.failCause(cause)), {
         onNone: () => "defect",
-        onSome: (error) => (P.isTagged(error, "PathTaken") ? "PathTaken" : "error"),
+        onSome: (error) => (Predicate.isTagged(error, "PathTaken") ? "PathTaken" : "error"),
       }),
     }),
   });
@@ -54,7 +54,7 @@ beforeEach(() => {
     Effect.andThen(
       truncate,
       Effect.forEach(
-        [A, B, C],
+        [firstText, secondText, thirdText],
         (node) => chains.links.create({ id: Option.some(node), state: {}, actorId: Option.none() }),
         { concurrency: 1 },
       ),
@@ -64,31 +64,45 @@ beforeEach(() => {
 
 describe("PathStore over PostgreSQL agrees with the in-memory store", () => {
   const steps: ReadonlyArray<readonly [string, Step]> = [
-    ["A claims about", (s) => s.claim(A, "about")],
-    ["B claims about: taken", (s) => s.claim(B, "about")],
-    ["A moves to about-us: about becomes A's alias", (s) => s.claim(A, "about-us")],
-    ["lookup about", (s) => s.lookup("about")],
-    ["lookup about-us", (s) => s.lookup("about-us")],
-    ["B takes over A's alias about", (s) => s.claim(B, "about")],
-    ["lookup about after the takeover", (s) => s.lookup("about")],
-    ["A claims about, B's canonical now: taken", (s) => s.claim(A, "about")],
-    ["A re-claims its canonical path: a no-op", (s) => s.claim(A, "about-us")],
-    ["canonicalOf A", (s) => s.canonicalOf(A)],
+    ["A claims about", (pathStore) => pathStore.claim(firstText, "about")],
+    ["B claims about: taken", (pathStore) => pathStore.claim(secondText, "about")],
+    [
+      "A moves to about-us: about becomes A's alias",
+      (pathStore) => pathStore.claim(firstText, "about-us"),
+    ],
+    ["lookup about", (pathStore) => pathStore.lookup("about")],
+    ["lookup about-us", (pathStore) => pathStore.lookup("about-us")],
+    ["B takes over A's alias about", (pathStore) => pathStore.claim(secondText, "about")],
+    ["lookup about after the takeover", (pathStore) => pathStore.lookup("about")],
+    [
+      "A claims about, B's canonical now: taken",
+      (pathStore) => pathStore.claim(firstText, "about"),
+    ],
+    [
+      "A re-claims its canonical path: a no-op",
+      (pathStore) => pathStore.claim(firstText, "about-us"),
+    ],
+    ["canonicalOf A", (pathStore) => pathStore.canonicalOf(firstText)],
     [
       "canonicalOfMany A, B, C and an invalid id",
-      (s) => s.canonicalOfMany?.([A, B, C, "x"]) ?? Effect.succeedNone,
+      (pathStore) =>
+        pathStore.canonicalOfMany?.([firstText, secondText, thirdText, "x"]) ?? Effect.succeedNone,
     ],
     [
       "A moves to team, then back to about-us (its alias is promoted)",
-      (s) => Effect.andThen(s.claim(A, "team"), s.claim(A, "about-us")),
+      (pathStore) =>
+        Effect.andThen(pathStore.claim(firstText, "team"), pathStore.claim(firstText, "about-us")),
     ],
-    ["lookup team (A's alias)", (s) => s.lookup("team")],
-    ["release A: its canonical row goes, its aliases stay", (s) => s.release(A)],
-    ["canonicalOf A after release", (s) => s.canonicalOf(A)],
-    ["lookup team after release", (s) => s.lookup("team")],
-    ["C claims about-us, freed", (s) => s.claim(C, "about-us")],
-    ["lookup a path nobody holds", (s) => s.lookup("nowhere")],
-    ["canonicalOf an id that is no UUID", (s) => s.canonicalOf("x")],
+    ["lookup team (A's alias)", (pathStore) => pathStore.lookup("team")],
+    [
+      "release A: its canonical row goes, its aliases stay",
+      (pathStore) => pathStore.release(firstText),
+    ],
+    ["canonicalOf A after release", (pathStore) => pathStore.canonicalOf(firstText)],
+    ["lookup team after release", (pathStore) => pathStore.lookup("team")],
+    ["C claims about-us, freed", (pathStore) => pathStore.claim(thirdText, "about-us")],
+    ["lookup a path nobody holds", (pathStore) => pathStore.lookup("nowhere")],
+    ["canonicalOf an id that is no UUID", (pathStore) => pathStore.canonicalOf("x")],
   ];
   it.live("claims, lookups and releases agree at every step", () =>
     Effect.forEach(
@@ -108,11 +122,11 @@ describe("the uniqueness guard", () => {
   it.live("two concurrent claims of one free path: exactly one wins, the other is PathTaken", () =>
     Effect.gen(function* () {
       const results = yield* Effect.all(
-        [run(store.claim(A, "race")), run(store.claim(B, "race"))],
+        [run(store.claim(firstText, "race")), run(store.claim(secondText, "race"))],
         { concurrency: "unbounded" },
       );
-      expect(Arr.filter(results, Exit.isSuccess).length).toBe(1);
-      const failure = Arr.findFirst(results, Exit.isFailure);
+      expect(Array.filter(results, Exit.isSuccess).length).toBe(1);
+      const failure = Array.findFirst(results, Exit.isFailure);
       expect(Option.map(failure, (exit) => String(exit.cause).includes("PathTaken"))).toEqual(
         Option.some(true),
       );

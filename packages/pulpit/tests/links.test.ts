@@ -11,13 +11,13 @@
  * @module tests/links
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Formatter from "effect/Formatter";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as TestClock from "effect/testing/TestClock";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
@@ -146,11 +146,11 @@ const site = (
     entries: collection,
     entryLeaf,
     target: (entry: Entry): Option.Option<LinkTarget> =>
-      P.isString(entry.path)
+      Predicate.isString(entry.path)
         ? Option.some({ kind: "path", path: entry.path })
-        : P.isString(entry.nodeId)
+        : Predicate.isString(entry.nodeId)
           ? Option.some({ kind: "node", id: entry.nodeId })
-          : P.isString(entry.listId)
+          : Predicate.isString(entry.listId)
             ? Option.some({ kind: "list", id: entry.listId })
             : Option.none(),
     resolve: resolveLocalised(pages, { defaultLocale: "en" }),
@@ -176,7 +176,7 @@ const site = (
     pages.create({
       id: Option.none(),
       state: { slug, visibility, draft: false },
-      locales: Arr.reduce(R.toEntries(titles), {}, (acc, [tag, title]) => ({
+      locales: Array.reduce(Record.toEntries(titles), {}, (acc, [tag, title]) => ({
         ...acc,
         [tag]: { title },
       })),
@@ -193,19 +193,20 @@ const site = (
       const { id } = yield* items.create({
         id: Option.none(),
         state: { visibility: "public", ...target },
-        locales: Arr.reduce(R.toEntries(labels), {}, (acc, [tag, label]) => ({
+        locales: Array.reduce(Record.toEntries(labels), {}, (acc, [tag, label]) => ({
           ...acc,
           [tag]: { label },
         })),
       });
       yield* collection.append(menuId, id);
+
       return id;
     });
   /** The links `who` reads, as their labels in order (plus indices, when asked). */
   const read = (who: Viewer, menuId: string, locale = "en") =>
     actAs(who, links.list(menuId, locale));
   const labels = (who: Viewer, menuId: string, locale = "en") =>
-    Effect.map(read(who, menuId, locale), (found) => Arr.map(found, (link) => link.entry.label));
+    Effect.map(read(who, menuId, locale), (found) => Array.map(found, (link) => link.entry.label));
   return { pages, collection, links, page, menu, entry, publish, read, labels };
 };
 
@@ -242,6 +243,7 @@ const seeded = Effect.fn(function* (ops: ReturnType<typeof site>) {
     unclaimed: yield* ops.entry(menuId, { en: "Nowhere" }, { path: "nowhere" }),
     contact: yield* ops.entry(menuId, { en: "Contact" }, { path: "contact" }),
   };
+
   return { menuId, ids, pageIds: { home, secret, contact } };
 });
 
@@ -254,10 +256,11 @@ describe("defineLinkList", () => {
         const [anon, stranger, indices] = yield* runAtNow(
           Effect.gen(function* () {
             const { menuId } = yield* seeded(ops);
+
             return [
               yield* ops.labels(anonymous, menuId),
               yield* ops.labels(as(otherMember), menuId),
-              Arr.map(yield* ops.read(anonymous, menuId), (link) => link.index),
+              Array.map(yield* ops.read(anonymous, menuId), (link) => link.index),
             ] as const;
           }),
         );
@@ -275,6 +278,7 @@ describe("defineLinkList", () => {
         const [owner, rung] = yield* runAtNow(
           Effect.gen(function* () {
             const { menuId } = yield* seeded(ops);
+
             return [
               yield* ops.labels(as(member), menuId),
               yield* ops.labels(as(moderator), menuId),
@@ -310,11 +314,12 @@ describe("defineLinkList", () => {
         Effect.gen(function* () {
           const seed = yield* seeded(ops);
           const links = yield* ops.read(anonymous, seed.menuId);
+
           return [links, seed.ids, seed.pageIds, Formatter.formatJson(links)] as const;
         }),
       );
-      expect(Arr.map(found, (link) => link.entryId)).toEqual([ids.home, ids.contact]);
-      expect(Arr.map(found, (link) => link.target.id)).toEqual([
+      expect(Array.map(found, (link) => link.entryId)).toEqual([ids.home, ids.contact]);
+      expect(Array.map(found, (link) => link.target.id)).toEqual([
         pageIds.home.id,
         pageIds.contact.id,
       ]);
@@ -333,6 +338,7 @@ describe("defineLinkList", () => {
           yield* ops.entry(menuId, { en: "About us", pt: "Sobre nós" }, { path: "about" });
           yield* ops.entry(menuId, { en: "Only English" }, { path: "about" });
           yield* ops.entry(menuId, { fr: "Seulement" }, { path: "about" });
+
           return [
             yield* ops.read(anonymous, menuId, "pt"),
             yield* ops.read(anonymous, menuId, "pt-BR"),
@@ -341,13 +347,13 @@ describe("defineLinkList", () => {
           ] as const;
         }),
       );
-      expect(Arr.map(exact, (link) => [link.locale, link.entry.label])).toEqual([
+      expect(Array.map(exact, (link) => [link.locale, link.entry.label])).toEqual([
         ["pt", "Sobre nós"],
         ["en", "Only English"],
       ]);
-      expect(Arr.map(base, (link) => link.locale)).toEqual(["pt", "en"]);
+      expect(Array.map(base, (link) => link.locale)).toEqual(["pt", "en"]);
       // An entry with none of the fallback locales is omitted, without a gap.
-      expect(Arr.map(fallback, (link) => [link.index, link.entry.label])).toEqual([
+      expect(Array.map(fallback, (link) => [link.index, link.entry.label])).toEqual([
         [0, "About us"],
         [1, "Only English"],
       ]);
@@ -387,16 +393,17 @@ describe("defineLinkList", () => {
           const menuId = yield* ops.menu();
           yield* ops.entry(menuId, { en: "Old about" }, { path: "about" });
           yield* ops.entry(menuId, { en: "Old hush" }, { path: "hush" });
+
           return [yield* ops.read(anonymous, menuId), yield* ops.read(as(member), menuId)] as const;
         }),
       );
       expect(
-        Arr.map(anon, (link) => [
+        Array.map(anon, (link) => [
           link.entry.label,
           link.target.kind === "path" && link.target.path,
         ]),
       ).toEqual([["Old about", "about-us"]]);
-      expect(Arr.map(owner, (link) => link.target.kind === "path" && link.target.path)).toEqual([
+      expect(Array.map(owner, (link) => link.target.kind === "path" && link.target.path)).toEqual([
         "about-us",
         "hush-now",
       ]);
@@ -417,14 +424,15 @@ describe("defineLinkList", () => {
           yield* ops.entry(menuId, { en: "Closed" }, { nodeId: closed.id });
           yield* ops.entry(menuId, { en: "Missing" }, { nodeId: "no-such-node" });
           yield* ops.entry(menuId, { en: "Bare" }, {});
+
           return [
             yield* ops.read(anonymous, menuId),
             yield* ops.labels(as(member), menuId),
           ] as const;
         }),
       );
-      expect(Arr.map(anon, (link) => link.target.kind)).toEqual(["node"]);
-      expect(Arr.map(anon, (link) => link.entry.label)).toEqual(["Open"]);
+      expect(Array.map(anon, (link) => link.target.kind)).toEqual(["node"]);
+      expect(Array.map(anon, (link) => link.entry.label)).toEqual(["Open"]);
       expect(owner).toEqual(["Open", "Closed"]);
     }),
   );
@@ -454,7 +462,7 @@ describe("defineLinkList", () => {
             { concurrency: 1 },
           );
           const found = yield* ops.read(anonymous, menuId);
-          expect(Arr.map(found, (link) => link.entry.label)).toEqual(["One", "Two", "Three"]);
+          expect(Array.map(found, (link) => link.entry.label)).toEqual(["One", "Two", "Three"]);
           expect(batches).toEqual([ids]);
           expect(singles).toBe(0);
         }),
@@ -473,6 +481,7 @@ describe("defineLinkList", () => {
             onFailure: (error) => error._tag,
             onSuccess: () => "found",
           });
+
           return [outcome, yield* ops.read(anonymous, bare)] as const;
         }),
       );
@@ -485,7 +494,7 @@ describe("defineLinkList", () => {
 /** A read as nested labels: a nested list's label carries its own links'. */
 type Outline = string | readonly [string, ReadonlyArray<Outline>];
 const outlineOf = (links: ReadonlyArray<Link<Entry>>): ReadonlyArray<Outline> =>
-  Arr.map(links, (link): Outline => {
+  Array.map(links, (link): Outline => {
     const label = String(link.entry.label);
     return link.target.kind === "list" ? [label, outlineOf(link.target.links)] : label;
   });
@@ -520,12 +529,13 @@ describe("defineLinkList — nested lists", () => {
             yield* ops.entry(top, { en: "Bare" }, { listId: bare });
             yield* ops.entry(top, { en: "Missing" }, { listId: "no-such-menu" });
             const read = yield* ops.read(anonymous, top);
+
             return [
               outlineOf(read),
               outlineOf(yield* ops.read(as(member), top)),
-              Arr.map(read, (link) =>
+              Array.map(read, (link) =>
                 link.target.kind === "list"
-                  ? [link.index, Arr.map(link.target.links, (nested) => nested.index)]
+                  ? [link.index, Array.map(link.target.links, (nested) => nested.index)]
                   : link.index,
               ),
             ] as const;
@@ -555,6 +565,7 @@ describe("defineLinkList — nested lists", () => {
           yield* ops.entry(hidden, { en: "Behind" }, { path: "home" });
           yield* ops.entry(top, { en: "Hidden" }, { listId: hidden });
           yield* ops.entry(top, { en: "Home" }, { path: "home" });
+
           return [Formatter.formatJson(yield* ops.read(anonymous, top)), hidden] as const;
         }),
       );
@@ -570,16 +581,17 @@ describe("defineLinkList — nested lists", () => {
         Effect.gen(function* () {
           const home = yield* ops.page("home", "public");
           yield* ops.publish(home.id);
-          const a = yield* ops.menu();
-          const b = yield* ops.menu();
-          yield* ops.entry(a, { en: "A home" }, { path: "home" });
-          yield* ops.entry(a, { en: "To B" }, { listId: b });
-          yield* ops.entry(a, { en: "To A" }, { listId: a });
-          yield* ops.entry(b, { en: "B home" }, { path: "home" });
-          yield* ops.entry(b, { en: "Back to A" }, { listId: a });
+          const firstMenuText = yield* ops.menu();
+          const secondMenuText = yield* ops.menu();
+          yield* ops.entry(firstMenuText, { en: "A home" }, { path: "home" });
+          yield* ops.entry(firstMenuText, { en: "To B" }, { listId: secondMenuText });
+          yield* ops.entry(firstMenuText, { en: "To A" }, { listId: firstMenuText });
+          yield* ops.entry(secondMenuText, { en: "B home" }, { path: "home" });
+          yield* ops.entry(secondMenuText, { en: "Back to A" }, { listId: firstMenuText });
+
           return [
-            yield* ops.labels(anonymous, a),
-            outlineOf(yield* ops.read(anonymous, b)),
+            yield* ops.labels(anonymous, firstMenuText),
+            outlineOf(yield* ops.read(anonymous, secondMenuText)),
           ] as const;
         }),
       );
@@ -596,7 +608,7 @@ describe("defineLinkList — nested lists", () => {
           Effect.gen(function* () {
             const home = yield* ops.page("home", "public");
             yield* ops.publish(home.id);
-            const lists = yield* Effect.forEach(Arr.range(1, 5), () => ops.menu(), {
+            const lists = yield* Effect.forEach(Array.range(1, 5), () => ops.menu(), {
               concurrency: 1,
             });
             yield* Effect.forEach(
@@ -604,14 +616,15 @@ describe("defineLinkList — nested lists", () => {
               (id, at) =>
                 Effect.gen(function* () {
                   yield* ops.entry(id, { en: `Level ${at + 1}` }, { path: "home" });
-                  const next = Arr.get(lists, at + 1);
+                  const next = Array.get(lists, at + 1);
                   if (Option.isSome(next)) {
                     yield* ops.entry(id, { en: `Into ${at + 2}` }, { listId: next.value });
                   }
                 }),
               { concurrency: 1 },
             );
-            return outlineOf(yield* ops.read(anonymous, Arr.headNonEmpty(lists)));
+
+            return outlineOf(yield* ops.read(anonymous, Array.headNonEmpty(lists)));
           });
         const [byDefault, flat, deep] = yield* runAtNow(
           Effect.all(
@@ -644,17 +657,18 @@ describe("defineLinkList — nested lists", () => {
           const top = yield* ops.menu();
           const wide = yield* ops.menu();
           yield* Effect.forEach(
-            Arr.range(1, 25),
-            (n) => ops.entry(wide, { en: `Wide ${n}` }, { nodeId: home.id }),
+            Array.range(1, 25),
+            (count) => ops.entry(wide, { en: `Wide ${count}` }, { nodeId: home.id }),
             { concurrency: 1 },
           );
           yield* Effect.forEach(
-            Arr.range(1, 40),
-            (n) => ops.entry(top, { en: `Into ${n}` }, { listId: wide }),
+            Array.range(1, 40),
+            (count) => ops.entry(top, { en: `Into ${count}` }, { listId: wide }),
             { concurrency: 1 },
           );
           const read = yield* ops.read(anonymous, top);
-          return Arr.map(read, (link) =>
+
+          return Array.map(read, (link) =>
             link.target.kind === "list" ? link.target.links.length : 0,
           );
         }),
@@ -662,7 +676,7 @@ describe("defineLinkList — nested lists", () => {
       // The top list's 40 entries leave 960: 38 nested reads of 25, one of the 10
       // left, and none for the last entry, whose list is left empty.
       expect(MAX_COLLECTION_SIZE).toBe(1000);
-      expect(sizes).toEqual([...Arr.replicate(25, 38), 10]);
+      expect(sizes).toEqual([...Array.replicate(25, 38), 10]);
     }),
   );
 });

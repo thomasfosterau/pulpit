@@ -23,10 +23,10 @@ import { ContentHash } from "@thomasfosterau/pulpit/Blobs";
 import { DocumentHash } from "@thomasfosterau/pulpit/Documents";
 import type { AccountErasureStore } from "@thomasfosterau/pulpit/Erasure";
 import type { ErasedReferences, PurgeStore } from "@thomasfosterau/pulpit/Purge";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import type { DocumentTable } from "./Documents.ts";
 import { loose, type ClientKey, type StoreError } from "./internal/client.ts";
@@ -58,8 +58,8 @@ export interface HashColumn {
  * @since 0.0.0
  */
 export interface DocumentReferences {
-  readonly tables: Arr.NonEmptyReadonlyArray<DocumentTable>;
-  readonly references: Arr.NonEmptyReadonlyArray<HashColumn>;
+  readonly tables: Array.NonEmptyReadonlyArray<DocumentTable>;
+  readonly references: Array.NonEmptyReadonlyArray<HashColumn>;
 }
 
 /**
@@ -78,14 +78,14 @@ const HashRow = Schema.Struct({ hash: Schema.String });
 /** `NOT EXISTS` a row of any of `references` holding `hash`: never empty, so it never reads as `TRUE`. */
 const unreferenced = (
   raw: ReturnType<typeof rawOf>,
-  references: Arr.NonEmptyReadonlyArray<HashColumn>,
+  references: Array.NonEmptyReadonlyArray<HashColumn>,
   hash: RawFragment,
 ): RawFragment =>
   raw.sql.join(
     " AND ",
     false,
   )(
-    Arr.map(
+    Array.map(
       references,
       ({ table, column }) =>
         raw.sql`NOT EXISTS (SELECT 1 FROM ${raw.table(table)} WHERE ${raw.column(column)} = ${hash})`,
@@ -93,8 +93,8 @@ const unreferenced = (
   );
 
 /** Refuse, at module load, a list the types require to be non-empty but a cast emptied. */
-const nonEmpty = <A>(list: ReadonlyArray<A>, what: string): Arr.NonEmptyReadonlyArray<A> => {
-  if (Arr.isReadonlyArrayNonEmpty(list)) return list;
+const nonEmpty = <A>(list: ReadonlyArray<A>, what: string): Array.NonEmptyReadonlyArray<A> => {
+  if (Array.isReadonlyArrayNonEmpty(list)) return list;
   throw new VersionTreeError({
     message: `makePurgeStore: ${what} is empty. A purge must never delete what it cannot prove unreferenced; declare at least one, or omit the option.`,
   });
@@ -129,7 +129,7 @@ const nonEmpty = <A>(list: ReadonlyArray<A>, what: string): Arr.NonEmptyReadonly
  */
 export const makePurgeStore = <I>(config: {
   readonly documents?: DocumentReferences;
-  readonly blobs?: Arr.NonEmptyReadonlyArray<HashColumn>;
+  readonly blobs?: Array.NonEmptyReadonlyArray<HashColumn>;
   readonly dependents?: ReadonlyArray<NodeDependent>;
   readonly client: ClientKey<I>;
 }): PurgeStore<StoreError, I> => {
@@ -156,18 +156,19 @@ export const makePurgeStore = <I>(config: {
     id: string,
     columns: ReadonlyArray<HashColumn>,
   ) => {
-    const arms = Arr.map(
+    const arms = Array.map(
       columns,
       ({ table, id: nodeId, column }) =>
         raw.sql`SELECT ${raw.column(column)}::text AS hash FROM ${raw.table(table)} WHERE ${raw.column(nodeId)} = ${id}::uuid AND ${raw.column(column)} IS NOT NULL`,
     );
-    if (!Arr.isReadonlyArrayNonEmpty(arms)) return Effect.succeed<ReadonlyArray<string>>([]);
+    if (!Array.isReadonlyArrayNonEmpty(arms)) return Effect.succeed<ReadonlyArray<string>>([]);
     return Effect.gen(function* () {
       const rows = yield* selectRows(
         raw.sql`SELECT DISTINCT hash FROM (${raw.sql.join(" UNION ALL ", false)(arms)}) carried ORDER BY hash`,
         HashRow,
       );
-      return Arr.map(rows, ({ hash }) => hash);
+
+      return Array.map(rows, ({ hash }) => hash);
     });
   };
 
@@ -178,19 +179,23 @@ export const makePurgeStore = <I>(config: {
         : Effect.gen(function* () {
             const db = yield* client;
             const raw = rawOf(db);
-            const documents = Arr.filter(yield* carried(raw, id, documentColumns), isDocumentHash);
-            const blobs = Arr.filter(yield* carried(raw, id, blobColumns), isContentHash);
+            const documents = Array.filter(
+              yield* carried(raw, id, documentColumns),
+              isDocumentHash,
+            );
+            const blobs = Array.filter(yield* carried(raw, id, blobColumns), isContentHash);
             yield* Effect.forEach(
               dependents,
               (dependent) =>
                 raw.sql`DELETE FROM ${raw.table(dependent.table)} WHERE ${raw.column(dependent.id)} = ${id}::uuid`,
               { concurrency: 1, discard: true },
             );
+
             return { documents, blobs };
           }),
     deleteUnreferencedDocuments: (hashes) => {
-      const named = Arr.dedupe(Arr.filter(hashes, isDocumentHash));
-      if (!Arr.isReadonlyArrayNonEmpty(named) || Option.isNone(documentConfig)) {
+      const named = Array.dedupe(Array.filter(hashes, isDocumentHash));
+      if (!Array.isReadonlyArrayNonEmpty(named) || Option.isNone(documentConfig)) {
         return Effect.succeed([]);
       }
       const { tables, references } = documentConfig.value;
@@ -206,7 +211,7 @@ export const makePurgeStore = <I>(config: {
                   WHERE ${hashId} IN (${raw.sql.join(
                     ", ",
                     false,
-                  )(Arr.map(named, (hash) => raw.sql`decode(${hash}, 'hex')`))})
+                  )(Array.map(named, (hash) => raw.sql`decode(${hash}, 'hex')`))})
                   AND ${unreferenced(raw, references, raw.sql`encode(${hashId}, 'hex')`)}
                   RETURNING encode(${hashId}, 'hex') AS hash`,
               HashRow,
@@ -214,15 +219,16 @@ export const makePurgeStore = <I>(config: {
           },
           { concurrency: 1 },
         );
-        return Arr.filter(
-          Arr.dedupe(Arr.map(Arr.flatten(deleted), ({ hash }) => hash)),
+
+        return Array.filter(
+          Array.dedupe(Array.map(Array.flatten(deleted), ({ hash }) => hash)),
           isDocumentHash,
         );
       });
     },
     unreferencedBlobs: (hashes) => {
-      const named = Arr.dedupe(Arr.filter(hashes, isContentHash));
-      if (!Arr.isReadonlyArrayNonEmpty(named) || Option.isNone(blobConfig)) {
+      const named = Array.dedupe(Array.filter(hashes, isContentHash));
+      if (!Array.isReadonlyArrayNonEmpty(named) || Option.isNone(blobConfig)) {
         return Effect.succeed([]);
       }
       const references = blobConfig.value;
@@ -232,15 +238,16 @@ export const makePurgeStore = <I>(config: {
         const candidates = raw.sql.join(
           ", ",
           false,
-        )(Arr.map(named, (value) => raw.sql`(${value}::text)`));
+        )(Array.map(named, (value) => raw.sql`(${value}::text)`));
         const rows = yield* selectRows(
           raw.sql`SELECT candidate.hash FROM (VALUES ${candidates}) AS candidate(hash)
             WHERE ${unreferenced(raw, references, raw.sql`candidate.hash`)}
             ORDER BY candidate.hash`,
           HashRow,
         );
-        return Arr.filter(
-          Arr.map(rows, ({ hash }) => hash),
+
+        return Array.filter(
+          Array.map(rows, ({ hash }) => hash),
           isContentHash,
         );
       });
@@ -262,7 +269,7 @@ export interface ErasureRoot {
 }
 
 const ids = (rows: ReadonlyArray<unknown>) =>
-  Effect.map(Effect.orDie(decodeIds(rows)), (decoded) => Arr.map(decoded, ({ id }) => id));
+  Effect.map(Effect.orDie(decodeIds(rows)), (decoded) => Array.map(decoded, ({ id }) => id));
 
 /**
  * Bind the kernel's `AccountErasureStore` to the tree's root tables and the
@@ -294,7 +301,7 @@ export const makeAccountErasureStore = <I>(config: {
   const { identity, version } = root;
   const identityId = columnOf(identity, "id");
   const identityType = columnOf(identity, "type");
-  const proposedBy = Option.map(R.get(Table.getColumns(version), "proposedBy"), () =>
+  const proposedBy = Option.map(Record.get(Table.getColumns(version), "proposedBy"), () =>
     columnOf(version, "proposedBy"),
   );
 

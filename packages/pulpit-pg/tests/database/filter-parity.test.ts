@@ -26,7 +26,7 @@ import {
   type ListFilter,
 } from "@thomasfosterau/pulpit/Filter";
 import { makeInMemoryLeafStore, makeInMemoryVersionChain } from "@thomasfosterau/pulpit/testing";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
@@ -53,7 +53,7 @@ const store = makeLeafStores({
 }).posts;
 const COLUMNS = ["title", "visibility", "draft", "groupId", "rank", "score", "publishedAt"];
 
-const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const id = (count: number) => `00000000-0000-4000-8000-${String(count).padStart(12, "0")}`;
 
 // Small domains, so generated rows and comparands collide. The strings stay
 // in the BMP, where JavaScript's code-unit order is `COLLATE "C"`'s order.
@@ -166,8 +166,8 @@ const setOf = { anyOf, noneOf } as const;
 /** The spec as the kernel's filter, built by its constructors. */
 const toFilter = (spec: Spec): ListFilter =>
   Match.valueTags(spec, {
-    and: ({ parts }) => and(...Arr.map(parts, toFilter)),
-    or: ({ parts }) => or(...Arr.map(parts, toFilter)),
+    and: ({ parts }) => and(...Array.map(parts, toFilter)),
+    or: ({ parts }) => or(...Array.map(parts, toFilter)),
     not: ({ part }): ListFilter => ({ _tag: "Not", filter: toFilter(part) }),
     follows: ({ column, isMember, where }) => {
       const compared = compare[where.op](where.column, where.value);
@@ -190,7 +190,7 @@ const toFilter = (spec: Spec): ListFilter =>
     publication: ({ op }) => (op === "published" ? published : notPublished)("publishedAt"),
     isNull: ({ column }) => isNull(column),
     missing: ({ op, value }) => compare[op]("missing", value),
-    id: ({ n }) => eq("id", id(n)),
+    id: ({ n: count }) => eq("id", id(count)),
   });
 
 describe("the SQL filter agrees with the kernel's evaluate, by property", () => {
@@ -243,10 +243,10 @@ describe("the SQL filter agrees with the kernel's evaluate, by property", () => 
               const fromSql = yield* run(store.list(page));
               const fromMemory = yield* memory.list(page);
               expect({
-                ids: Arr.map(fromSql.rows, (row) => row.id),
+                ids: Array.map(fromSql.rows, (row) => row.id),
                 total: fromSql.total,
               }).toStrictEqual({
-                ids: Arr.map(fromMemory.rows, (row) => row.id),
+                ids: Array.map(fromMemory.rows, (row) => row.id),
                 total: fromMemory.total,
               });
             }),

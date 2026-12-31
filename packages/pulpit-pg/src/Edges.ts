@@ -26,11 +26,11 @@ import { columnOf, VersionTreeError } from "@thomasfosterau/effect-orm-domain/Ve
 import type { CloseValidity, EdgeRow, EdgeStore, EdgeValues } from "@thomasfosterau/pulpit/Edges";
 import type { Page } from "@thomasfosterau/pulpit/Filter";
 import * as Filter from "@thomasfosterau/pulpit/Filter";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import {
   renderWhere,
@@ -92,11 +92,11 @@ export const makeEdgeTable = (options: {
   readonly columns?: { readonly [field: string]: AnyColumnBuilder };
   readonly uniqueKey?: ReadonlyArray<string>;
 }) => {
-  const endColumns = R.map(options.ends, (column) =>
+  const endColumns = Record.map(options.ends, (column) =>
     Column.uuid().named(column).references(identityId(options.identity), { onDelete: "cascade" }),
   );
   const column = (table: Table.AnyTable, field: string) => {
-    if (!R.has(Table.getColumns(table), field)) {
+    if (!Record.has(Table.getColumns(table), field)) {
       throw new VersionTreeError({
         message: `makeEdgeTable: "${options.name}" has no column "${field}"`,
       });
@@ -112,18 +112,18 @@ export const makeEdgeTable = (options: {
       ...endColumns,
       ...options.columns,
     },
-    (t) =>
-      Arr.isReadonlyArrayNonEmpty(key)
+    (target) =>
+      Array.isReadonlyArrayNonEmpty(key)
         ? [
             Constraint.unique(`${options.name}_unique`)
-              .on(...Arr.map(key, (field) => column(t, field)))
+              .on(...Array.map(key, (field) => column(target, field)))
               .nullsNotDistinct(),
           ]
         : [],
   );
   return storeTable(
     table,
-    ...Arr.map(R.toEntries(options.ends), ([field, name]) =>
+    ...Array.map(Record.toEntries(options.ends), ([field, name]) =>
       Index.make(`${options.name}_${name}`, table, [column(table, field)]),
     ),
   );
@@ -148,14 +148,14 @@ const StoredEdge = Schema.StructWithRest(
 const isEdgeRow = Schema.is(StoredEdge);
 
 /** Node ids as the `IN` list a `uuid` column compares as text. */
-const textIn = (field: FilterColumn, ids: Arr.NonEmptyReadonlyArray<string>) =>
+const textIn = (field: FilterColumn, ids: Array.NonEmptyReadonlyArray<string>) =>
   sql`${field}::text IN (${sql.join(ids, ", ")})`.as(Schema.Boolean);
 
 /** The distinct ids a set read names: none for no id, or more than `MAX_SET_VALUES`. */
-const namedIds = (ids: ReadonlyArray<string>): Option.Option<Arr.NonEmptyReadonlyArray<string>> =>
+const namedIds = (ids: ReadonlyArray<string>): Option.Option<Array.NonEmptyReadonlyArray<string>> =>
   Option.filter(
-    Option.liftPredicate(Arr.dedupe(ids), (named): named is Arr.NonEmptyArray<string> =>
-      Arr.isArrayNonEmpty(named),
+    Option.liftPredicate(Array.dedupe(ids), (named): named is Array.NonEmptyArray<string> =>
+      Array.isArrayNonEmpty(named),
     ),
     (named) => named.length <= Filter.MAX_SET_VALUES,
   );
@@ -164,8 +164,8 @@ const namedIds = (ids: ReadonlyArray<string>): Option.Option<Arr.NonEmptyReadonl
 const asEdgeRows = <A>(
   selected: ReadonlyArray<{ readonly [column: string]: A | Option.Option<A> }>,
 ) => {
-  const rows = Arr.map(selected, fromOptions);
-  return Arr.every(rows, isEdgeRow)
+  const rows = Array.map(selected, fromOptions);
+  return Array.every(rows, isEdgeRow)
     ? Effect.succeed<ReadonlyArray<EdgeRow>>(rows)
     : Effect.die(
         new VersionTreeError({
@@ -176,7 +176,7 @@ const asEdgeRows = <A>(
 
 /** Whether a statement's `RETURNING` names a row. */
 const touchedOne = <A, E, R>(rows: Effect.Effect<ReadonlyArray<A>, E, R>) =>
-  Effect.map(rows, Arr.isReadonlyArrayNonEmpty);
+  Effect.map(rows, Array.isReadonlyArrayNonEmpty);
 
 /**
  * Bind the kernel's `EdgeStore` to one edge family's table, in the caller's
@@ -231,7 +231,7 @@ export const makeEdgeStore = <I>(config: {
   const { table, identity, owners, client } = config;
   const columns: FilterColumns = Table.getColumns(table);
   const column = (field: string): FilterColumn =>
-    Option.getOrElse(R.get(columns, field), () => {
+    Option.getOrElse(Record.get(columns, field), () => {
       throw new VersionTreeError({
         message: `makeEdgeStore: the edge table has no column "${field}"`,
       });
@@ -239,10 +239,10 @@ export const makeEdgeStore = <I>(config: {
   const id = column("id");
   const createdAt = column("createdAt");
   const nodeIdOf = columnOf(identity, "id");
-  const uniqueKey = Arr.map(config.uniqueKey ?? [], (field) => [field, column(field)] as const);
+  const uniqueKey = Array.map(config.uniqueKey ?? [], (field) => [field, column(field)] as const);
 
   /** Each end's rows (its view, the owner joined in) under its alias, and the edge column it joins on. */
-  const ends = Arr.map(R.toEntries(config.ends), ([alias, end]) => ({
+  const ends = Array.map(Record.toEntries(config.ends), ([alias, end]) => ({
     alias,
     rows: leafRows(alias, end.view, owners, `edge_end_${alias}`) satisfies Source,
     on: column(end.column),
@@ -255,22 +255,22 @@ export const makeEdgeStore = <I>(config: {
    * `alias.column`).
    */
   const joinedOf = (db: StoreClient) => {
-    const built = Arr.map(ends, (end) => ({ ...end, source: end.rows(db) }));
-    const joinedColumns: FilterColumns = Arr.reduce(
+    const built = Array.map(ends, (end) => ({ ...end, source: end.rows(db) }));
+    const joinedColumns: FilterColumns = Array.reduce(
       built,
       { ...columns },
       (acc, { alias, source }) => ({
         ...acc,
-        ...R.fromEntries(
-          Arr.map(
-            R.toEntries(source.columns),
+        ...Record.fromEntries(
+          Array.map(
+            Record.toEntries(source.columns),
             ([key, field]) => [`${alias}.${key}`, field] as const,
           ),
         ),
       }),
     );
     const select = <S extends Readonly<Record<string, AnyExpr>>>(selection: S) =>
-      Arr.reduce(built, loose(db).select(selection).from(table), (query, { source, on }) =>
+      Array.reduce(built, loose(db).select(selection).from(table), (query, { source, on }) =>
         query.innerJoin(source.relation, equal(source.id, on)),
       );
     /** A filter over the join, `true` for `always`. */
@@ -280,14 +280,14 @@ export const makeEdgeStore = <I>(config: {
       select,
       predicate,
       columns: joinedColumns,
-      column: (field: string) => R.get(joinedColumns, field),
+      column: (field: string) => Record.get(joinedColumns, field),
     };
   };
 
   const relationOf = (field: string) => `${config.name ?? Table.qualifiedName(table)}.${field}`;
   const embedded = joinedOf(unboundClient);
   /** Each column of the join as a set of ids a filter may name. */
-  const relations: FilterRelations = R.mapEntries(embedded.columns, (member, field) => [
+  const relations: FilterRelations = Record.mapEntries(embedded.columns, (member, field) => [
     relationOf(field),
     {
       columns: embedded.columns,
@@ -299,7 +299,7 @@ export const makeEdgeStore = <I>(config: {
   const edgeFields: FilterColumns = { ...columns, id: sql`${id}::text`.as(Schema.String) };
   /** The values the edge table holds, by field key; a key it lacks is not written. */
   const stored = (values: EdgeValues) =>
-    toOptions(R.filter(values, (_, field) => R.has(columns, field)));
+    toOptions(Record.filter(values, (_, field) => Record.has(columns, field)));
   const counted = sql`count(*)::int`.as(Schema.Int);
   /** The edge row with id `edgeId`. */
   const edgeIs = (edgeId: string) => equal(id, sql`${edgeId}`.as(Schema.String));
@@ -314,7 +314,8 @@ export const makeEdgeStore = <I>(config: {
               .from(table)
               .where(edgeIs(edgeId))
               .limit(1);
-            return Arr.head(yield* asEdgeRows(rows));
+
+            return Array.head(yield* asEdgeRows(rows));
           })
         : Effect.succeedNone,
     list: ({ where, limit, offset, total }) =>
@@ -341,12 +342,13 @@ export const makeEdgeStore = <I>(config: {
           .orderBy(asc(createdAt), asc(id))
           .limit(take)
           .offset(skip);
+
         const exact = Option.getOrElse(
-          Option.map(Arr.head(rows), (row) => row.pageTotal),
+          Option.map(Array.head(rows), (row) => row.pageTotal),
           () => 0,
         );
         return {
-          rows: yield* asEdgeRows(Arr.map(rows, ({ pageTotal: _total, ...row }) => row)),
+          rows: yield* asEdgeRows(Array.map(rows, ({ pageTotal: _total, ...row }) => row)),
           total: exact,
         } satisfies Page<EdgeRow>;
       }),
@@ -365,13 +367,14 @@ export const makeEdgeStore = <I>(config: {
         const rows = yield* joined
           .select({ counted })
           .where(and(sql`${at.value} = ${nodeId}`.as(Schema.Boolean), joined.predicate(where)));
+
         return Option.getOrElse(
-          Option.map(Arr.head(rows), (row) => row.counted),
+          Option.map(Array.head(rows), (row) => row.counted),
           () => 0,
         );
       }),
     existing: (values) =>
-      Arr.isReadonlyArrayNonEmpty(uniqueKey)
+      Array.isReadonlyArrayNonEmpty(uniqueKey)
         ? Effect.gen(function* () {
             const db = yield* client;
             const rows = yield* loose(db)
@@ -379,7 +382,7 @@ export const makeEdgeStore = <I>(config: {
               .from(table)
               .where(
                 and(
-                  ...Arr.map(uniqueKey, ([field, keyColumn]) =>
+                  ...Array.map(uniqueKey, ([field, keyColumn]) =>
                     sql`${keyColumn} IS NOT DISTINCT FROM ${values[field] ?? null}`.as(
                       Schema.Boolean,
                     ),
@@ -387,7 +390,8 @@ export const makeEdgeStore = <I>(config: {
                 ),
               )
               .limit(1);
-            return Option.map(Arr.head(rows), (row) => row.id);
+
+            return Option.map(Array.head(rows), (row) => row.id);
           })
         : Effect.succeedNone,
     insert: (values) =>
@@ -398,7 +402,8 @@ export const makeEdgeStore = <I>(config: {
           .values(stored(values))
           .onConflictDoNothing()
           .returning({ id: sql`${id}::text`.as(Schema.String) });
-        return Option.map(Arr.head(rows), (row) => row.id);
+
+        return Option.map(Array.head(rows), (row) => row.id);
       }),
     delete: (edgeId) =>
       isNodeId(edgeId)
@@ -407,7 +412,7 @@ export const makeEdgeStore = <I>(config: {
           )
         : Effect.succeed(false),
     closeValidity: (edgeId, field, to) =>
-      isNodeId(edgeId) && R.has(columns, field) && field !== "id"
+      isNodeId(edgeId) && Record.has(columns, field) && field !== "id"
         ? Effect.flatMap(client, (db) =>
             // The one statement that updates an edge: the interval's end column alone (EDGE-002).
             touchedOne(
@@ -446,7 +451,8 @@ export const makeEdgeStore = <I>(config: {
           .select({ node: sql`${at}::text`.as(Schema.String), counted })
           .where(and(textIn(at, named), joined.predicate(where)))
           .groupBy(at);
-        return HashMap.fromIterable(Arr.map(rows, (row) => [row.node, row.counted] as const));
+
+        return HashMap.fromIterable(Array.map(rows, (row) => [row.node, row.counted] as const));
       }),
   };
 };

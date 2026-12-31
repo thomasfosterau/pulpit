@@ -37,13 +37,13 @@ import {
   OwnedAccess,
   ReferenceAccess,
 } from "@thomasfosterau/effect-auth";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Eq from "effect/Equal";
+import * as Equal from "effect/Equal";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
@@ -121,7 +121,7 @@ const seamFor = (follows: boolean): FollowerSeam<never, never> => ({
 
 /** effect-auth's spelling of a kernel set: an adapter's query value, or its `nobody` for no members. */
 const authSet = (set: MemberSet): OwnedAccess.FollowingSet =>
-  Eq.equals(set, noMembers) ? OwnedAccess.nobody : OwnedAccess.subquery(set);
+  Equal.equals(set, noMembers) ? OwnedAccess.nobody : OwnedAccess.subquery(set);
 
 const isFollowerOf = (seam: FollowerSeam<never, never>): OwnedAccess.IsFollower["Service"] => ({
   isFollower: seam.isFollower,
@@ -139,10 +139,10 @@ const run = <A>(
   );
 
 describe("canViewOwned ≡ OwnedAccess.canView", () => {
-  const cases = Arr.flatMap(accounts, ([name, viewer]) =>
-    Arr.flatMap(["public", "followers", "private"] as const, (visibility) =>
-      Arr.flatMap([false, true], (draft) =>
-        Arr.map([false, true], (follows) => ({
+  const cases = Array.flatMap(accounts, ([name, viewer]) =>
+    Array.flatMap(["public", "followers", "private"] as const, (visibility) =>
+      Array.flatMap([false, true], (draft) =>
+        Array.map([false, true], (follows) => ({
           label: `${name} × ${visibility} × draft ${String(draft)} × follows ${String(follows)}`,
           viewer,
           visibility,
@@ -186,7 +186,7 @@ const asAuthScope = (scope: ReadScope) =>
     : scope;
 
 describe("readScopeFor ≡ OwnedAccess.readScope", () => {
-  it.effect.each(Arr.map(accounts, ([label, viewer]) => ({ label, viewer })))(
+  it.effect.each(Array.map(accounts, ([label, viewer]) => ({ label, viewer })))(
     "$label",
     ({ viewer }) =>
       Effect.gen(function* () {
@@ -221,19 +221,19 @@ describe("isPubliclyServeable ≡ Cacheability.publiclyServeable (CACHE-AUTH-005
   /* oxlint-disable effect/prefer-option-over-null -- a cached resource's attributes arrive as JSON: `null`, an explicit `undefined` and an absent key are three inputs the gate must each refuse or admit */
   /** An attribute value, or `ABSENT` for a key the attributes omit. */
   type Cell = string | boolean | null | undefined | typeof ABSENT;
-  type Attributes = R.ReadonlyRecord<string, string | boolean | null | undefined>;
+  type Attributes = Record.ReadonlyRecord<string, string | boolean | null | undefined>;
   /* oxlint-enable effect/prefer-option-over-null */
   const ABSENT: unique symbol = Symbol("absent");
   const attributesOf = (entries: ReadonlyArray<readonly [string, Cell]>): Attributes =>
-    Arr.reduce(entries, R.empty<string, Attributes[string]>(), (acc, [key, value]) =>
-      value === ABSENT ? acc : R.set(acc, key, value),
+    Array.reduce(entries, Record.empty<string, Attributes[string]>(), (acc, [key, value]) =>
+      value === ABSENT ? acc : Record.set(acc, key, value),
     );
 
   const draftValues: ReadonlyArray<Cell> = [ABSENT, undefined, false, true, null];
-  const axisCases = Arr.flatMap(
+  const axisCases = Array.flatMap(
     [ABSENT, undefined, "public", "followers", "private", null] satisfies ReadonlyArray<Cell>,
     (visibility) =>
-      Arr.map(draftValues, (draft) => ({
+      Array.map(draftValues, (draft) => ({
         label: `visibility ${String(visibility)} × draft ${String(draft)}`,
         attributes: attributesOf([
           ["visibility", visibility],
@@ -247,13 +247,13 @@ describe("isPubliclyServeable ≡ Cacheability.publiclyServeable (CACHE-AUTH-005
   });
 
   it("is never more lenient on the kernel's further axes", () => {
-    const rows = Arr.flatMap(
+    const rows = Array.flatMap(
       [ABSENT, "approved", "pending", null] satisfies ReadonlyArray<Cell>,
       (moderationState) =>
-        Arr.flatMap(
+        Array.flatMap(
           [ABSENT, null, "2026-01-01T00:00:00.000Z"] satisfies ReadonlyArray<Cell>,
           (deletedAt) =>
-            Arr.map(draftValues, (draft) =>
+            Array.map(draftValues, (draft) =>
               attributesOf([
                 ["visibility", "public"],
                 ["draft", draft],
@@ -263,11 +263,11 @@ describe("isPubliclyServeable ≡ Cacheability.publiclyServeable (CACHE-AUTH-005
             ),
         ),
     );
-    const kernelServes = Arr.filter(rows, (attributes) =>
+    const kernelServes = Array.filter(rows, (attributes) =>
       isPubliclyServeable({ attributes }, { owned: true }),
     );
     expect(kernelServes.length).toBeGreaterThan(0);
-    expect(Arr.filter(kernelServes, (attributes) => !authServeable(attributes))).toEqual([]);
+    expect(Array.filter(kernelServes, (attributes) => !authServeable(attributes))).toEqual([]);
   });
 });
 
@@ -276,8 +276,8 @@ describe("accessPolicyFromGuards ≡ the guard kit's decideRole", () => {
   // The policy answers the ladder alone; an empty-id viewer is anonymous
   // before any rung is asked (the read paths' `knownViewer`), so the
   // empty-id accounts are not ladder questions.
-  const cases = Arr.flatMap(
-    Arr.filterMap(accounts, ([name, viewer]) =>
+  const cases = Array.flatMap(
+    Array.filterMap(accounts, ([name, viewer]) =>
       Option.match(
         Option.filter(viewer, (account) => account.id !== ""),
         {
@@ -287,7 +287,7 @@ describe("accessPolicyFromGuards ≡ the guard kit's decideRole", () => {
       ),
     ),
     ({ name, account }) =>
-      Arr.map(questions, (question) => ({ label: `${name} × ${question}`, account, question })),
+      Array.map(questions, (question) => ({ label: `${name} × ${question}`, account, question })),
   );
 
   it.each(cases)("$label", ({ account, question }) => {
@@ -296,7 +296,7 @@ describe("accessPolicyFromGuards ≡ the guard kit's decideRole", () => {
 
   it("fails closed for a role outside the ladder", () => {
     const outsider = { id: "u-outsider", role: "superuser" };
-    expect(Arr.map(questions, (question) => policy[question](outsider))).toEqual([
+    expect(Array.map(questions, (question) => policy[question](outsider))).toEqual([
       false,
       false,
       false,
@@ -341,24 +341,26 @@ const runWithAudience = <A>(
     Effect.provideService(OwnedAccess.IsMember, audience.member),
   );
 
-const audiences = Arr.flatMap([false, true], (follows) =>
-  Arr.map([false, true], (member) => ({ follows, member })),
+const audiences = Array.flatMap([false, true], (follows) =>
+  Array.map([false, true], (member) => ({ follows, member })),
 );
 
 describe("canViewOwned ≡ OwnedAccess.canView, with an audience seam", () => {
-  const cases = Arr.flatMap(accounts, ([name, viewer]) =>
-    Arr.flatMap(["public", "followers", "group", "private"] as const, (visibility) =>
-      Arr.flatMap([false, true], (published) =>
-        Arr.flatMap([Option.none<string>(), Option.some(GROUP), Option.some("g-other")], (group) =>
-          Arr.map(audiences, ({ follows, member }) => ({
-            label: `${name} × ${visibility} × published ${String(published)} × group ${Option.getOrElse(group, () => "none")} × follows ${String(follows)} × member ${String(member)}`,
-            viewer,
-            visibility,
-            published,
-            group,
-            follows,
-            member,
-          })),
+  const cases = Array.flatMap(accounts, ([name, viewer]) =>
+    Array.flatMap(["public", "followers", "group", "private"] as const, (visibility) =>
+      Array.flatMap([false, true], (published) =>
+        Array.flatMap(
+          [Option.none<string>(), Option.some(GROUP), Option.some("g-other")],
+          (group) =>
+            Array.map(audiences, ({ follows, member }) => ({
+              label: `${name} × ${visibility} × published ${String(published)} × group ${Option.getOrElse(group, () => "none")} × follows ${String(follows)} × member ${String(member)}`,
+              viewer,
+              visibility,
+              published,
+              group,
+              follows,
+              member,
+            })),
         ),
       ),
     ),
@@ -406,7 +408,7 @@ describe("canViewOwned ≡ OwnedAccess.canView, with an audience seam", () => {
 });
 
 describe("readScopeFor ≡ OwnedAccess.readScope ≡ ReferenceAccess.readScope, with an audience seam", () => {
-  it.effect.each(Arr.map(accounts, ([label, viewer]) => ({ label, viewer })))(
+  it.effect.each(Array.map(accounts, ([label, viewer]) => ({ label, viewer })))(
     "$label",
     ({ viewer }) =>
       Effect.gen(function* () {
@@ -425,11 +427,11 @@ describe("canViewReferenceRow ≡ ReferenceAccess.canView", () => {
   const scoped = HashSet.make("visibility", "followersOf", "groupId");
   const unscoped = HashSet.make("followersOf", "groupId");
   const visibilities = ["public", "followers", "group", "private", null, "secret"] as const;
-  const cases = Arr.flatMap(accounts, ([name, viewer]) =>
-    Arr.flatMap(visibilities, (visibility) =>
-      Arr.flatMap([FOLLOWED, "u-stranger", ""], (followersOf) =>
-        Arr.flatMap(audiences, ({ follows, member }) =>
-          Arr.map([true, false], (hasAxis) => ({
+  const cases = Array.flatMap(accounts, ([name, viewer]) =>
+    Array.flatMap(visibilities, (visibility) =>
+      Array.flatMap([FOLLOWED, "u-stranger", ""], (followersOf) =>
+        Array.flatMap(audiences, ({ follows, member }) =>
+          Array.map([true, false], (hasAxis) => ({
             label: `${name} × ${String(visibility)} × followers-of "${followersOf}" × axis ${String(hasAxis)} × follows ${String(follows)} × member ${String(member)}`,
             viewer,
             visibility,

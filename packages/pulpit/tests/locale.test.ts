@@ -4,11 +4,11 @@
  * visibility and publication; the shared (untranslated) columns live once in
  * the chain state and the translated ones per locale.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Order from "effect/Order";
 import * as TestClock from "effect/testing/TestClock";
 import { it } from "@effect/vitest";
@@ -141,6 +141,7 @@ describe("the version chain's locale level", () => {
           });
           const deleted = yield* chain.delete(id, Option.none());
           const back = yield* chain.restoreVersion(id, 0n, Option.none());
+
           return [
             yield* chain.getVersion(id, deleted.version),
             yield* chain.getVersion(id, back.version),
@@ -202,7 +203,9 @@ describe("the locale arm", () => {
 
   it("folds no locale, and more than MAX_SET_VALUES, to never", () => {
     expect(locale([])).toEqual(never);
-    expect(locale(Array.from({ length: MAX_SET_VALUES + 1 }, (_, i) => `l${i}`))).toEqual(never);
+    expect(
+      locale(globalThis.Array.from({ length: MAX_SET_VALUES + 1 }, (_, index) => `l${index}`)),
+    ).toEqual(never);
   });
 
   it("is renamed with the rest of a filter's columns", () => {
@@ -291,6 +294,7 @@ describe("getLocalised", () => {
       const { ops, actAs } = pages();
       const [first, fallback, none] = yield* Effect.gen(function* () {
         const { id } = yield* seed(ops);
+
         return [
           yield* actAs(anonymous, ops.getLocalised(id, ["fr", "en"])),
           yield* actAs(anonymous, ops.getLocalised(id, ["de", "en", "fr"])),
@@ -330,6 +334,7 @@ describe("getLocalised", () => {
       const { ops, actAs } = pages();
       const [hidden, missing, owner] = yield* Effect.gen(function* () {
         const { id } = yield* seed(ops, "private");
+
         return [
           yield* Effect.flip(actAs(as(otherMember), ops.getLocalised(id, ["en"]))),
           yield* Effect.flip(actAs(as(otherMember), ops.getLocalised("nope", ["en"]))),
@@ -352,6 +357,7 @@ describe("getLocalised", () => {
         const publication = yield* Effect.fromOption(ops.publication);
         yield* publication.publish(id);
         yield* ops.update({ id, patch: {}, locales: { fr: { title: "Salut" } } });
+
         return [
           yield* actAs(anonymous, ops.getLocalised(id, ["fr"])),
           yield* actAs(as(member), ops.getLocalised(id, ["fr"])),
@@ -473,6 +479,7 @@ describe("a localised leaf's list", () => {
         const [all, french] = yield* Effect.gen(function* () {
           const { id } = yield* seed(ops);
           yield* ops.update({ id, patch: { colour: "blue" } });
+
           const request = { limit: 10, offset: 0, includeDeleted: false };
           return [
             yield* ops.list({ ...request, where: always }),
@@ -504,11 +511,12 @@ const seeded = (ops: ReturnType<typeof pages>["ops"]) =>
       state: { colour: "green", visibility: "public", draft: false },
       locales: { de: { title: "Hallo" } },
     });
+
     return { both: both.id, french: french.id, german: german.id };
   });
 
 const served = (page: { readonly rows: ReadonlyArray<LocalisedResource<Page>> }) =>
-  Arr.map(page.rows, (row) => [row.resource.id, row.locale, row.resource.title] as const);
+  Array.map(page.rows, (row) => [row.resource.id, row.locale, row.resource.title] as const);
 
 describe("a localised leaf's fallback list", () => {
   const request = {
@@ -541,19 +549,20 @@ describe("a localised leaf's fallback list", () => {
       const { ops, actAs } = pages();
       const [ids, page] = yield* Effect.gen(function* () {
         const seededIds = yield* seeded(ops);
+
         return [
           seededIds,
           yield* actAs(anonymous, ops.listLocalised({ ...request, locales })),
         ] as const;
       });
-      const want = Arr.sort(
-        Arr.map(expected, ([node, tag]) => [ids[node], tag] as const),
+      const want = Array.sort(
+        Array.map(expected, ([node, tag]) => [ids[node], tag] as const),
         Order.mapInput(Order.String, ([id]: readonly [string, string]) => id),
       );
-      expect(Arr.map(page.rows, (row) => [row.resource.id, row.locale] as const)).toEqual(want);
+      expect(Array.map(page.rows, (row) => [row.resource.id, row.locale] as const)).toEqual(want);
       // The total counts nodes, never locale rows.
       expect(page.total).toBe(want.length);
-      expect(Arr.every(page.rows, (row) => row.resource.locale === row.locale)).toBe(true);
+      expect(Array.every(page.rows, (row) => row.resource.locale === row.locale)).toBe(true);
     }),
   );
 
@@ -570,9 +579,11 @@ describe("a localised leaf's fallback list", () => {
           { concurrency: 1 },
         );
       });
-      expect(Arr.map(pagesRead, (page) => page.total)).toEqual([3, 3, 3]);
-      const ids = Arr.flatMap(pagesRead, (page) => Arr.map(page.rows, (row) => row.resource.id));
-      expect(Arr.dedupe(ids)).toHaveLength(3);
+      expect(Array.map(pagesRead, (page) => page.total)).toEqual([3, 3, 3]);
+      const ids = Array.flatMap(pagesRead, (page) =>
+        Array.map(page.rows, (row) => row.resource.id),
+      );
+      expect(Array.dedupe(ids)).toHaveLength(3);
       expect(ids).toHaveLength(3);
     }),
   );
@@ -612,7 +623,7 @@ describe("a localised leaf's fallback list", () => {
           }),
         );
       });
-      expect(Arr.map(page.rows, (row) => row.resource.colour)).toEqual(["red", "green", "blue"]);
+      expect(Array.map(page.rows, (row) => row.resource.colour)).toEqual(["red", "green", "blue"]);
     }),
   );
 
@@ -621,6 +632,7 @@ describe("a localised leaf's fallback list", () => {
       const { ops, actAs } = pages();
       const [stranger, owner] = yield* Effect.gen(function* () {
         yield* seed(ops, "private");
+
         const locales = ["fr", "en"];
         return [
           yield* actAs(as(otherMember), ops.listLocalised({ ...request, locales })),
@@ -647,6 +659,7 @@ describe("a localised leaf's fallback list", () => {
           state: { colour: "blue", visibility: "public", draft: false },
           locales: { de: { title: "Nie" } },
         });
+
         const locales = ["de", "fr"];
         return [
           yield* actAs(anonymous, ops.listLocalised({ ...request, locales })),
@@ -657,10 +670,10 @@ describe("a localised leaf's fallback list", () => {
       });
       // The live version has no German, so a reader falls back to French; the
       // never-published node isn't listed for them at all.
-      expect(Arr.map(reader.rows, (row) => row.locale)).toEqual(["fr"]);
+      expect(Array.map(reader.rows, (row) => row.locale)).toEqual(["fr"]);
       expect(reader.total).toBe(1);
-      expect(Arr.map(owner.rows, (row) => row.locale)).toEqual(["de", "de"]);
-      expect(Arr.map(rung.rows, (row) => row.locale)).toEqual(["de", "de"]);
+      expect(Array.map(owner.rows, (row) => row.locale)).toEqual(["de", "de"]);
+      expect(Array.map(rung.rows, (row) => row.locale)).toEqual(["de", "de"]);
       expect(unpublished).toEqual({ rows: [], total: 0 });
     }),
   );
@@ -721,7 +734,7 @@ describe("a localised leaf's writes", () => {
         (tag) => rejected(ops.update({ id, patch: {}, locales: { [tag]: { title: "x" } } })),
         { concurrency: 1 },
       );
-      expect(Arr.dedupe(refusals)).toEqual(["WriteRejected"]);
+      expect(Array.dedupe(refusals)).toEqual(["WriteRejected"]);
       yield* ops.update({ id, patch: {}, locales: { "en-au": null } });
       // A carry-forward key is no write, and dropping a locale names no column.
       yield* ops.update({ id, patch: { title: undefined }, locales: { fr: null } });
@@ -786,7 +799,7 @@ describe("a localised leaf's before hooks", () => {
     run: (event) => Effect.succeed(event.patch),
     locales: (event) =>
       Effect.succeed(
-        R.map(event.locales ?? {}, (change) =>
+        Record.map(event.locales ?? {}, (change) =>
           change === null || change === undefined
             ? change
             : { ...change, title: textOf(change["title"] ?? null).toUpperCase() },

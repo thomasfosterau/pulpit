@@ -16,7 +16,7 @@ import {
   makeInMemoryMembershipStore,
 } from "@thomasfosterau/pulpit/testing";
 import { eq } from "@thomasfosterau/effect-orm/Expr";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -24,7 +24,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as SqlError from "effect/sql/SqlError";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { beforeEach, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeGroupOwners, makeMembershipStore } from "../../src/Memberships.ts";
@@ -52,7 +52,9 @@ const seeded: ReadonlyArray<readonly [string, string]> = [
 let memoryOwners = makeInMemoryGroupOwners(seeded);
 
 const at = (minute: number) =>
-  DateTime.toDate(DateTime.makeUnsafe(`2026-11-01T12:${String(minute).padStart(2, "0")}:00.000Z`));
+  DateTime.toDate(
+    DateTime.makeUnsafe(`2026-11-01T12:${globalThis.String(minute).padStart(2, "0")}:00.000Z`),
+  );
 const member = (
   groupId: string,
   accountId: string,
@@ -86,8 +88,8 @@ beforeEach(() =>
       const db = yield* Db;
       yield* db
         .insert(accounts)
-        .values(Arr.map(["ana", "ben", "cy", "dee", "eve", "fay", "gus"], (id) => ({ id })));
-      yield* db.insert(groups).values(Arr.map(seeded, ([id, ownerId]) => ({ id, ownerId })));
+        .values(Array.map(["ana", "ben", "cy", "dee", "eve", "fay", "gus"], (id) => ({ id })));
+      yield* db.insert(groups).values(Array.map(seeded, ([id, ownerId]) => ({ id, ownerId })));
     }),
   ),
 );
@@ -109,8 +111,11 @@ const sequence = <A, E>(calls: ReadonlyArray<Call<A, E>>) =>
 const agree = <A, E>(calls: ReadonlyArray<Call<A, E>>) =>
   Effect.gen(function* () {
     const answers = yield* sequence(calls);
-    expect(Arr.map(answers, (a) => a.sql)).toEqual(Arr.map(answers, (a) => a.memory));
-    return Arr.map(answers, (a) => a.sql);
+
+    expect(Array.map(answers, (answer) => answer.sql)).toEqual(
+      Array.map(answers, (answer) => answer.memory),
+    );
+    return Array.map(answers, (answer) => answer.sql);
   });
 
 const membershipCalls = () => [
@@ -146,8 +151,8 @@ const seedMemberships = () => agree(membershipCalls());
 
 type Keyed = { readonly groupId: string; readonly accountId: string };
 const byKey = Order.combine(
-  Order.mapInput(Str.Order, (row: Keyed) => row.groupId),
-  Order.mapInput(Str.Order, (row: Keyed) => row.accountId),
+  Order.mapInput(String.Order, (row: Keyed) => row.groupId),
+  Order.mapInput(String.Order, (row: Keyed) => row.accountId),
 );
 const storedRows = () =>
   Effect.gen(function* () {
@@ -157,17 +162,18 @@ const storedRows = () =>
         return yield* db.select().from(memberships);
       }),
     );
+
     return {
-      active: Arr.sort(
-        Arr.map(
-          Arr.filter(rows, (row) => row.status === "active"),
+      active: Array.sort(
+        Array.map(
+          Array.filter(rows, (row) => row.status === "active"),
           ({ groupId, accountId, role, at: since }) => ({ groupId, accountId, role, at: since }),
         ),
         byKey,
       ),
-      pending: Arr.sort(
-        Arr.map(
-          Arr.filter(rows, (row) => row.status === "pending"),
+      pending: Array.sort(
+        Array.map(
+          Array.filter(rows, (row) => row.status === "pending"),
           ({ groupId, accountId, role, invitedBy, at: since }) => ({
             groupId,
             accountId,
@@ -183,8 +189,8 @@ const storedRows = () =>
 const expectSameRows = () =>
   Effect.gen(function* () {
     const rows = yield* storedRows();
-    expect(rows.active).toEqual(Arr.sort(memory.rows(), byKey));
-    expect(rows.pending).toEqual(Arr.sort(memory.pending(), byKey));
+    expect(rows.active).toEqual(Array.sort(memory.rows(), byKey));
+    expect(rows.pending).toEqual(Array.sort(memory.pending(), byKey));
   });
 /** The groups `set` holds: every group is a row of `groups`, so none is missed. */
 const groupIds = (set: MemberSet) =>
@@ -196,7 +202,8 @@ const groupIds = (set: MemberSet) =>
         .from(groups)
         .where(renderWhere(isIn("id", set), { id: groups.id }, store.relations))
         .orderBy(groups.id);
-      return Arr.map(rows, (row) => row.id);
+
+      return Array.map(rows, (row) => row.id);
     }),
   );
 
@@ -226,7 +233,7 @@ describe("MembershipStore over the database agrees with the in-memory store", ()
       ]);
       expect(yield* run(store.roleOf("g1", "cy"))).toEqual(Option.none());
       expect(yield* groupIds(store.groupsOf("dee"))).toEqual(
-        Arr.filter(["g1", "g2", "g3", "g4"], (id) =>
+        Array.filter(["g1", "g2", "g3", "g4"], (id) =>
           evaluate(isIn("id", memory.groupsOf("dee")), { id }, { now: at(0) }),
         ),
       );
@@ -243,13 +250,13 @@ describe("MembershipStore over the database agrees with the in-memory store", ()
         { limit: 5, offset: 9 },
       ];
       yield* agree(
-        Arr.map(pages, (page) => ({
+        Array.map(pages, (page) => ({
           sql: store.list({ groupId: "g1", ...page }),
           memory: memory.list({ groupId: "g1", ...page }),
         })),
       );
       yield* agree([
-        ...Arr.map(pages, (page) => ({
+        ...Array.map(pages, (page) => ({
           sql: store.invitations({ by: "group", groupId: "g1", ...page }),
           memory: memory.invitations({ by: "group", groupId: "g1", ...page }),
         })),
@@ -379,7 +386,7 @@ describe("GroupOwnerStore over the database agrees with the in-memory store", ()
           ]),
         ).toEqual([2, 1, 0]);
         yield* agree(
-          Arr.map(["g1", "g2", "g3", "g4", "g9"], (id) => ({
+          Array.map(["g1", "g2", "g3", "g4", "g9"], (id) => ({
             sql: owners.ownerOf(id),
             memory: memoryOwners.ownerOf(id),
           })),
@@ -402,8 +409,8 @@ describe("beyond the in-memory fakes", () => {
         }),
       );
       const rows = yield* storedRows();
-      expect(Arr.filter(rows.active, (row) => row.groupId === "g4")).toEqual([]);
-      expect(Arr.filter(rows.pending, (row) => row.invitedBy === "gus")).toEqual([]);
+      expect(Array.filter(rows.active, (row) => row.groupId === "g4")).toEqual([]);
+      expect(Array.filter(rows.pending, (row) => row.invitedBy === "gus")).toEqual([]);
     }),
   );
 

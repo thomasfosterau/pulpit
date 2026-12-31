@@ -10,7 +10,7 @@
  * @module tests/mentions
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";
@@ -73,7 +73,7 @@ const mentioning = (extraBefore: ReadonlyArray<BeforeWriteHook<never, never>> = 
     now: NOW,
   });
   const accounts = makeInMemoryNodes([]);
-  Arr.forEach([member, otherMember, moderator], (account) => {
+  Array.forEach([member, otherMember, moderator], (account) => {
     accounts.put({ id: account.id, version: 0n, action: "create" });
   });
   const ends: EdgeEnds<never, never> = {
@@ -136,7 +136,7 @@ const mentioning = (extraBefore: ReadonlyArray<BeforeWriteHook<never, never>> = 
         content: [
           {
             type: "paragraph",
-            content: [...Arr.map(ids, mentionNode), ...Arr.map(refs, nodeRefNode)],
+            content: [...Array.map(ids, mentionNode), ...Array.map(refs, nodeRefNode)],
           },
         ],
       }),
@@ -149,7 +149,7 @@ const mentioning = (extraBefore: ReadonlyArray<BeforeWriteHook<never, never>> = 
       (value) => value.id,
     );
   const edgePairs = () =>
-    Arr.map(
+    Array.map(
       edges.rows(),
       (row) => `${textOf(row.nodeId ?? null)}->${textOf(row.accountId ?? null)}`,
     );
@@ -158,7 +158,7 @@ const mentioning = (extraBefore: ReadonlyArray<BeforeWriteHook<never, never>> = 
     Effect.map(
       as(who, mentions.list({ limit: 100, offset: 0, where: eq("accountId", accountId) })),
       (page) =>
-        Arr.map(
+        Array.map(
           page.rows,
           (row) => `${textOf(row.nodeId ?? null)}->${textOf(row.accountId ?? null)}`,
         ),
@@ -384,7 +384,7 @@ describe("the mention family's list is gated on the node end (EDGE-001)", () => 
           Option.some(member),
           mentions.list({ limit: 100, offset: 0, where: eq("nodeId", privateId) }),
         );
-        const hidden = Arr.head(page.rows);
+        const hidden = Array.head(page.rows);
         expect(Option.isSome(hidden)).toBe(true);
         if (Option.isNone(hidden)) return;
         expect(yield* failureTag(as(Option.some(otherMember), mentions.get(hidden.value.id)))).toBe(

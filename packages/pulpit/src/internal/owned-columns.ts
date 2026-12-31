@@ -14,9 +14,9 @@
 import type * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { Visibility } from "../Content.ts";
 import type { ColumnValue } from "../VersionChain.ts";
 import {
@@ -105,7 +105,10 @@ export const ownedFacts = (
   access: OwnedColumns,
   row: { readonly [column: string]: ColumnValue },
 ): OwnedRowFacts => ({
-  ownerId: Option.filter(Option.liftPredicate(row[access.ownerColumn], P.isString), Str.isNonEmpty),
+  ownerId: Option.filter(
+    Option.liftPredicate(row[access.ownerColumn], Predicate.isString),
+    String.isNonEmpty,
+  ),
   visibility: Option.getOrElse(
     Option.liftPredicate(row[access.visibilityColumn], isVisibility),
     (): Visibility => "private",
@@ -113,7 +116,7 @@ export const ownedFacts = (
   draft: Option.exists(access.draftColumn, (column) => row[column] !== false),
   unapproved: Option.exists(access.moderationColumn, (column) => row[column] !== "approved"),
   groupId: Option.flatMap(Option.fromUndefinedOr(access.groupColumn), (column) =>
-    Option.liftPredicate(row[column], P.isString),
+    Option.liftPredicate(row[column], Predicate.isString),
   ),
 });
 

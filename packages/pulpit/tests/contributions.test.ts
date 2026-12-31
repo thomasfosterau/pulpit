@@ -17,7 +17,7 @@
 import { it } from "@effect/vitest";
 import * as Translator from "@thomasfosterau/effect-l10n/Translator";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -47,7 +47,7 @@ const fixture = () => {
 };
 
 const states = (records: ReadonlyArray<Effective>) =>
-  Arr.map(records, ({ contribution, review }) => [contribution.id, review.state] as const);
+  Array.map(records, ({ contribution, review }) => [contribution.id, review.state] as const);
 
 const passage = (block: string): Scope => ({
   _tag: "Passage",
@@ -273,7 +273,7 @@ describe("the translation sweep", () => {
         }),
       );
       expect(
-        Arr.map(store.contributions(), ({ version, scope, activity }) => ({
+        Array.map(store.contributions(), ({ version, scope, activity }) => ({
           version,
           scope,
           activity,
@@ -344,7 +344,7 @@ describe("an accepted translation proposal", () => {
         reviewerId: "u-editor",
       });
       expect(
-        Arr.map(store.contributions(), ({ version, scope, at }) => ({ version, scope, at })),
+        Array.map(store.contributions(), ({ version, scope, at }) => ({ version, scope, at })),
       ).toEqual([{ version: 1n, scope: { _tag: "Locale", locale: "fr" }, at: submittedAt }]);
       const [only] = yield* contributions.at("n-1", 1n);
       expect(only?.review).toMatchObject({ state: "reviewed", by: Option.some("u-editor") });

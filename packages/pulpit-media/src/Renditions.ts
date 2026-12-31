@@ -154,6 +154,7 @@ export const imageRenditions = <E, R>(
       Option.fromUndefinedOr(ratio),
       parsed,
     );
+
     return { rendition, size: imageSize(rendition) };
   });
 

@@ -23,7 +23,7 @@ import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import {
   blobKey,
   ContentHash,
@@ -66,7 +66,7 @@ describe("the content hash", () => {
   });
 
   it("the file fields are on the resource only", () => {
-    expect(R.keys(fileResourceFields)).toEqual([
+    expect(Record.keys(fileResourceFields)).toEqual([
       "contentHash",
       "byteSize",
       "mediaType",
@@ -333,6 +333,7 @@ describe("confirmBytes — the bytes must be the version's", () => {
               const bytes = yield* blobs.get(key);
               if (!checksum || Option.isNone(head) || Option.isNone(bytes)) return head;
               const contentHash = Option.some(yield* sha256Hex(bytes.value));
+
               return Option.some({ ...head.value, contentHash });
             }),
         };

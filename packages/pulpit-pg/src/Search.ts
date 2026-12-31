@@ -19,7 +19,7 @@ import type * as Table from "@thomasfosterau/effect-orm/Table";
 import type { SearchBranch } from "@thomasfosterau/pulpit/Search";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import type { FilterColumns, FilterRelations } from "./Filter.ts";
 import type { ClientKey, StoreError } from "./internal/client.ts";
 import type { NodeOwnerTable } from "./internal/owners.ts";
@@ -151,7 +151,7 @@ export const fullTextRank =
   (columns, query) => {
     const vector = options.vector(columns);
     const tsquery = sql`websearch_to_tsquery(${options.config ?? "simple"}::regconfig, ${query})`;
-    return Str.isEmpty(Str.trim(query))
+    return String.isEmpty(String.trim(query))
       ? Option.none()
       : Option.some({
           matches: sql`(${vector}) @@ ${tsquery}`.as(Schema.Boolean),

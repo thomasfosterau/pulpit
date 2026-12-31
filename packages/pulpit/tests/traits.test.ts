@@ -86,6 +86,7 @@ const approvedComment = Effect.fnUntraced(function* () {
     actorId: ACTOR,
   });
   yield* Transaction.atomically(Aggregate.execute(CommentLeaf.aggregate, id, approve));
+
   return id;
 });
 

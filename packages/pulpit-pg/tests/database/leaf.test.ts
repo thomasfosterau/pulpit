@@ -19,7 +19,7 @@ import {
   versionChainConformance,
 } from "@thomasfosterau/pulpit/testing";
 import type { LeafRow } from "@thomasfosterau/pulpit/Subtype";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -149,9 +149,9 @@ describe("a typed leaf over the database — beyond the conformance suite", () =
           { concurrency: 1 },
         );
         const agreed = (rows: ReadonlyArray<LeafRow>) =>
-          Arr.map(rows, (row) => [
+          Array.map(rows, (row) => [
             row.id,
-            ...Arr.map(["locale", ...columns], (column) => row[column] ?? null),
+            ...Array.map(["locale", ...columns], (column) => row[column] ?? null),
           ]);
         const query = {
           where: always,
@@ -175,7 +175,7 @@ describe("a typed leaf over the database — beyond the conformance suite", () =
         expect(shared).toEqual(Option.some("Tea"));
         expect(Option.map(yield* memory.get(ID), (row) => row["heading"])).toEqual(shared);
         expect(
-          Arr.filter(Arr.fromIterable(store.columns), (key) => /InLocale$|^locale./.test(key)),
+          Array.filter(Array.fromIterable(store.columns), (key) => /InLocale$|^locale./.test(key)),
         ).toEqual([]);
       }),
   );

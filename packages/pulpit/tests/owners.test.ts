@@ -3,10 +3,10 @@
  * owners of `list`'s rows for every viewer, gated and ungated, and
  * `readableOwners` is their exact union across leaves.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as TestClock from "effect/testing/TestClock";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
@@ -78,9 +78,9 @@ const seeded = (gated: boolean) => {
     });
   const owners = [member, otherMember, follower];
   const seed = Effect.forEach(
-    Arr.flatMap(owners, (owner) =>
-      Arr.flatMap(["public", "followers", "private"], (visibility) =>
-        Arr.map([false, true], (draft) => ({ owner, visibility, draft })),
+    Array.flatMap(owners, (owner) =>
+      Array.flatMap(["public", "followers", "private"], (visibility) =>
+        Array.map([false, true], (draft) => ({ owner, visibility, draft })),
       ),
     ),
     ({ owner, visibility, draft }) =>
@@ -94,6 +94,7 @@ const seeded = (gated: boolean) => {
           const lifecycle = yield* Effect.fromOption(ops.publication);
           yield* actAs(as(owner), lifecycle.publish(id));
         }
+
         return id;
       }),
     { concurrency: 1 },
@@ -109,9 +110,9 @@ const seeded = (gated: boolean) => {
 };
 
 describe("SubtypeOps.owners", () => {
-  const cases = Arr.flatMap([false, true], (gated) =>
-    Arr.flatMap(viewers, ([name, viewer]) =>
-      Arr.map([false, true], (includeDeleted) => ({
+  const cases = Array.flatMap([false, true], (gated) =>
+    Array.flatMap(viewers, ([name, viewer]) =>
+      Array.map([false, true], (includeDeleted) => ({
         label: `${name}, ${gated ? "publish-gated" : "ungated"}${includeDeleted ? ", deleted included" : ""}`,
         gated,
         viewer,
@@ -143,11 +144,11 @@ describe("SubtypeOps.owners", () => {
           ),
         ),
       );
-      const expected = Arr.sort(
-        Arr.dedupe(
-          Arr.flatMap(listed.rows, (row) => {
+      const expected = Array.sort(
+        Array.dedupe(
+          Array.flatMap(listed.rows, (row) => {
             const owner = row["ownerId"];
-            return P.isString(owner) ? [owner] : [];
+            return Predicate.isString(owner) ? [owner] : [];
           }),
         ),
         byCodePoint,
@@ -165,7 +166,9 @@ describe("SubtypeOps.owners", () => {
           actAs(anonymous, ops.owners({ limit: 10, offset: 0, includeDeleted: false })),
         ),
       );
-      expect(owners.rows).toEqual(Arr.sort([member.id, otherMember.id, follower.id], byCodePoint));
+      expect(owners.rows).toEqual(
+        Array.sort([member.id, otherMember.id, follower.id], byCodePoint),
+      );
     }),
   );
 
@@ -190,7 +193,7 @@ describe("SubtypeOps.owners", () => {
                   limit: 10,
                   offset: 0,
                   includeDeleted: false,
-                  among: Arr.makeBy(MAX_SET_VALUES + 1, (i) => `u-${i}`),
+                  among: Array.makeBy(MAX_SET_VALUES + 1, (index) => `u-${index}`),
                 }),
               ],
               { concurrency: 1 },
@@ -211,8 +214,8 @@ describe("SubtypeOps.owners", () => {
               actAs(as(admin), ops.owners({ limit: value, offset: value, includeDeleted: false })),
             ),
             (nonFinite) => {
-              expect(Arr.sort(nonFinite.rows, byCodePoint)).toEqual(
-                Arr.sort([member.id, otherMember.id, follower.id], byCodePoint),
+              expect(Array.sort(nonFinite.rows, byCodePoint)).toEqual(
+                Array.sort([member.id, otherMember.id, follower.id], byCodePoint),
               );
             },
           ),
@@ -338,7 +341,7 @@ describe("readableOwners", () => {
           );
         }),
       );
-      expect(union.rows).toEqual(Arr.sort([member.id, otherMember.id, follower.id], byCodePoint));
+      expect(union.rows).toEqual(Array.sort([member.id, otherMember.id, follower.id], byCodePoint));
     }),
   );
 });

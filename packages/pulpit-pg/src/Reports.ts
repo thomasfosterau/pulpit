@@ -27,7 +27,7 @@ import {
   type ReportStore,
 } from "@thomasfosterau/pulpit/Moderation";
 import type { Page } from "@thomasfosterau/pulpit/Filter";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -89,11 +89,14 @@ export const makeReportTable = (options: {
       resolvedBy: Column.text().named("resolved_by").nullable(),
       resolutionNote: Column.text().named("resolution_note").nullable(),
     },
-    (t) => [
-      Constraint.check(`${name}_status`, sql`${t.status} IN ('open', 'resolved', 'dismissed')`),
+    (target) => [
+      Constraint.check(
+        `${name}_status`,
+        sql`${target.status} IN ('open', 'resolved', 'dismissed')`,
+      ),
       Constraint.check(
         `${name}_resolution`,
-        sql`(${t.status} = 'open') = (${t.resolvedAt} IS NULL) AND (${t.status} = 'open') = (${t.resolvedBy} IS NULL)`,
+        sql`(${target.status} = 'open') = (${target.resolvedAt} IS NULL) AND (${target.status} = 'open') = (${target.resolvedBy} IS NULL)`,
       ),
     ],
   );
@@ -152,7 +155,7 @@ const toRow = (row: typeof StoredRow.Type): ReportRow => ({
 
 /** Selected rows as the kernel's `ReportRow`s; a row outside the contract is a defect. */
 const toRows = (rows: ReadonlyArray<object>): Effect.Effect<ReadonlyArray<ReportRow>> =>
-  Effect.map(Effect.orDie(decodeStored(rows)), Arr.map(toRow));
+  Effect.map(Effect.orDie(decodeStored(rows)), Array.map(toRow));
 
 /**
  * Bind the kernel's `ReportStore` to the report table, in the caller's
@@ -231,7 +234,8 @@ export const makeReportStore = <I>(config: {
             .where(eq(table.id, id))
             .limit(1);
           const rows = yield* locked ? query.for("update", { of: [table] }) : query;
-          return Arr.head(yield* toRows(rows));
+
+          return Array.head(yield* toRows(rows));
         })
       : Effect.succeedNone;
 
@@ -274,7 +278,7 @@ export const makeReportStore = <I>(config: {
       isNodeId(id) ? Effect.asVoid(closeWhere(eq(table.id, id), resolution)) : Effect.void,
     closeOpen: (targetId, resolution) =>
       isNodeId(targetId)
-        ? Effect.map(closeWhere(eq(table.targetId, targetId), resolution), Arr.length)
+        ? Effect.map(closeWhere(eq(table.targetId, targetId), resolution), Array.length)
         : Effect.succeed(0),
     eraseReporter: ({ accountId, replacement, limit }) =>
       // A report the account filed goes; on every other one it resolved,
@@ -317,11 +321,12 @@ export const makeReportStore = <I>(config: {
           .orderBy(desc(table.filedAt), desc(table.id))
           .limit(take)
           .offset(skip);
-        const reports = yield* toRows(Arr.map(rows, ({ pageTotal: _total, ...row }) => row));
-        const exact = yield* Option.match(Arr.head(rows), {
+        const reports = yield* toRows(Array.map(rows, ({ pageTotal: _total, ...row }) => row));
+        const exact = yield* Option.match(Array.head(rows), {
           onSome: (row) => Effect.succeed(row.pageTotal),
           onNone: () => (offset > 0 ? counted(rendered) : Effect.succeed(0)),
         });
+
         return { rows: reports, total: exact } satisfies Page<ReportRow>;
       }),
   };

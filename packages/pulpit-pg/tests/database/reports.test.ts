@@ -12,7 +12,7 @@ import { always, and, eq, type ListFilter } from "@thomasfosterau/pulpit/Filter"
 import type { ReportRow } from "@thomasfosterau/pulpit/Moderation";
 import { makeInMemoryReportStore } from "@thomasfosterau/pulpit/testing";
 import * as Table from "@thomasfosterau/effect-orm/Table";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -35,8 +35,8 @@ const store = makeReportStore({
 });
 let memory = makeInMemoryReportStore();
 
-const node = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const reportId = (n: number) => `00000000-0000-4000-a000-${String(n).padStart(12, "0")}`;
+const node = (count: number) => `00000000-0000-4000-8000-${String(count).padStart(12, "0")}`;
+const reportId = (count: number) => `00000000-0000-4000-a000-${String(count).padStart(12, "0")}`;
 const at = (minute: number) =>
   DateTime.toDate(DateTime.makeUnsafe(`2026-01-01T00:${String(minute).padStart(2, "0")}:00.000Z`));
 
@@ -53,18 +53,18 @@ const noteState = { body: "note", visibility: "public", draft: false };
 
 /** One open report on `target` (of `type`) by `reporter`, filed at minute `minute`. */
 const report = (
-  n: number,
+  count: number,
   target: number,
   type: string,
   reporter: string,
   minute: number,
 ): ReportRow => ({
-  id: reportId(n),
+  id: reportId(count),
   targetId: node(target),
   targetType: type,
   reporterId: reporter,
-  reason: n % 2 === 0 ? "spam" : "harassment",
-  details: n === 1 ? Option.some("see the second paragraph") : Option.none(),
+  reason: count % 2 === 0 ? "spam" : "harassment",
+  details: count === 1 ? Option.some("see the second paragraph") : Option.none(),
   status: "open",
   filedAt: at(minute),
   resolvedAt: Option.none(),
@@ -92,7 +92,8 @@ beforeEach(() =>
         const actorId = Option.none<string>();
         yield* Effect.forEach(
           [1, 2, 4],
-          (n) => chains.posts.create({ id: Option.some(node(n)), state: postState, actorId }),
+          (count) =>
+            chains.posts.create({ id: Option.some(node(count)), state: postState, actorId }),
           { concurrency: 1 },
         );
         yield* chains.notes.create({ id: Option.some(node(3)), state: noteState, actorId });
@@ -138,8 +139,12 @@ const resolutions = [
 ] as const;
 const closeBoth = () =>
   Effect.gen(function* () {
-    yield* run(Effect.forEach(resolutions, ([id, r]) => store.close(id, r), { concurrency: 1 }));
-    yield* Effect.forEach(resolutions, ([id, r]) => memory.close(id, r), { concurrency: 1 });
+    yield* run(
+      Effect.forEach(resolutions, ([id, result]) => store.close(id, result), { concurrency: 1 }),
+    );
+    yield* Effect.forEach(resolutions, ([id, result]) => memory.close(id, result), {
+      concurrency: 1,
+    });
   });
 const closeOpenBoth = () =>
   Effect.gen(function* () {
@@ -163,7 +168,7 @@ const closeOpenBoth = () =>
 describe("ReportStore over the database agrees with the in-memory store", () => {
   it.live("get reads the row with its target's type; an unknown or malformed id none", () =>
     Effect.gen(function* () {
-      const ids = Arr.map([1, 2, 3, 4, 5, 6, 7], reportId);
+      const ids = Array.map([1, 2, 3, 4, 5, 6, 7], reportId);
       expect(yield* run(Effect.forEach(ids, store.get, { concurrency: 1 }))).toEqual(
         yield* Effect.forEach(ids, memory.get, { concurrency: 1 }),
       );
@@ -208,7 +213,9 @@ describe("ReportStore over the database agrees with the in-memory store", () => 
       expect(withoutTotalPast.memory).toEqual({ rows: [], more: false });
       // Newest first, `id DESC` on the 00:07 tie.
       const all = yield* run(store.list({ where: always, limit: 100, offset: 0 }));
-      expect(Arr.map(all.rows, (row) => row.id)).toEqual(Arr.map([5, 3, 2, 1, 6, 7, 4], reportId));
+      expect(Array.map(all.rows, (row) => row.id)).toEqual(
+        Array.map([5, 3, 2, 1, 6, 7, 4], reportId),
+      );
     }),
   );
 
@@ -282,6 +289,7 @@ describe("ReportStore over the database agrees with the in-memory store", () => 
           Effect.gen(function* () {
             const locked = yield* store.lock(reportId(3));
             const elsewhere = yield* lockElsewhere();
+
             return { locked, elsewhere };
           }),
         );
@@ -304,9 +312,9 @@ describe("ReportStore over the database agrees with the in-memory store", () => 
         const query = { accountId: "u-2", replacement: "erased", limit: 1 };
         const counts = {
           sql: yield* run(
-            Effect.forEach(Arr.range(1, 5), () => store.eraseReporter(query), { concurrency: 1 }),
+            Effect.forEach(Array.range(1, 5), () => store.eraseReporter(query), { concurrency: 1 }),
           ),
-          memory: yield* Effect.forEach(Arr.range(1, 5), () => memory.eraseReporter(query), {
+          memory: yield* Effect.forEach(Array.range(1, 5), () => memory.eraseReporter(query), {
             concurrency: 1,
           }),
         };
@@ -336,9 +344,11 @@ describe("ReportStore over the database agrees with the in-memory store", () => 
 
   it.live("mintId mints a fresh UUID", () =>
     Effect.gen(function* () {
-      const [a, b] = yield* run(Effect.all([store.mintId, store.mintId], { concurrency: 1 }));
-      expect(a).toMatch(/^[0-9a-f-]{36}$/u);
-      expect(a).not.toBe(b);
+      const [left, right] = yield* run(
+        Effect.all([store.mintId, store.mintId], { concurrency: 1 }),
+      );
+      expect(left).toMatch(/^[0-9a-f-]{36}$/u);
+      expect(left).not.toBe(right);
     }),
   );
 });

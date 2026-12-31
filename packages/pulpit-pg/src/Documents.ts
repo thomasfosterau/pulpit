@@ -21,7 +21,7 @@ import { sql, type AnyExpr } from "@thomasfosterau/effect-orm/Expr";
 import * as Column from "@thomasfosterau/effect-orm-pg/Column";
 import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
 import { DocumentHash, type DocumentStore } from "@thomasfosterau/pulpit/Documents";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
@@ -115,7 +115,7 @@ export const makeDocumentStore = <Document extends Schema.Json, I>(config: {
           .values({ document })
           .onConflictDoNothing()
           .returning({ hash: hashText(table) });
-        return yield* Option.match(Arr.head(inserted), {
+        return yield* Option.match(Array.head(inserted), {
           onSome: ({ hash }) => Effect.succeed({ hash, inserted: true }),
           onNone: Effect.fnUntraced(function* () {
             const rows = yield* selectRows(
@@ -123,8 +123,9 @@ export const makeDocumentStore = <Document extends Schema.Json, I>(config: {
               Schema.Struct({ hash: Schema.String }),
             );
             const hash = yield* Effect.orDie(
-              Effect.fromOption(Option.map(Arr.head(rows), (row) => row.hash)),
+              Effect.fromOption(Option.map(Array.head(rows), (row) => row.hash)),
             );
+
             return { hash, inserted: false };
           }),
         });
@@ -139,20 +140,22 @@ export const makeDocumentStore = <Document extends Schema.Json, I>(config: {
               .where(sql`${table.hashId} = ${hashKey(hash)}`.as(Schema.Boolean))
               .limit(1);
             return yield* Effect.transposeOption(
-              Option.map(Arr.head(rows), (row) => Effect.orDie(decodeDocument(row.document))),
+              Option.map(Array.head(rows), (row) => Effect.orDie(decodeDocument(row.document))),
             );
           })
         : Effect.succeedNone,
     getMany: (hashes) => {
-      const valid = Arr.dedupe(Arr.filter(hashes, isDocumentHash));
-      if (!Arr.isReadonlyArrayNonEmpty(valid)) return Effect.succeed(HashMap.empty());
+      const valid = Array.dedupe(Array.filter(hashes, isDocumentHash));
+      if (!Array.isReadonlyArrayNonEmpty(valid)) return Effect.succeed(HashMap.empty());
       return Effect.gen(function* () {
         const db = yield* client;
         const rows = yield* db
           .select({ hash: hashText(table), document: table.document })
           .from(table)
           .where(
-            sql`${table.hashId} IN (${sql.join(Arr.map(valid, hashKey), ", ")})`.as(Schema.Boolean),
+            sql`${table.hashId} IN (${sql.join(Array.map(valid, hashKey), ", ")})`.as(
+              Schema.Boolean,
+            ),
           )
           .limit(valid.length);
         const documents = yield* Effect.forEach(
@@ -164,6 +167,7 @@ export const makeDocumentStore = <Document extends Schema.Json, I>(config: {
             ),
           { concurrency: 1 },
         );
+
         return HashMap.fromIterable(documents);
       });
     },

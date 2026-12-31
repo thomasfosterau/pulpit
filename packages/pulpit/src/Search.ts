@@ -47,7 +47,7 @@ import type { SubtypeOps } from "./Subtype.ts";
 import type { AccessPolicy, FollowerSeam, Viewer } from "./Viewer.ts";
 import { SubtypeDeclarationError } from "./internal/declaration-error.ts";
 import { listScope, ownHeadsOf, readsEveryHead } from "./internal/read-scope.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
@@ -167,20 +167,20 @@ export const fuseRankings = (
   branches: ReadonlyArray<BranchRanking>,
   options: FusionOptions = {},
 ): ReadonlyArray<FusedHit> => {
-  const k =
+  const optionsK =
     options.k !== undefined && Number.isFinite(options.k) && options.k > 0 ? options.k : RRF_K;
   const perBranch = bounded(Option.fromUndefinedOr(options.perBranch));
-  const contributions = Arr.flatMap(branches, (branch) => {
+  const contributions = Array.flatMap(branches, (branch) => {
     const weight = weightOf(branch);
-    return Arr.map(
-      Arr.take(
-        Arr.dedupeWith(branch.hits, (a, b) => a.id === b.id),
+    return Array.map(
+      Array.take(
+        Array.dedupeWith(branch.hits, (left, right) => left.id === right.id),
         perBranch,
       ),
       (hit, index) => ({ id: hit.id, branch: branch.name, rank: index + 1, weight }),
     );
   });
-  const fused = Arr.reduce(contributions, HashMap.empty<string, FusedHit>(), (acc, entry) => {
+  const fused = Array.reduce(contributions, HashMap.empty<string, FusedHit>(), (acc, entry) => {
     const before = Option.getOrElse(HashMap.get(acc, entry.id), () => ({
       id: entry.id,
       score: 0,
@@ -188,12 +188,12 @@ export const fuseRankings = (
     }));
     return HashMap.set(acc, entry.id, {
       id: entry.id,
-      score: before.score + entry.weight / (k + entry.rank),
+      score: before.score + entry.weight / (optionsK + entry.rank),
       ranks: { ...before.ranks, [entry.branch]: entry.rank },
     });
   });
-  return Arr.take(
-    Arr.sort(HashMap.toValues(fused), fusedOrder),
+  return Array.take(
+    Array.sort(HashMap.toValues(fused), fusedOrder),
     bounded(Option.fromUndefinedOr(options.limit)),
   );
 };
@@ -242,10 +242,10 @@ export const applyReranking = (
   candidates: ReadonlyArray<FusedHit>,
   order: ReadonlyArray<string>,
 ): ReadonlyArray<FusedHit> => {
-  const byId = HashMap.fromIterable(Arr.map(candidates, (hit) => [hit.id, hit] as const));
-  const ranked = Arr.getSomes(Arr.map(Arr.dedupe(order), (id) => HashMap.get(byId, id)));
-  const named = HashSet.fromIterable(Arr.map(ranked, (hit) => hit.id));
-  return [...ranked, ...Arr.filter(candidates, (hit) => !HashSet.has(named, hit.id))];
+  const byId = HashMap.fromIterable(Array.map(candidates, (hit) => [hit.id, hit] as const));
+  const ranked = Array.getSomes(Array.map(Array.dedupe(order), (id) => HashMap.get(byId, id)));
+  const named = HashSet.fromIterable(Array.map(ranked, (hit) => hit.id));
+  return [...ranked, ...Array.filter(candidates, (hit) => !HashSet.has(named, hit.id))];
 };
 
 // ── Branches ──────────────────────────────────────────────────────────
@@ -391,11 +391,12 @@ export const hybridSearch =
       );
       const limit = bounded(Option.some(request.limit));
       const reranker = definition.reranker;
-      if (reranker === undefined || !Arr.isReadonlyArrayNonEmpty(fused)) {
-        return Arr.take(fused, limit);
+      if (reranker === undefined || !Array.isReadonlyArrayNonEmpty(fused)) {
+        return Array.take(fused, limit);
       }
       const order = yield* reranker.rerank(request.query, fused);
-      return Arr.take(applyReranking(fused, order), limit);
+
+      return Array.take(applyReranking(fused, order), limit);
     }).pipe(Effect.withSpan("search.hybrid"));
 
 // ── Embeddings ────────────────────────────────────────────────────────
@@ -429,11 +430,11 @@ export type EmbeddingModel = typeof EmbeddingModel.Type;
  *
  * @since 0.4.0
  */
-export const sameEmbeddingModel = (a: EmbeddingModel, b: EmbeddingModel): boolean =>
-  a.model === b.model &&
-  a.provider === b.provider &&
-  a.dimensions === b.dimensions &&
-  a.inputType === b.inputType;
+export const sameEmbeddingModel = (left: EmbeddingModel, right: EmbeddingModel): boolean =>
+  left.model === right.model &&
+  left.provider === right.provider &&
+  left.dimensions === right.dimensions &&
+  left.inputType === right.inputType;
 
 /**
  * The embedding queue and vector table an application supplies (the apps'
@@ -540,7 +541,7 @@ export const matchEmbeddings = Effect.fnUntraced(function* (
   if (vectors.length !== hashes.length) {
     return yield* new EmbeddingMismatch({ expected: hashes.length, received: vectors.length });
   }
-  const wrong = Arr.findFirst(vectors, (vector) => vector.length !== model.dimensions);
+  const wrong = Array.findFirst(vectors, (vector) => vector.length !== model.dimensions);
   if (Option.isSome(wrong)) {
     return yield* new EmbeddingDimensionMismatch({
       model: model.model,
@@ -548,14 +549,15 @@ export const matchEmbeddings = Effect.fnUntraced(function* (
       received: wrong.value.length,
     });
   }
-  const matched = Arr.zipWith(hashes, vectors, (hash, vector) => ({ hash, vector }));
-  const invalid = Arr.findFirst(matched, ({ vector }) => !Arr.every(vector, Number.isFinite));
+  const matched = Array.zipWith(hashes, vectors, (hash, vector) => ({ hash, vector }));
+  const invalid = Array.findFirst(matched, ({ vector }) => !Array.every(vector, Number.isFinite));
   if (Option.isSome(invalid)) {
     return yield* new InvalidEmbedding({
       hash: invalid.value.hash,
       reason: "vector contains a non-finite component",
     });
   }
+
   return matched;
 });
 
@@ -627,24 +629,25 @@ export const embedPending = <Document, E, R>(
       bounded(Option.some(pipeline.batchSize)),
       model,
     );
-    if (!Arr.isReadonlyArrayNonEmpty(hashes)) return { embedded: 0, discarded: 0 };
+    if (!Array.isReadonlyArrayNonEmpty(hashes)) return { embedded: 0, discarded: 0 };
     const found = yield* pipeline.documents.getMany(hashes);
     const textOf = (hash: DocumentHash) => Option.flatMap(HashMap.get(found, hash), pipeline.text);
-    const skipped = Arr.filter(hashes, (hash) => Option.isNone(textOf(hash)));
-    const texts = Arr.getSomes(
-      Arr.map(hashes, (hash) => Option.map(textOf(hash), (text) => ({ hash, text }))),
+    const skipped = Array.filter(hashes, (hash) => Option.isNone(textOf(hash)));
+    const texts = Array.getSomes(
+      Array.map(hashes, (hash) => Option.map(textOf(hash), (text) => ({ hash, text }))),
     );
-    if (Arr.isReadonlyArrayNonEmpty(skipped)) yield* pipeline.embeddings.discard(skipped);
-    if (!Arr.isReadonlyArrayNonEmpty(texts)) return { embedded: 0, discarded: skipped.length };
-    const vectors = yield* pipeline.embedder.embed(Arr.map(texts, ({ text }) => text));
+    if (Array.isReadonlyArrayNonEmpty(skipped)) yield* pipeline.embeddings.discard(skipped);
+    if (!Array.isReadonlyArrayNonEmpty(texts)) return { embedded: 0, discarded: skipped.length };
+    const vectors = yield* pipeline.embedder.embed(Array.map(texts, ({ text }) => text));
     yield* pipeline.embeddings.write(
       yield* matchEmbeddings(
         model,
-        Arr.map(texts, ({ hash }) => hash),
+        Array.map(texts, ({ hash }) => hash),
         vectors,
       ),
       model,
     );
+
     return { embedded: texts.length, discarded: skipped.length };
   }).pipe(Effect.withSpan("search.embedPending"));
 
@@ -729,10 +732,10 @@ export const defineSearchProjection = (declaration: {
   readonly fields: ReadonlyArray<SearchField>;
   readonly languageColumn?: string;
 }): SearchProjection => {
-  if (!Arr.isReadonlyArrayNonEmpty(declaration.fields)) {
+  if (!Array.isReadonlyArrayNonEmpty(declaration.fields)) {
     throw new SubtypeDeclarationError({ message: "search declares no field" });
   }
-  const repeated = Arr.findFirst(declaration.fields, (field, index) =>
+  const repeated = Array.findFirst(declaration.fields, (field, index) =>
     declaration.fields.slice(0, index).some((earlier) => earlier.column === field.column),
   );
   if (Option.isSome(repeated)) {
@@ -740,9 +743,9 @@ export const defineSearchProjection = (declaration: {
       message: `search names '${repeated.value.column}' twice`,
     });
   }
-  const unweighted = Arr.findFirst(
+  const unweighted = Array.findFirst(
     declaration.fields,
-    (field) => !Arr.contains(["A", "B", "C", "D"], field.weight),
+    (field) => !Array.contains(["A", "B", "C", "D"], field.weight),
   );
   if (Option.isSome(unweighted)) {
     throw new SubtypeDeclarationError({
@@ -843,9 +846,9 @@ export const hydrateSearchHits = <Hit extends { readonly id: string }, Resource,
   ops: Pick<SubtypeOps<Resource, E, R>, "getMany">,
   hits: ReadonlyArray<Hit>,
 ): Effect.Effect<ReadonlyArray<{ readonly hit: Hit; readonly resource: Resource }>, E, R> => {
-  const ranked = Arr.dedupeWith(hits, (a, b) => a.id === b.id);
-  return Effect.map(ops.getMany(Arr.map(ranked, (hit) => hit.id)), (shown) =>
-    Arr.flatMap(ranked, (hit) =>
+  const ranked = Array.dedupeWith(hits, (left, right) => left.id === right.id);
+  return Effect.map(ops.getMany(Array.map(ranked, (hit) => hit.id)), (shown) =>
+    Array.flatMap(ranked, (hit) =>
       Option.toArray(Option.map(HashMap.get(shown, hit.id), (resource) => ({ hit, resource }))),
     ),
   );

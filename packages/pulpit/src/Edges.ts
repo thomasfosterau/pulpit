@@ -79,15 +79,15 @@
  * @since 0.1.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Formatter from "effect/Formatter";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import {
   always,
@@ -127,7 +127,7 @@ import { NodeNotFound, type ColumnValue } from "./VersionChain.ts";
 
 /** A column value as text for an error: a string as itself, anything else formatted (never `[object Object]`). */
 const columnText = (value: ColumnValue): string =>
-  P.isString(value) ? value : Formatter.format(value);
+  Predicate.isString(value) ? value : Formatter.format(value);
 
 // ── Errors ────────────────────────────────────────────────────────────
 
@@ -350,7 +350,7 @@ export const endpointFilter = <E, R>(
     ? always
     : liveFilter();
   return and(
-    ...R.toEntries(ends).map(([alias, end]) =>
+    ...Record.toEntries(ends).map(([alias, end]) =>
       qualify(
         alias,
         and(
@@ -366,7 +366,7 @@ export const endpointFilter = <E, R>(
 
 /** Every end's node is live, over the columns {@link endpointColumn} names: the cardinality count's other arm. */
 const liveEndsFilter = <E, R>(ends: EdgeEnds<E, R>): ListFilter =>
-  and(...R.toEntries(ends).map(([alias]) => qualify(alias, liveFilter())));
+  and(...Record.toEntries(ends).map(([alias]) => qualify(alias, liveFilter())));
 
 // ── The write gate ────────────────────────────────────────────────────
 
@@ -676,7 +676,7 @@ const boundOf = (
   Option.match(Option.fromNullishOr(values[column]), {
     onNone: () => Option.some(Option.none<Date>()),
     onSome: (value) =>
-      P.isDate(value) && !Number.isNaN(value.getTime())
+      Predicate.isDate(value) && !Number.isNaN(value.getTime())
         ? Option.some(Option.some(value))
         : Option.none(),
   });
@@ -863,7 +863,7 @@ const declarationProblem = <E, R>([alias, end]: readonly [string, EdgeEnd<E, R>]
 
 /** Throw {@link EdgeDeclarationError} on the first malformed end. */
 const validateEnds = <E, R>(type: string, ends: EdgeEnds<E, R>): void => {
-  const problem = Arr.findFirst(R.toEntries(ends), declarationProblem);
+  const problem = Array.findFirst(Record.toEntries(ends), declarationProblem);
   if (Option.isSome(problem)) {
     throw new EdgeDeclarationError({ message: `${type}: ${problem.value}` });
   }
@@ -900,14 +900,14 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, E, R>(
       });
     }
   }
-  const endEntries = R.toEntries(ends);
+  const endEntries = Record.toEntries(ends);
   const writeGate: EdgeWriteGate<E, R> = definition.writeGate ?? corpusWriteGate;
   const onConflict = definition.onConflict ?? "fail";
 
   /** The node `edge` names at `end`, if the viewer may read it; none for a missing or non-string id. */
   const readableNode = (end: EdgeEnd<E, R>, viewer: Viewer, edge: EdgeValues) => {
     const nodeId = edge[end.column];
-    return P.isString(nodeId)
+    return Predicate.isString(nodeId)
       ? Effect.flatMap(end.nodes.get(nodeId), (node) =>
           Effect.map(canViewEndpoint(end, viewer, policy, followers, node), (readable) =>
             readable ? node : Option.none(),
@@ -933,7 +933,7 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, E, R>(
           Effect.forEach(endEntries, ([, end]) => node(end, viewer, row.value), {
             concurrency: 1,
           }),
-          (found) => (Arr.every(found, Option.isSome) ? row : Option.none<Row>()),
+          (found) => (Array.every(found, Option.isSome) ? row : Option.none<Row>()),
         ),
       );
 
@@ -951,6 +951,7 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, E, R>(
   const resolveCollision = Effect.fnUntraced(function* (viewer: Viewer, id: string) {
     if (onConflict === "fail") return yield* new EdgeConflict({ type });
     if (Option.isNone(yield* countedEdge(viewer, id))) return yield* new EdgeConflict({ type });
+
     return { id, created: false };
   });
 
@@ -979,13 +980,15 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, E, R>(
     const viewer = yield* knownViewerOf(definition.viewer);
     const where = and(endpointFilter(ends, viewer, policy, followers), request.where);
     const page = yield* edges.list({ where, ...pageWindow(request) });
-    return { ...page, rows: Arr.map(page.rows, toResource) };
+
+    return { ...page, rows: Array.map(page.rows, toResource) };
   });
 
   const get = Effect.fn(`${type}.get`)(function* (id: string) {
     const row = yield* visibleEdge(yield* knownViewerOf(definition.viewer), id);
     // Hidden and missing are the same answer (SEC-AUTH-ENUM-001).
     if (Option.isNone(row)) return yield* new EdgeNotFound({ type, id });
+
     return toResource(row.value);
   });
 
@@ -1053,7 +1056,7 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, E, R>(
         onSome: ([columns, [from, to]]) => overlapping(columns, from, to),
       }),
     );
-    yield* Effect.forEach(Arr.sort(nodes, byNodeId), withinLimit(counted), {
+    yield* Effect.forEach(Array.sort(nodes, byNodeId), withinLimit(counted), {
       concurrency: 1,
       discard: true,
     });
@@ -1085,6 +1088,7 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, E, R>(
       return yield* new InvalidValidity({ type, reason: "a close may only narrow the interval" });
     }
     if (!(yield* close(id, validity.value.to, at))) return yield* new EdgeNotFound({ type, id });
+
     return { id };
   });
 
@@ -1095,6 +1099,7 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, E, R>(
     yield* writeGate({ viewer, policy, edge: row.value });
     // A hard DELETE: an edge has no version chain to append a tombstone to.
     if (!(yield* edges.delete(id))) return yield* new EdgeNotFound({ type, id });
+
     return { id };
   });
 
@@ -1108,7 +1113,7 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, E, R>(
     end: string,
     otherIds: ReadonlyArray<string>,
   ) {
-    const member = R.get(ends, end);
+    const member = Record.get(ends, end);
     const others = endEntries.filter(([alias]) => alias !== end);
     const [other] = others;
     if (Option.isNone(member) || other === undefined || others.length !== 1) {
@@ -1125,6 +1130,7 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, E, R>(
       ids: otherIds,
       where: and(endpointFilter(ends, viewer, policy, followers), named),
     });
+
     return Option.some(following);
   });
 
@@ -1136,6 +1142,7 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, E, R>(
   ) =>
     Effect.fn(`${type}.${name}`)(function* (end: string, otherIds: ReadonlyArray<string>) {
       const following = yield* readableMembers(end, otherIds);
+
       return Option.match(following, { onNone: () => whenNone, onSome: wrap });
     });
 
@@ -1148,13 +1155,13 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, E, R>(
     ids: ReadonlyArray<string>,
     where: ListFilter = always,
   ) {
-    const wanted = Arr.dedupe(ids);
-    const zero = HashMap.fromIterable(Arr.map(wanted, (id) => [id, 0] as const));
-    const counted = R.get(ends, end);
+    const wanted = Array.dedupe(ids);
+    const zero = HashMap.fromIterable(Array.map(wanted, (id) => [id, 0] as const));
+    const counted = Record.get(ends, end);
     // A misnamed end, no ids, or past MAX_SET_VALUES: every count 0, unread.
     if (
       Option.isNone(counted) ||
-      !Arr.isReadonlyArrayNonEmpty(wanted) ||
+      !Array.isReadonlyArrayNonEmpty(wanted) ||
       wanted.length > MAX_SET_VALUES
     ) {
       return zero;
@@ -1165,6 +1172,7 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, E, R>(
       ids: wanted,
       where: and(endpointFilter(ends, viewer, policy, followers), where),
     });
+
     return HashMap.union(
       zero,
       HashMap.filter(counts, (_, id) => HashMap.has(zero, id)),

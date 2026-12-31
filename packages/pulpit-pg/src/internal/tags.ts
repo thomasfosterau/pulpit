@@ -16,11 +16,11 @@ import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import * as Column from "@thomasfosterau/effect-orm-pg/Column";
 import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
 import type { TagBranch, TagBranchRequest } from "@thomasfosterau/pulpit/Tags";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { renderWhere } from "../Filter.ts";
 import { loose, type ClientKey, type StoreError } from "./client.ts";
 import { isNodeId } from "./node-id.ts";
@@ -72,7 +72,9 @@ export const makeTagTables = (options: {
         .named("tag_id")
         .references(() => tags.id, { onDelete: "cascade" }),
     },
-    (t) => [Constraint.primaryKey({ name: `${name}_node_pkey`, columns: [t.nodeId, t.tagId] })],
+    (table) => [
+      Constraint.primaryKey({ name: `${name}_node_pkey`, columns: [table.nodeId, table.tagId] }),
+    ],
   );
   return grouped(
     Database.group(
@@ -102,7 +104,7 @@ export const tagColumns = ({ tags }: TagTables) => ({
 
 /** Whether a tag's key starts with `prefix`; every key starts with `""`. */
 export const startsWith = ({ tags }: TagTables, prefix: string): AnyExpr =>
-  Str.isEmpty(prefix)
+  String.isEmpty(prefix)
     ? sql`true`.as(Schema.Boolean)
     : sql`starts_with(${tags.key}, ${prefix})`.as(Schema.Boolean);
 
@@ -140,7 +142,8 @@ export const countsOver = <I>(
           ),
         )
         .groupBy(tags.id, tags.key, tags.name);
-      return Arr.map(rows, ({ count, ...tag }) => ({ tag, count }));
+
+      return Array.map(rows, ({ count, ...tag }) => ({ tag, count }));
     });
   },
 });

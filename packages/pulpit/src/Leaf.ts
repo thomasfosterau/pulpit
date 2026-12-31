@@ -32,14 +32,14 @@ import {
   Transaction,
   Type,
 } from "@thomasfosterau/effect-domain";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { localesOfType } from "./internal/leaf-locales.ts";
 import { changesAny } from "./internal/moderation-rules.ts";
@@ -236,7 +236,7 @@ const asAsked: Settle = (_, after) => Effect.succeed(after.state);
 /** Whether `columns` differ between two contents, in the shared state or in a locale the second has. */
 const changesContent = (columns: ReadonlyArray<string>, before: Written, after: Written): boolean =>
   changesAny(columns, before.state, after.state) ||
-  Arr.some(R.toEntries(after.locales), ([locale, state]) =>
+  Array.some(Record.toEntries(after.locales), ([locale, state]) =>
     changesAny(columns, before.locales[locale] ?? {}, state),
   );
 
@@ -286,7 +286,7 @@ const handlersOf = <State>(model: Model<State>, settle: Settle) => {
         type: model.type,
       });
     }
-    if (P.isTagged(command, "Edit") && model.isArchived(state)) {
+    if (Predicate.isTagged(command, "Edit") && model.isArchived(state)) {
       return yield* new Errors.InstanceArchived({ aggregate, id, command: command._tag });
     }
     const base = command.replace ? { state: {}, locales: {} } : content.value;
@@ -300,6 +300,7 @@ const handlersOf = <State>(model: Model<State>, settle: Settle) => {
       },
       Option.some(state),
     );
+
     return Decision.accept(next, []);
   });
   return {
@@ -379,7 +380,7 @@ function instanceOf(
 function declaredFields(type: Type.Any): Schema.Codec<FieldRole.Values, unknown>;
 function declaredFields(type: Type.Any): Schema.Top {
   const managed = FieldRole.fieldsWith(type, "managed");
-  return Schema.Struct(R.filter(type.fields, (_, field) => !Arr.contains(managed, field)));
+  return Schema.Struct(Record.filter(type.fields, (_, field) => !Array.contains(managed, field)));
 }
 
 /**
@@ -400,7 +401,7 @@ const typedModel = <Members extends Type.Any>(type: Members): Model<Type.Instanc
   /** Every declared field of `instance`, encoded; none for a value no column holds. */
   const columnsOf = (instance: Type.Instance<Type.Any>) =>
     Option.liftPredicate(
-      encode(R.filter(instance.fields, (_, field) => !Arr.contains(managed, field))),
+      encode(Record.filter(instance.fields, (_, field) => !Array.contains(managed, field))),
       isColumns,
     );
 
@@ -409,18 +410,19 @@ const typedModel = <Members extends Type.Any>(type: Members): Model<Type.Instanc
     { state, locales, revisions }: Content,
     current: Option.Option<Type.Instance<Members>>,
   ) {
-    if (R.isEmptyRecord(locales)) {
+    if (Record.isEmptyRecord(locales)) {
       return { columns: state, localisation: Option.none<Locale.Localisation>() };
     }
     if (!translations.isLocalised) return yield* invalid(`${type.name} has no translatable field`);
     const written = yield* translations.write({
       locales,
-      adopted: R.filter(state, (_, field) => translations.isTranslatable(field)),
+      adopted: Record.filter(state, (_, field) => translations.isTranslatable(field)),
       restored: Option.fromUndefinedOr(revisions),
       current: Option.flatMap(current, (instance) =>
         Option.all({ localisation: localisationOf(instance), columns: columnsOf(instance) }),
       ),
     });
+
     return {
       columns: { ...state, ...written.columns },
       localisation: Option.some(written.localisation),
@@ -433,12 +435,12 @@ const typedModel = <Members extends Type.Any>(type: Members): Model<Type.Instanc
       const held: Type.Instance<Type.Any> = instance;
       if (held.type !== type.name) return Option.none();
       return Option.map(columnsOf(held), (all): Content => {
-        const stable = R.filter(all, (_, field) => Arr.contains(permanent, field));
-        const state = R.filter(all, (_, field) => !Arr.contains(permanent, field));
+        const stable = Record.filter(all, (_, field) => Array.contains(permanent, field));
+        const state = Record.filter(all, (_, field) => !Array.contains(permanent, field));
         return Option.match(localisationOf(held), {
           onNone: () => ({ state, locales: {}, stable }),
           onSome: (localisation) => ({
-            state: R.filter(state, (_, field) => !translations.isTranslatable(field)),
+            state: Record.filter(state, (_, field) => !translations.isTranslatable(field)),
             stable,
             ...translations.read(localisation, all),
           }),
@@ -448,17 +450,18 @@ const typedModel = <Members extends Type.Any>(type: Members): Model<Type.Instanc
     isArchived: (instance) => Stamp.isArchived(type, instance.fields),
     build: Effect.fnUntraced(function* (content, current) {
       const { columns, localisation } = yield* placed(content, current);
-      const misplaced = Arr.findFirst(permanent, (field) => R.has(columns, field));
+      const misplaced = Array.findFirst(permanent, (field) => Record.has(columns, field));
       if (Option.isSome(misplaced)) {
         return yield* invalid(`${type.name}.${misplaced.value} is permanent`);
       }
       const fields = yield* Effect.mapError(decode({ ...columns, ...content.stable }), (error) =>
         invalid(error.message),
       );
+
       const kept = Option.match(current, {
         onNone: (): FieldRole.Values => ({}),
         onSome: (instance): FieldRole.Values =>
-          R.filter(instance.fields, (_, field) => Arr.contains(managed, field)),
+          Record.filter(instance.fields, (_, field) => Array.contains(managed, field)),
       });
       return instanceOf(type, { ...fields, ...kept }, localisation, current);
     }),
@@ -652,10 +655,10 @@ const recording =
 
 // oxlint-disable-next-line effect/prefer-option-over-null -- the tri-state patch convention: `undefined` says "not supplied", and dropping those keys is this function's whole job
 const supplied = <A>(patch: { readonly [key: string]: A | undefined }) =>
-  R.filter(patch, (value): value is A => value !== undefined);
+  Record.filter(patch, (value): value is A => value !== undefined);
 
 const localesPatch = (locales: LocalePatch) =>
-  R.map(supplied(locales), (patch) => (patch === null ? patch : supplied(patch)));
+  Record.map(supplied(locales), (patch) => (patch === null ? patch : supplied(patch)));
 
 /**
  * The {@link VersionChain} of `leaf`: each operation is one transaction over
@@ -689,13 +692,13 @@ export const chain = <
   const entries = (id: string, window: History.Window) =>
     aggregate.History.use((history) => history.entries(id, window));
   const latest = (id: string) =>
-    Effect.map(entries(id, { limit: 1 }), (found) => Option.map(Arr.head(found), entryOf));
+    Effect.map(entries(id, { limit: 1 }), (found) => Option.map(Array.head(found), entryOf));
 
   const snapshotOf = (past: History.Entry & { readonly state: State }) =>
     Option.map(leaf.contentOf(past.state), ({ state, locales, revisions }): VersionSnapshot => ({
       ...entryOf(past),
       state,
-      ...(!R.isEmptyRecord(locales) && { locales }),
+      ...(!Record.isEmptyRecord(locales) && { locales }),
       ...(revisions !== undefined && { revisions }),
     }));
 
@@ -826,10 +829,11 @@ export const chain = <
             Effect.die(new BrokenChain({ type, id: row.id, version: row.version })),
         }),
       );
+
       return Option.map(past, ({ state, locales }): VersionChange => ({
         ...row,
         state,
-        ...(!R.isEmptyRecord(locales) && { locales }),
+        ...(!Record.isEmptyRecord(locales) && { locales }),
       }));
     });
 
@@ -843,11 +847,12 @@ export const chain = <
   > =>
     Effect.gen(function* () {
       const { rows, more } = yield* options.log.versions(request);
-      const read = Arr.getSomes(yield* Effect.forEach(rows, changeAt, { concurrency: 1 }));
-      const last = Arr.last(rows);
-      if (Arr.isReadonlyArrayEmpty(read) && more && Option.isSome(last)) {
+      const read = Array.getSomes(yield* Effect.forEach(rows, changeAt, { concurrency: 1 }));
+      const last = Array.last(rows);
+      if (Array.isReadonlyArrayEmpty(read) && more && Option.isSome(last)) {
         return yield* versions({ ...request, after: last.value });
       }
+
       return { rows: read, more };
     }).pipe(Transaction.atomically);
 
@@ -889,6 +894,7 @@ export const chain = <
         const { state, version } = yield* current(id);
         if (leaf.isArchived(state)) return { id, version, alreadyDeleted: true };
         const written = yield* append(id, version, new Archive.Archive(), precondition);
+
         return { ...written, alreadyDeleted: false };
       }).pipe(Transaction.atomically, recording(actorId, precondition)),
     restoreVersion: (id, version, actorId, precondition = {}) => {
@@ -927,7 +933,8 @@ export const chain = <
         const found = yield* entries(id, { before: BigInt(bounded), limit: bounded }).pipe(
           Effect.catchTags({ CrossTenantAccess: Effect.die, StoredStateInvalid: Effect.die }),
         );
-        return Arr.map(Arr.reverse(found), entryOf);
+
+        return Array.map(Array.reverse(found), entryOf);
       }).pipe(Transaction.atomically),
     head: (id) => Transaction.atomically(head(id)),
     versions,

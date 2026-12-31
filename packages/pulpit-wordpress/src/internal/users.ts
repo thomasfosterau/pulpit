@@ -4,13 +4,13 @@
  * @internal
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { MAX_PAGE_LIMIT } from "@thomasfosterau/pulpit/Filter";
 import { readableOwners } from "@thomasfosterau/pulpit/Subtype";
 import type { Author } from "../Api.ts";
@@ -43,7 +43,7 @@ const readableAuthors = Effect.fnUntraced(function* <R>(
   api: Context<R>,
   among: Option.Option<ReadonlyArray<string>>,
 ) {
-  const leaves = Arr.getSomes(
+  const leaves = Array.getSomes(
     ROUTES.map(([, type]) =>
       Option.map(api.bound(type), (binding) => ({ type, owners: binding.owners })),
     ),
@@ -60,6 +60,7 @@ const readableAuthors = Effect.fnUntraced(function* <R>(
   );
   // The union of several leaves can pass one page; answering a short list would hide authors.
   if (page.more === true) return yield* internalError();
+
   return page.rows;
 });
 
@@ -70,7 +71,7 @@ export const getUser = Effect.fnUntraced(function* <R>(
 ) {
   const id = yield* decodeOne(api.authors.ids, rawId, invalidUser);
   const owners = yield* readableAuthors(api, Option.some([id]));
-  if (!Arr.contains(owners, id)) return yield* invalidUser();
+  if (!Array.contains(owners, id)) return yield* invalidUser();
   const profile = yield* Effect.fromOption(
     HashMap.get(yield* internal(api.authors.getMany([id])), id),
   ).pipe(Effect.mapError(invalidUser));
@@ -79,6 +80,7 @@ export const getUser = Effect.fnUntraced(function* <R>(
     return yield* editRefused(viewer, "Sorry, you are not allowed to edit this user.");
   }
   const [wireId = 0] = yield* internal(api.authors.ids.encode([id]));
+
   const body = Option.contains(query.scalar("context"), "embed")
     ? authorBody(api, wireId, profile)
     : userBody(api, wireId, profile);
@@ -102,18 +104,18 @@ export const listUsers = Effect.fnUntraced(function* <R>(api: Context<R>, query:
     Option.getOrElse(params.include, () => []),
     params.exclude,
   ]);
-  const owners = Arr.filter(
+  const owners = Array.filter(
     yield* readableAuthors(
       api,
       Option.map(params.include, () => include),
     ),
-    (owner) => !Arr.contains(exclude, owner),
+    (owner) => !Array.contains(exclude, owner),
   );
-  const profiles = Arr.isReadonlyArrayNonEmpty(owners)
+  const profiles = Array.isReadonlyArrayNonEmpty(owners)
     ? yield* internal(api.authors.getMany(owners))
     : HashMap.empty<string, Author>();
-  const shown = Arr.filter(
-    Arr.getSomes(
+  const shown = Array.filter(
+    Array.getSomes(
       owners.map((owner) =>
         Option.map(HashMap.get(profiles, owner), (profile) => [owner, profile] as const),
       ),
@@ -121,13 +123,14 @@ export const listUsers = Effect.fnUntraced(function* <R>(api: Context<R>, query:
     ([, profile]) =>
       Option.match(params.slug, {
         onNone: () => true,
-        onSome: (slugs) => Arr.contains(slugs, profile.slug),
+        onSome: (slugs) => Array.contains(slugs, profile.slug),
       }),
   );
-  const encoded = Arr.isReadonlyArrayNonEmpty(shown)
+  const encoded = Array.isReadonlyArrayNonEmpty(shown)
     ? yield* internal(api.authors.ids.encode(shown.map(([owner]) => owner)))
     : [];
-  const users = Arr.zip(shown, encoded).map(([[owner, profile], wireId]) => ({
+
+  const users = Array.zip(shown, encoded).map(([[owner, profile], wireId]) => ({
     owner,
     profile,
     wireId,
@@ -135,7 +138,7 @@ export const listUsers = Effect.fnUntraced(function* <R>(api: Context<R>, query:
   type User = (typeof users)[number];
   // An integer id sorts by value (zero-padded past any safe integer), a string id by code point.
   const byWireId = Order.mapInput(Order.String, (user: User) =>
-    P.isNumber(user.wireId) ? String(user.wireId).padStart(20, "0") : user.wireId,
+    Predicate.isNumber(user.wireId) ? String(user.wireId).padStart(20, "0") : user.wireId,
   );
   const ascending = Match.value(params.orderby).pipe(
     Match.when("id", () => byWireId),
@@ -145,7 +148,7 @@ export const listUsers = Effect.fnUntraced(function* <R>(api: Context<R>, query:
     ),
     Match.orElse(() => Order.mapInput(Order.String, (user: User) => user.profile.name)),
   );
-  const sorted = Arr.sort(
+  const sorted = Array.sort(
     users,
     params.order === "desc" && params.orderby !== "include" ? Order.flip(ascending) : ascending,
   );

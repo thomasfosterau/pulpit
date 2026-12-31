@@ -23,7 +23,7 @@ import {
   makeInMemoryVersionChain,
 } from "@thomasfosterau/pulpit/testing";
 import { Expr, Table } from "@thomasfosterau/effect-orm";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -104,8 +104,8 @@ const resetMemory = () => {
   ]);
 };
 
-const node = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const blob = (c: string) => c.repeat(64);
+const node = (count: number) => `00000000-0000-4000-8000-${String(count).padStart(12, "0")}`;
+const blob = (character: string) => character.repeat(64);
 const none = Option.none<string>();
 const postState = {
   title: "post",
@@ -125,6 +125,7 @@ const versionsOf = (id: string) =>
   run(
     Effect.gen(function* () {
       const db = yield* Db;
+
       const version = tables.root.version;
       return (yield* db
         .select({ version: version.version })
@@ -139,9 +140,10 @@ const storedDocuments = () =>
       const rows = yield* db.sql<{
         readonly hash: string;
       }>`SELECT encode(hash, 'hex') AS hash FROM ${db.sql(Table.qualifiedName(documents))}`;
-      return Arr.sort(
-        Arr.map(rows, (row) => row.hash),
-        (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0),
+
+      return Array.sort(
+        Array.map(rows, (row) => row.hash),
+        (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0),
       );
     }),
   );
@@ -158,12 +160,13 @@ beforeEach(() =>
             Effect.gen(function* () {
               const { hash } = yield* docs.put({ text });
               yield* memoryDocuments.put({ text });
+
               return hash;
             }),
           { concurrency: 1 },
         ),
       ),
-      ([a, b]) => [a ?? d1, b ?? d2] as const,
+      ([left, right]) => [left ?? d1, right ?? d2] as const,
     );
     yield* run(
       Effect.gen(function* () {
@@ -174,15 +177,15 @@ beforeEach(() =>
         ];
         yield* Effect.forEach(
           notes,
-          ([n, body]) => {
+          ([count, body]) => {
             const create = {
-              id: Option.some(node(n)),
-              state: { title: `note ${String(n)}`, body, summary: null },
+              id: Option.some(node(count)),
+              state: { title: `note ${String(count)}`, body, summary: null },
               actorId: none,
             };
             return Effect.andThen(
               Effect.andThen(chains.notes.create(create), memoryNotes.create(create)),
-              stores.notes.stampOwner(node(n), "owner"),
+              stores.notes.stampOwner(node(count), "owner"),
             );
           },
           { concurrency: 1 },
@@ -194,10 +197,10 @@ beforeEach(() =>
         ];
         yield* Effect.forEach(
           links,
-          ([n, href]) => {
+          ([count, href]) => {
             const create = {
-              id: Option.some(node(n)),
-              state: { title: `link ${String(n)}`, href },
+              id: Option.some(node(count)),
+              state: { title: `link ${String(count)}`, href },
               actorId: none,
             };
             return Effect.andThen(chains.links.create(create), memoryLinks.create(create));
@@ -218,6 +221,7 @@ const purgeBoth = (id: string, chain: (typeof chains)["notes"], memoryChain: typ
         yield* chain.purge(id);
         const documentsDeleted = yield* purgeStore.deleteUnreferencedDocuments(erased.documents);
         const blobsUnreferenced = yield* purgeStore.unreferencedBlobs(erased.blobs);
+
         return { erased, documentsDeleted, blobsUnreferenced };
       }),
     );
@@ -226,8 +230,10 @@ const purgeBoth = (id: string, chain: (typeof chains)["notes"], memoryChain: typ
       yield* memoryChain.purge(id);
       const documentsDeleted = yield* memoryPurge.deleteUnreferencedDocuments(erased.documents);
       const blobsUnreferenced = yield* memoryPurge.unreferencedBlobs(erased.blobs);
+
       return { erased, documentsDeleted, blobsUnreferenced };
     });
+
     expect(fromSql).toEqual(fromMemory);
     return fromSql;
   });
@@ -310,6 +316,7 @@ describe("the purge is the whole chain or nothing (beyond the fake)", () => {
 const both = <A, E>(fromSql: Effect.Effect<A, E, Db>, fromMemory: Effect.Effect<A>) =>
   Effect.gen(function* () {
     const answer = { sql: yield* run(fromSql), memory: yield* fromMemory };
+
     expect(answer.sql).toEqual(answer.memory);
     return answer.sql;
   });
@@ -334,19 +341,24 @@ describe("AccountErasureStore over PostgreSQL agrees with the in-memory store", 
       yield* run(
         Effect.forEach(
           posts,
-          ([n, owner, updates]) =>
+          ([count, owner, updates]) =>
             Effect.gen(function* () {
               const create = {
-                id: Option.some(node(n)),
+                id: Option.some(node(count)),
                 state: postState,
-                actorId: n === 25 ? none : Option.some("acct"),
+                actorId: count === 25 ? none : Option.some("acct"),
               };
               yield* chains.posts.create(create);
               yield* memoryPosts.create(create);
               yield* Effect.forEach(
                 updates,
                 ([actorId, proposedBy]) => {
-                  const update = { id: node(n), patch: { title: "edited" }, actorId, proposedBy };
+                  const update = {
+                    id: node(count),
+                    patch: { title: "edited" },
+                    actorId,
+                    proposedBy,
+                  };
                   return Effect.andThen(chains.posts.update(update), memoryPosts.update(update));
                 },
                 { concurrency: 1 },
@@ -355,8 +367,8 @@ describe("AccountErasureStore over PostgreSQL agrees with the in-memory store", 
                 Option.toArray(owner),
                 (ownerId) =>
                   Effect.andThen(
-                    stores.posts.stampOwner(node(n), ownerId),
-                    memoryPostLeaves.stampOwner(node(n), ownerId),
+                    stores.posts.stampOwner(node(count), ownerId),
+                    memoryPostLeaves.stampOwner(node(count), ownerId),
                   ),
                 { concurrency: 1 },
               );

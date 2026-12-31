@@ -22,7 +22,7 @@ import type * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { always, and, eq, isIn, never, or, type ListFilter, type MemberSet } from "../Filter.ts";
 import type { ColumnValue } from "../VersionChain.ts";
 import {
@@ -198,7 +198,7 @@ export const canViewReferenceRow = <A extends Account, E, R>(
           ).ownerId,
       ),
       groupId: Option.flatMap(groupColumnOf(access, viewColumns), (column) =>
-        Option.liftPredicate(row[column], P.isString),
+        Option.liftPredicate(row[column], Predicate.isString),
       ),
     }),
   );

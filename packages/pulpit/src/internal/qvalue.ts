@@ -8,7 +8,7 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 
 /** An RFC 9110 qvalue: `0`, `1` or `0.` / `1.` with up to three decimals (`1.` only zeros). */
@@ -23,7 +23,7 @@ const QVALUE = /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/;
  */
 export const qOf = (parameters: ReadonlyArray<string>): number =>
   Option.match(
-    Arr.findFirst(parameters, (parameter) => /^q=/i.test(parameter)),
+    Array.findFirst(parameters, (parameter) => /^q=/i.test(parameter)),
     {
       onNone: () => 1,
       onSome: (parameter) => {

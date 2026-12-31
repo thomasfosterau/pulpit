@@ -8,7 +8,7 @@
 
 import { makeInMemoryDocumentStore } from "@thomasfosterau/pulpit/testing";
 import { count } from "@thomasfosterau/effect-orm/Expr";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
@@ -57,7 +57,7 @@ describe("DocumentStore over PostgreSQL", () => {
       const again = yield* run(store.put({ b: [1, 2], a: 1 }));
       expect(again).toEqual({ hash: first.hash, inserted: false });
       const rows = yield* run(withDb((db) => db.select({ n: count() }).from(documents)));
-      expect(Arr.map(rows, (row) => row.n)).toEqual([1]);
+      expect(Array.map(rows, (row) => row.n)).toEqual([1]);
     }),
   );
 

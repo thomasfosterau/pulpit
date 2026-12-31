@@ -74,11 +74,11 @@
  * @since 0.1.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
-import * as Eq from "effect/Equal";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { mintNodeId } from "./internal/node-id.ts";
 
@@ -513,7 +513,7 @@ export const MAX_HISTORY_LIMIT = 1000;
  */
 export const applyPatch = (state: ChainState, patch: ChainPatch) => ({
   ...state,
-  ...R.filter(patch, (value): value is ColumnValue => value !== undefined),
+  ...Record.filter(patch, (value): value is ColumnValue => value !== undefined),
 });
 
 /**
@@ -536,13 +536,13 @@ export const applyPatch = (state: ChainState, patch: ChainPatch) => ({
  * @since 0.1.0
  */
 export const applyLocalePatch = (locales: LocaleStates, patch: LocalePatch): LocaleStates =>
-  R.reduce(patch, locales, (acc, change, locale) => {
+  Record.reduce(patch, locales, (acc, change, locale) => {
     if (change === undefined) return acc;
-    if (change === null) return R.remove(acc, locale);
+    if (change === null) return Record.remove(acc, locale);
     return {
       ...acc,
       [locale]: applyPatch(
-        Option.getOrElse(R.get(acc, locale), () => ({})),
+        Option.getOrElse(Record.get(acc, locale), () => ({})),
         change,
       ),
     };
@@ -591,7 +591,7 @@ const changeOf = (
     return Option.map(after, (value): AttributeChange => ({ _tag: "added", after: value }));
   }
   if (Option.isNone(after)) return Option.some({ _tag: "removed", before: before.value });
-  return Eq.equals(before.value, after.value)
+  return Equal.equals(before.value, after.value)
     ? Option.none()
     : Option.some({ _tag: "changed", before: before.value, after: after.value });
 };
@@ -603,7 +603,7 @@ const changeOf = (
  *
  * Presence is read per key, so the tri-state distinction survives: a column
  * holding `null` is present (a clear), and only a column with no key is
- * absent. Values compare structurally with `Eq.equals`: JSON objects and
+ * absent. Values compare structurally with `Equal.equals`: JSON objects and
  * arrays by content (key order ignored), a `Date` by its instant, a `bigint`
  * by value, and a `Date` never equals the string of its instant. A
  * content-addressed document is held as its `DocumentHash`, so it compares by
@@ -616,11 +616,11 @@ const changeOf = (
  * @since 0.1.0
  */
 export const diffStates = (from: ChainState, to: ChainState): StateDiff =>
-  R.fromEntries(
-    Arr.flatMap(Arr.dedupe([...R.keys(from), ...R.keys(to)]), (column) =>
-      Arr.fromOption(
+  Record.fromEntries(
+    Array.flatMap(Array.dedupe([...Record.keys(from), ...Record.keys(to)]), (column) =>
+      Array.fromOption(
         Option.map(
-          changeOf(R.get(from, column), R.get(to, column)),
+          changeOf(Record.get(from, column), Record.get(to, column)),
           (change) => [column, change] as const,
         ),
       ),
@@ -659,7 +659,7 @@ const localeChangeOf = (
   }
   if (Option.isNone(after)) return Option.some({ _tag: "removed", before: before.value });
   const changes = diffStates(before.value, after.value);
-  return R.isEmptyRecord(changes) ? Option.none() : Option.some({ _tag: "changed", changes });
+  return Record.isEmptyRecord(changes) ? Option.none() : Option.some({ _tag: "changed", changes });
 };
 
 /**
@@ -685,11 +685,11 @@ const localeChangeOf = (
  * @since 0.1.0
  */
 export const diffLocales = (from: LocaleStates, to: LocaleStates): LocaleDiff =>
-  R.fromEntries(
-    Arr.flatMap(Arr.dedupe([...R.keys(from), ...R.keys(to)]), (locale) =>
-      Arr.fromOption(
+  Record.fromEntries(
+    Array.flatMap(Array.dedupe([...Record.keys(from), ...Record.keys(to)]), (locale) =>
+      Array.fromOption(
         Option.map(
-          localeChangeOf(R.get(from, locale), R.get(to, locale)),
+          localeChangeOf(Record.get(from, locale), Record.get(to, locale)),
           (change) => [locale, change] as const,
         ),
       ),
@@ -931,25 +931,25 @@ class DeleteHookPatch extends Schema.TaggedError<
 
 /** Whether a patch changes nothing: every key is absent or `undefined`. */
 const isEmptyPatch = (patch: ChainPatch): boolean =>
-  R.isEmptyRecord(R.filter(patch, (value) => value !== undefined));
+  Record.isEmptyRecord(Record.filter(patch, (value) => value !== undefined));
 
 /** Whether a locale patch changes nothing: every locale is absent or `undefined`. */
 const isEmptyLocalePatch = (patch: LocalePatch): boolean =>
-  R.isEmptyRecord(R.filter(patch, (value) => value !== undefined));
+  Record.isEmptyRecord(Record.filter(patch, (value) => value !== undefined));
 
-/** Two patches set the same keys to the same values (`Eq.equals`, so a `Date` compares by instant). */
+/** Two patches set the same keys to the same values (`Equal.equals`, so a `Date` compares by instant). */
 const samePatch = (left: ChainPatch, right: ChainPatch): boolean => {
-  const keys = Arr.dedupe([...R.keys(left), ...R.keys(right)]);
-  return keys.every((key) => Eq.equals(left[key], right[key]));
+  const keys = Array.dedupe([...Record.keys(left), ...Record.keys(right)]);
+  return keys.every((key) => Equal.equals(left[key], right[key]));
 };
 
 /** One locale's columns in a level, or none when the level lacks it. */
 const localeIn = (level: LocaleStates, locale: string): Option.Option<ChainState> =>
-  R.get(level, locale);
+  Record.get(level, locale);
 
 /** Two locale levels carry the same locales, each with the same columns. */
 const sameLocales = (left: LocaleStates, right: LocaleStates): boolean =>
-  Arr.dedupe([...R.keys(left), ...R.keys(right)]).every((locale) =>
+  Array.dedupe([...Record.keys(left), ...Record.keys(right)]).every((locale) =>
     Option.getOrElse(
       Option.zipWith(localeIn(left, locale), localeIn(right, locale), samePatch),
       () => false,
@@ -1042,6 +1042,7 @@ export const defineVersionChain = <E, R>(
       "VersionNotFound",
       () => Effect.die(new BrokenChain({ type, id, version: head.value.version })),
     );
+
     return Option.some(snapshot);
   });
 
@@ -1066,7 +1067,7 @@ export const defineVersionChain = <E, R>(
       actorId: input.actorId,
       ...(input.changeNote === undefined ? undefined : { changeNote: input.changeNote }),
       ...(input.minor === undefined ? undefined : { minor: input.minor }),
-      ...(R.isEmptyRecord(locales) ? undefined : { locales }),
+      ...(Record.isEmptyRecord(locales) ? undefined : { locales }),
     };
     return yield* chain.create(next);
   });
@@ -1148,9 +1149,9 @@ export const defineVersionChain = <E, R>(
     // The hooks changed what is restored: append their state over the head
     // through the explicit restore surface, with the restored locale level
     // replacing the head's (a locale only the head carries is dropped).
-    const dropped = R.fromEntries(
-      Arr.map(
-        Arr.filter(R.keys(localesOf(head.value)), (locale) => !(locale in hookedLocales)),
+    const dropped = Record.fromEntries(
+      Array.map(
+        Array.filter(Record.keys(localesOf(head.value)), (locale) => !(locale in hookedLocales)),
         (locale) => [locale, null] as const,
       ),
     );
@@ -1173,6 +1174,7 @@ export const defineVersionChain = <E, R>(
   const compare = Effect.fn(`${type}.compare`)(function* (id: string, from: bigint, to: bigint) {
     const before = yield* chain.getVersion(id, from);
     const after = yield* chain.getVersion(id, to);
+
     return {
       from: before,
       to: after,

@@ -69,16 +69,16 @@
 import { Locale } from "@thomasfosterau/effect-domain";
 import type * as SourceText from "@thomasfosterau/effect-l10n/Translation";
 import * as Translator from "@thomasfosterau/effect-l10n/Translator";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import type { AgentRef, ContributionInput, ContributionOps } from "./Contributions.ts";
 import { DocumentHash } from "./Documents.ts";
 import { LINEAGE_COLUMNS, lineageIn, lineageState } from "./internal/lineage.ts";
@@ -340,8 +340,8 @@ export const recordAcceptedTranslation =
   }) =>
   (accepted: AcceptedProposal): Effect.Effect<void, E, R> => {
     const { proposal, version, reviewerId } = accepted;
-    const machine = Arr.filterMap(
-      R.toEntries(
+    const machine = Array.filterMap(
+      Record.toEntries(
         Option.getOrElse(
           Option.flatMap(proposal.locales, decodeLocaleStates),
           (): Readonly<Record<string, ChainState>> => ({}),
@@ -352,7 +352,7 @@ export const recordAcceptedTranslation =
           ? Result.succeed(locale)
           : Result.failVoid,
     );
-    if (Arr.isReadonlyArrayEmpty(machine)) return Effect.void;
+    if (Array.isReadonlyArrayEmpty(machine)) return Effect.void;
     return Effect.flatMap(options.agentOf(proposal), (agent) =>
       Option.match(agent, {
         onNone: () => Effect.void,
@@ -496,16 +496,19 @@ interface Translated {
 
 /** Whether a column's value is something only a {@link ColumnTranslator} can translate. */
 const needsColumnTranslator = (value: ColumnValue): boolean =>
-  value !== null && (!P.isString(value) || isDocumentHash(value));
+  value !== null && (!Predicate.isString(value) || isDocumentHash(value));
 
 const isDocumentHash = Schema.is(DocumentHash);
 
-const sameAgent = (a: SourceText.Agent, b: SourceText.Agent): boolean =>
-  a.provider === b.provider && a.model === b.model;
+const sameAgent = (left: SourceText.Agent, right: SourceText.Agent): boolean =>
+  left.provider === right.provider && left.model === right.model;
 
 /** Refuse a declaration whose locales the write path would refuse. */
 const checkLocales = (declaration: TranslationDeclaration): void => {
-  const violation = Arr.findFirst([declaration.sourceLocale, ...declaration.targets], tagViolation);
+  const violation = Array.findFirst(
+    [declaration.sourceLocale, ...declaration.targets],
+    tagViolation,
+  );
   if (Option.isSome(violation)) {
     throw new SubtypeDeclarationError({
       message: `defineTranslation("${declaration.type}"): ${violation.value}`,
@@ -539,7 +542,7 @@ export const defineTranslation = <E, R, LE>(
   const documents = definition.documents ?? {};
   const translatable = HashSet.fromIterable(definition.columns);
   const pick = (state: ChainState): ChainState =>
-    R.filter(state, (_, column) => HashSet.has(translatable, column));
+    Record.filter(state, (_, column) => HashSet.has(translatable, column));
 
   /** The node's head snapshot, or none for an unknown or tombstoned node. */
   const headOf = (id: string): Effect.Effect<Option.Option<VersionSnapshot>, E, R> =>
@@ -565,21 +568,21 @@ export const defineTranslation = <E, R, LE>(
       id,
       source,
       headVersion: head.version,
-      sourceRevision: Option.getOrElse(R.get(head.revisions ?? {}, source), () => 0),
+      sourceRevision: Option.getOrElse(Record.get(head.revisions ?? {}, source), () => 0),
     });
-    const stale = Arr.getSomes(
-      Arr.map(R.toEntries(locales), ([locale, state]) =>
+    const stale = Array.getSomes(
+      Array.map(Record.toEntries(locales), ([locale, state]) =>
         Option.flatMap(lineageOf(state), (lineage): Option.Option<TranslationPair> => {
           const pair = pairFrom(lineage.source);
-          return R.has(locales, lineage.source) && pair.sourceRevision > lineage.sourceRevision
+          return Record.has(locales, lineage.source) && pair.sourceRevision > lineage.sourceRevision
             ? Option.some({ ...pair, locale, reason: "stale" })
             : Option.none();
         }),
       ),
     );
-    if (!R.has(locales, sourceLocale)) return stale;
-    const missing = Arr.map(
-      Arr.filter(targets, (locale) => locale !== sourceLocale && !R.has(locales, locale)),
+    if (!Record.has(locales, sourceLocale)) return stale;
+    const missing = Array.map(
+      Array.filter(targets, (locale) => locale !== sourceLocale && !Record.has(locales, locale)),
       (locale): TranslationPair => ({ ...pairFrom(sourceLocale), locale, reason: "missing" }),
     );
     return [...stale, ...missing];
@@ -601,7 +604,8 @@ export const defineTranslation = <E, R, LE>(
         })),
       { concurrency: 1 },
     );
-    const next = ids.length < limit ? Option.none() : Arr.last(ids);
+
+    const next = ids.length < limit ? Option.none() : Array.last(ids);
     return { nodes, next };
   });
 
@@ -616,7 +620,7 @@ export const defineTranslation = <E, R, LE>(
         text,
       }).pipe(
         Effect.tap((draft) =>
-          Ref.update(used, (agents) => Arr.dedupeWith([...agents, draft.agent], sameAgent)),
+          Ref.update(used, (agents) => Array.dedupeWith([...agents, draft.agent], sameAgent)),
         ),
         Effect.map((draft) => draft.text),
       );
@@ -625,22 +629,23 @@ export const defineTranslation = <E, R, LE>(
       value: ColumnValue,
     ): Effect.Effect<ColumnValue, E | Translator.TranslatorError, R | Translator.Translator> => {
       if (value === null) return Effect.succeed(value);
-      return Option.match(R.get(documents, column), {
+      return Option.match(Record.get(documents, column), {
         onSome: (translate) =>
           translate({ id: pair.id, from: pair.source, to: pair.locale, value, translate: ask }),
         onNone: () =>
-          P.isString(value) && Str.isNonEmpty(Str.trim(value))
+          Predicate.isString(value) && String.isNonEmpty(String.trim(value))
             ? ask(value, { description: `The "${column}" column of an item of type "${type}"` })
             : Effect.succeed(value),
       });
     };
     const values = yield* Effect.forEach(
-      R.toEntries(source),
+      Record.toEntries(source),
       ([column, value]) =>
         Effect.map(translateColumn(column, value), (translated) => [column, translated] as const),
       { concurrency: 1 },
     );
-    return { pair, values: R.fromEntries(values), agents: yield* Ref.get(used) };
+
+    return { pair, values: Record.fromEntries(values), agents: yield* Ref.get(used) };
   });
 
   /** Translate a node's pairs into one locale patch, or none when a column can't be translated. */
@@ -649,11 +654,11 @@ export const defineTranslation = <E, R, LE>(
     pairs: ReadonlyArray<TranslationPair>,
   ) {
     const locales = localesOf(head);
-    const sources = Arr.map(pairs, (pair) => [pair, pick(locales[pair.source] ?? {})] as const);
-    const untranslatable = Arr.some(sources, ([, source]) =>
-      Arr.some(
-        R.toEntries(source),
-        ([column, value]) => !R.has(documents, column) && needsColumnTranslator(value),
+    const sources = Array.map(pairs, (pair) => [pair, pick(locales[pair.source] ?? {})] as const);
+    const untranslatable = Array.some(sources, ([, source]) =>
+      Array.some(
+        Record.toEntries(source),
+        ([column, value]) => !Record.has(documents, column) && needsColumnTranslator(value),
       ),
     );
     if (untranslatable) return Option.none<Translated>();
@@ -662,9 +667,10 @@ export const defineTranslation = <E, R, LE>(
       ([pair, source]) => translatePair(pair, source),
       { concurrency: 1 },
     );
+
     return Option.some<Translated>({
-      patch: R.fromEntries(
-        Arr.map(translated, ({ pair, values }) => [
+      patch: Record.fromEntries(
+        Array.map(translated, ({ pair, values }) => [
           pair.locale,
           {
             ...values,
@@ -676,7 +682,9 @@ export const defineTranslation = <E, R, LE>(
           },
         ]),
       ),
-      agents: R.fromEntries(Arr.map(translated, ({ pair, agents }) => [pair.locale, agents])),
+      agents: Record.fromEntries(
+        Array.map(translated, ({ pair, agents }) => [pair.locale, agents]),
+      ),
     });
   });
 
@@ -689,8 +697,8 @@ export const defineTranslation = <E, R, LE>(
     if (landing.kind !== "direct" || landing.contributions === undefined) return Effect.void;
     const { record, agentOf } = landing.contributions;
     return Effect.forEach(
-      Arr.flatMap(R.toEntries(agents), ([locale, used]) =>
-        Arr.map(used, (agent) => ({ locale, agent })),
+      Array.flatMap(Record.toEntries(agents), ([locale, used]) =>
+        Array.map(used, (agent) => ({ locale, agent })),
       ),
       ({ locale, agent }) =>
         record({
@@ -737,7 +745,9 @@ export const defineTranslation = <E, R, LE>(
     return Effect.match(attempt, {
       onFailure: (error) => {
         const tag: string =
-          P.hasProperty(error, "_tag") && P.isString(error._tag) ? error._tag : "REJECTED";
+          Predicate.hasProperty(error, "_tag") && Predicate.isString(error._tag)
+            ? error._tag
+            : "REJECTED";
         return Option.some(
           tag === "StaleVersion" || tag === "VersionConflict" || tag === "NodeNotFound"
             ? "CONFLICT"
@@ -762,12 +772,12 @@ export const defineTranslation = <E, R, LE>(
       ),
       (checked) =>
         [
-          Arr.map(
-            Arr.filter(checked, ([, covered]) => !covered),
+          Array.map(
+            Array.filter(checked, ([, covered]) => !covered),
             ([pair]) => pair,
           ),
-          Arr.map(
-            Arr.filter(checked, ([, covered]) => covered),
+          Array.map(
+            Array.filter(checked, ([, covered]) => covered),
             ([pair]) => pair,
           ),
         ] as const,
@@ -777,7 +787,7 @@ export const defineTranslation = <E, R, LE>(
   return {
     pending: (request) =>
       Effect.map(page(request), ({ nodes, next }) => ({
-        pairs: Arr.flatMap(nodes, ({ pairs }) => pairs),
+        pairs: Array.flatMap(nodes, ({ pairs }) => pairs),
         next,
       })),
     sweep: Effect.fn("translation.sweep")(function* (request: TranslationPageRequest) {
@@ -788,14 +798,14 @@ export const defineTranslation = <E, R, LE>(
         nodes,
         ({ id, head, pairs }) =>
           Effect.gen(function* () {
-            if (Option.isNone(head) || Arr.isReadonlyArrayEmpty(pairs)) {
+            if (Option.isNone(head) || Array.isReadonlyArrayEmpty(pairs)) {
               return { landed: none, skipped: none, conflicts: noConflicts };
             }
             const [todo, skipped] = yield* pendingOf(pairs);
-            if (Arr.isReadonlyArrayEmpty(todo))
+            if (Array.isReadonlyArrayEmpty(todo))
               return { landed: none, skipped, conflicts: noConflicts };
             const translated = yield* translateNode(head.value, todo);
-            const locales = Arr.map(todo, (pair) => pair.locale);
+            const locales = Array.map(todo, (pair) => pair.locale);
             if (Option.isNone(translated)) {
               return {
                 landed: none,
@@ -804,6 +814,7 @@ export const defineTranslation = <E, R, LE>(
               };
             }
             const refused = yield* land(id, head.value, translated.value);
+
             return Option.match(refused, {
               onNone: () => ({ landed: todo, skipped, conflicts: noConflicts }),
               onSome: (reason) => ({
@@ -815,10 +826,11 @@ export const defineTranslation = <E, R, LE>(
           }),
         { concurrency: 1 },
       );
+
       return {
-        landed: Arr.flatMap(outcomes, (outcome) => outcome.landed),
-        skipped: Arr.flatMap(outcomes, (outcome) => outcome.skipped),
-        conflicts: Arr.flatMap(outcomes, (outcome) => outcome.conflicts),
+        landed: Array.flatMap(outcomes, (outcome) => outcome.landed),
+        skipped: Array.flatMap(outcomes, (outcome) => outcome.skipped),
+        conflicts: Array.flatMap(outcomes, (outcome) => outcome.conflicts),
         next,
       };
     }),
@@ -844,11 +856,11 @@ export const stampHumanLineage = (
   const translatable = HashSet.fromIterable(declaration.columns);
   const prior = Option.match(event.prior, { onNone: (): LocaleStates => ({}), onSome: localesOf });
   // oxlint-disable-next-line effect/prefer-option-over-null -- a LocalePatch entry is tri-state (`null` drops the locale, `undefined` carries it), and this passes each through unchanged
-  return R.map(event.locales ?? {}, (change, locale): ChainPatch | null | undefined => {
+  return Record.map(event.locales ?? {}, (change, locale): ChainPatch | null | undefined => {
     if (change === null || change === undefined) return change;
-    if (Arr.some(lineageColumns, (column) => change[column] !== undefined)) return change;
-    const edits = Arr.some(
-      R.keys(change),
+    if (Array.some(lineageColumns, (column) => change[column] !== undefined)) return change;
+    const edits = Array.some(
+      Record.keys(change),
       (column) => HashSet.has(translatable, column) && change[column] !== undefined,
     );
     if (!edits) return change;

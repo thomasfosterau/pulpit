@@ -17,12 +17,12 @@
 
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import type * as Schema from "effect/Schema";
 import {
   classifyProposalBase,
@@ -52,6 +52,7 @@ type Who = ViewerAccount | "anonymous";
 const tagOf = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const exit = yield* Effect.exit(effect);
+
     return Exit.isFailure(exit)
       ? Option.map(Exit.findErrorOption(exit), (error) => error._tag)
       : Option.none();
@@ -172,8 +173,10 @@ describe("classifyProposalConflict", () => {
 
 /** The leaf's decoder: string values only, as a stand-in for its update schema. */
 const decodeStrings = (patch: Schema.Json): Effect.Effect<ChainPatch, InvalidProposalPatch> =>
-  P.isObject(patch) && !Array.isArray(patch) && R.every(patch, (value) => P.isString(value))
-    ? Effect.succeed(R.filter(patch, P.isString))
+  Predicate.isObject(patch) &&
+  !globalThis.Array.isArray(patch) &&
+  Record.every(patch, (value) => Predicate.isString(value))
+    ? Effect.succeed(Record.filter(patch, Predicate.isString))
     : Effect.fail(new InvalidProposalPatch({ type: "pages", reason: "a value is not a string" }));
 const validatePagePatch = (patch: Schema.Json) =>
   Effect.exit(
@@ -186,6 +189,7 @@ const validatePagePatch = (patch: Schema.Json) =>
 const pagePatchReason = (patch: Schema.Json) =>
   Effect.gen(function* () {
     const exit = yield* validatePagePatch(patch);
+
     return Exit.isFailure(exit)
       ? Option.map(Exit.findErrorOption(exit), (error) => error.reason)
       : Option.none();
@@ -405,7 +409,7 @@ describe("defineProposals — the operations", () => {
         expect(written).toEqual({ id, version: 1n });
         // onAccept sees the proposal as it was pending, the version and the acceptor.
         expect(
-          Arr.map(accepted, (event) => [event.proposal.id, event.version, event.reviewerId]),
+          Array.map(accepted, (event) => [event.proposal.id, event.version, event.reviewerId]),
         ).toEqual([[proposal, 1n, member.id]]);
         const appended = chain.rows().at(-1);
         expect(appended).toMatchObject({
@@ -591,16 +595,19 @@ describe("defineProposals — the operations", () => {
         const { ops, actAs, page, propose } = setup();
         const first = yield* page("public");
         const second = yield* page("public");
-        const a = yield* propose(first, { title: "A" });
-        const b = yield* propose(second, { title: "B" });
-        yield* actAs(member, ops.reject(a));
+        const firstProposeText = yield* propose(first, { title: "A" });
+        const secondProposeText = yield* propose(second, { title: "B" });
+        yield* actAs(member, ops.reject(firstProposeText));
         const list = (
           targetId: Option.Option<string>,
           status: Option.Option<"pending" | "rejected">,
         ) => actAs(moderator, ops.list({ targetId, status, limit: 50, offset: 0 }));
         const all = yield* list(Option.none(), Option.none());
         // Equal submission instants close by id, descending.
-        expect(all.rows.map((view) => view.proposal.id)).toEqual([b, a]);
+        expect(all.rows.map((view) => view.proposal.id)).toEqual([
+          secondProposeText,
+          firstProposeText,
+        ]);
         expect(all.rows.map((view) => view.baseState)).toEqual([
           Option.some("clean"),
           Option.none(),
@@ -619,14 +626,17 @@ describe("defineProposals — the operations", () => {
                 }),
               ),
               (nonFinite) => {
-                expect(nonFinite.rows.map((view) => view.proposal.id)).toEqual([b, a]);
+                expect(nonFinite.rows.map((view) => view.proposal.id)).toEqual([
+                  secondProposeText,
+                  firstProposeText,
+                ]);
               },
             ),
           { concurrency: 1, discard: true },
         );
         expect(
           (yield* list(Option.some(first), Option.none())).rows.map((view) => view.proposal.id),
-        ).toEqual([a]);
+        ).toEqual([firstProposeText]);
         expect((yield* list(Option.none(), Option.some("pending"))).total).toBe(1);
       }),
   );
@@ -656,6 +666,7 @@ const localisedPatchReason = (
 ) =>
   Effect.gen(function* () {
     const exit = yield* validateLocalisedPatch(patch, locales, localeAttributes);
+
     return Exit.isFailure(exit)
       ? Option.map(Exit.findErrorOption(exit), (error) => error.reason)
       : Option.none();

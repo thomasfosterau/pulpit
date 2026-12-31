@@ -42,10 +42,10 @@ describe("editPipeline", () => {
     { focalPoint: { x: 0.25, y: 0.9 }, x: 0 },
     { focalPoint: { x: 0.5, y: 0 }, x: 50 },
     { focalPoint: { x: 1, y: 0.5 }, x: 100 },
-  ])("a square keeps $focalPoint in view", ({ focalPoint, x }) => {
+  ])("a square keeps $focalPoint in view", ({ focalPoint, x: xValue }) => {
     const edits = focalPoint === undefined ? {} : { focalPoint };
     expect(editPipeline(photo, edits, { width: 1, height: 1 })).toEqual([
-      Transform.crop(x, 0, 300, 300),
+      Transform.crop(xValue, 0, 300, 300),
     ]);
   });
 

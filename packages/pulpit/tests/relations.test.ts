@@ -15,7 +15,7 @@
 
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
@@ -39,8 +39,9 @@ import { gardeneriaPolicy, member, moderator, NOW, otherMember } from "./fixture
 const tagOf = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const exit = yield* Effect.exit(effect);
+
     return Exit.isFailure(exit)
-      ? Option.map(Exit.findErrorOption(exit), (e) => e._tag)
+      ? Option.map(Exit.findErrorOption(exit), (value) => value._tag)
       : Option.none();
   });
 
@@ -122,31 +123,34 @@ const reshares = () => {
 describe("reshares: the target through its own gate, or a placeholder", () => {
   it.effect("shows a readable target, and nothing for a node that reshares nothing", () =>
     Effect.gen(function* () {
-      const r = reshares();
-      const target = yield* r.post(member, "public");
-      const sharer = yield* r.post(otherMember, "public");
-      const plain = yield* r.post(otherMember, "public");
-      yield* r.share(otherMember, sharer, target);
-      const shown = yield* r.actAs(anonymous, r.reads.targetOf(sharer));
+      const resharesResult = reshares();
+      const target = yield* resharesResult.post(member, "public");
+      const sharer = yield* resharesResult.post(otherMember, "public");
+      const plain = yield* resharesResult.post(otherMember, "public");
+      yield* resharesResult.share(otherMember, sharer, target);
+      const shown = yield* resharesResult.actAs(anonymous, resharesResult.reads.targetOf(sharer));
       expect(shown).toEqual(
         Option.some({ _tag: "Visible", target: expect.objectContaining({ id: target }) }),
       );
-      expect(yield* r.actAs(anonymous, r.reads.targetOf(plain))).toEqual(Option.none());
+      expect(yield* resharesResult.actAs(anonymous, resharesResult.reads.targetOf(plain))).toEqual(
+        Option.none(),
+      );
     }),
   );
 
   /** A reshare whose target has since gone private. */
   const hiddenTarget = () =>
     Effect.gen(function* () {
-      const r = reshares();
-      const target = yield* r.post(member, "public");
-      const sharer = yield* r.post(otherMember, "public");
-      yield* r.share(otherMember, sharer, target);
-      yield* r.actAs(
+      const resharesResult = reshares();
+      const target = yield* resharesResult.post(member, "public");
+      const sharer = yield* resharesResult.post(otherMember, "public");
+      yield* resharesResult.share(otherMember, sharer, target);
+      yield* resharesResult.actAs(
         as(member),
-        r.posts.ops.update({ id: target, patch: { visibility: "private" } }),
+        resharesResult.posts.ops.update({ id: target, patch: { visibility: "private" } }),
       );
-      return { r, target, sharer };
+
+      return { r: resharesResult, target, sharer };
     });
 
   it.effect.each([
@@ -155,9 +159,9 @@ describe("reshares: the target through its own gate, or a placeholder", () => {
     { label: "the sharer's owner", viewer: as(otherMember) },
   ])("a private target is the placeholder to $label", ({ viewer }) =>
     Effect.gen(function* () {
-      const { r, sharer } = yield* hiddenTarget();
+      const { r: result, sharer } = yield* hiddenTarget();
       // Exactly `{ _tag: "Unavailable" }`: neither the target's id nor its content.
-      expect(yield* r.actAs(viewer, r.reads.targetOf(sharer))).toEqual(
+      expect(yield* result.actAs(viewer, result.reads.targetOf(sharer))).toEqual(
         Option.some({ _tag: "Unavailable" }),
       );
     }),
@@ -168,8 +172,8 @@ describe("reshares: the target through its own gate, or a placeholder", () => {
     { label: "a moderator", viewer: as(moderator) },
   ])("a private target is visible to $label", ({ viewer }) =>
     Effect.gen(function* () {
-      const { r, target, sharer } = yield* hiddenTarget();
-      expect(yield* r.actAs(viewer, r.reads.targetOf(sharer))).toEqual(
+      const { r: result, target, sharer } = yield* hiddenTarget();
+      expect(yield* result.actAs(viewer, result.reads.targetOf(sharer))).toEqual(
         Option.some({ _tag: "Visible", target: expect.objectContaining({ id: target }) }),
       );
     }),
@@ -177,12 +181,12 @@ describe("reshares: the target through its own gate, or a placeholder", () => {
 
   it.effect("a tombstoned target is the placeholder below the rung that reads tombstones", () =>
     Effect.gen(function* () {
-      const r = reshares();
-      const target = yield* r.post(member, "public");
-      const sharer = yield* r.post(otherMember, "public");
-      yield* r.share(otherMember, sharer, target);
-      yield* r.actAs(as(member), r.posts.ops.delete(target));
-      expect(yield* r.actAs(anonymous, r.reads.targetOf(sharer))).toEqual(
+      const resharesResult = reshares();
+      const target = yield* resharesResult.post(member, "public");
+      const sharer = yield* resharesResult.post(otherMember, "public");
+      yield* resharesResult.share(otherMember, sharer, target);
+      yield* resharesResult.actAs(as(member), resharesResult.posts.ops.delete(target));
+      expect(yield* resharesResult.actAs(anonymous, resharesResult.reads.targetOf(sharer))).toEqual(
         Option.some({ _tag: "Unavailable" }),
       );
     }),
@@ -190,15 +194,18 @@ describe("reshares: the target through its own gate, or a placeholder", () => {
 
   it.effect("the reshare edge itself keeps EDGE-001: a hidden target hides the edge", () =>
     Effect.gen(function* () {
-      const r = reshares();
-      const target = yield* r.post(member, "public");
-      const sharer = yield* r.post(otherMember, "public");
-      yield* r.share(otherMember, sharer, target);
-      yield* r.actAs(
+      const resharesResult = reshares();
+      const target = yield* resharesResult.post(member, "public");
+      const sharer = yield* resharesResult.post(otherMember, "public");
+      yield* resharesResult.share(otherMember, sharer, target);
+      yield* resharesResult.actAs(
         as(member),
-        r.posts.ops.update({ id: target, patch: { visibility: "private" } }),
+        resharesResult.posts.ops.update({ id: target, patch: { visibility: "private" } }),
       );
-      const page = yield* r.actAs(anonymous, r.edges.list({ limit: 10, offset: 0, where: always }));
+      const page = yield* resharesResult.actAs(
+        anonymous,
+        resharesResult.edges.list({ limit: 10, offset: 0, where: always }),
+      );
       expect(page.rows).toEqual([]);
       expect(page.total).toBe(0);
     }),
@@ -206,68 +213,80 @@ describe("reshares: the target through its own gate, or a placeholder", () => {
 
   it.effect("a hidden sharing node is NodeNotFound, as its own get answers", () =>
     Effect.gen(function* () {
-      const r = reshares();
-      const target = yield* r.post(member, "public");
-      const sharer = yield* r.post(otherMember, "private");
-      yield* r.share(otherMember, sharer, target);
-      expect(yield* tagOf(r.actAs(anonymous, r.reads.targetOf(sharer)))).toEqual(
-        Option.some("NodeNotFound"),
-      );
+      const resharesResult = reshares();
+      const target = yield* resharesResult.post(member, "public");
+      const sharer = yield* resharesResult.post(otherMember, "private");
+      yield* resharesResult.share(otherMember, sharer, target);
+      expect(
+        yield* tagOf(resharesResult.actAs(anonymous, resharesResult.reads.targetOf(sharer))),
+      ).toEqual(Option.some("NodeNotFound"));
     }),
   );
 
   it.effect("targetsOf answers a page in one pass, omitting hidden sharers and non-reshares", () =>
     Effect.gen(function* () {
-      const r = reshares();
-      const open = yield* r.post(member, "public");
-      const closed = yield* r.post(member, "public");
-      const sharesOpen = yield* r.post(otherMember, "public");
-      const sharesClosed = yield* r.post(otherMember, "public");
-      const hiddenSharer = yield* r.post(otherMember, "private");
-      const plain = yield* r.post(otherMember, "public");
-      yield* r.share(otherMember, sharesOpen, open);
-      yield* r.share(otherMember, sharesClosed, closed);
-      yield* r.share(otherMember, hiddenSharer, open);
-      yield* r.actAs(
+      const resharesResult = reshares();
+      const open = yield* resharesResult.post(member, "public");
+      const closed = yield* resharesResult.post(member, "public");
+      const sharesOpen = yield* resharesResult.post(otherMember, "public");
+      const sharesClosed = yield* resharesResult.post(otherMember, "public");
+      const hiddenSharer = yield* resharesResult.post(otherMember, "private");
+      const plain = yield* resharesResult.post(otherMember, "public");
+      yield* resharesResult.share(otherMember, sharesOpen, open);
+      yield* resharesResult.share(otherMember, sharesClosed, closed);
+      yield* resharesResult.share(otherMember, hiddenSharer, open);
+      yield* resharesResult.actAs(
         as(member),
-        r.posts.ops.update({ id: closed, patch: { visibility: "private" } }),
+        resharesResult.posts.ops.update({ id: closed, patch: { visibility: "private" } }),
       );
-      const page = yield* r.actAs(
+      const page = yield* resharesResult.actAs(
         anonymous,
-        r.reads.targetsOf([sharesOpen, sharesClosed, hiddenSharer, plain, sharesOpen]),
+        resharesResult.reads.targetsOf([sharesOpen, sharesClosed, hiddenSharer, plain, sharesOpen]),
       );
       expect(HashMap.size(page)).toBe(2);
-      expect(Option.map(HashMap.get(page, sharesOpen), (t) => t._tag)).toEqual(
-        Option.some("Visible"),
-      );
+      expect(
+        Option.map(HashMap.get(page, sharesOpen), (reshareTarget) => reshareTarget._tag),
+      ).toEqual(Option.some("Visible"));
       expect(HashMap.get(page, sharesClosed)).toEqual(Option.some({ _tag: "Unavailable" }));
-      expect(yield* r.actAs(anonymous, r.reads.targetsOf([]))).toEqual(HashMap.empty());
+      expect(yield* resharesResult.actAs(anonymous, resharesResult.reads.targetsOf([]))).toEqual(
+        HashMap.empty(),
+      );
     }),
   );
 
   it.effect("targetsOf reads nothing past MAX_SET_VALUES ids", () =>
     Effect.gen(function* () {
-      const r = reshares();
-      const ids = Arr.makeBy(1001, (i) => `p-${String(i)}`);
-      expect(HashMap.size(yield* r.actAs(anonymous, r.reads.targetsOf(ids)))).toBe(0);
+      const resharesResult = reshares();
+      const ids = Array.makeBy(1001, (index) => `p-${String(index)}`);
+      expect(
+        HashMap.size(yield* resharesResult.actAs(anonymous, resharesResult.reads.targetsOf(ids))),
+      ).toBe(0);
     }),
   );
 
   it.effect("only a writer of the sharing node reshares from it, once", () =>
     Effect.gen(function* () {
-      const r = reshares();
-      const target = yield* r.post(member, "public");
-      const other = yield* r.post(member, "public");
-      const sharer = yield* r.post(otherMember, "public");
-      expect(yield* tagOf(r.share(member, sharer, target))).toEqual(Option.some("Forbidden"));
-      expect(yield* tagOf(r.actAs(anonymous, r.edges.create({ sharer, target })))).toEqual(
-        Option.some("Unauthorized"),
+      const resharesResult = reshares();
+      const target = yield* resharesResult.post(member, "public");
+      const other = yield* resharesResult.post(member, "public");
+      const sharer = yield* resharesResult.post(otherMember, "public");
+      expect(yield* tagOf(resharesResult.share(member, sharer, target))).toEqual(
+        Option.some("Forbidden"),
       );
-      yield* r.share(otherMember, sharer, target);
-      expect(yield* tagOf(r.share(otherMember, sharer, other))).toEqual(
+      expect(
+        yield* tagOf(
+          resharesResult.actAs(anonymous, resharesResult.edges.create({ sharer, target })),
+        ),
+      ).toEqual(Option.some("Unauthorized"));
+      yield* resharesResult.share(otherMember, sharer, target);
+      expect(yield* tagOf(resharesResult.share(otherMember, sharer, other))).toEqual(
         Option.some("EdgeCardinalityExceeded"),
       );
-      expect(Option.isSome(yield* r.actAs(as(moderator), r.reads.targetOf(sharer)))).toBe(true);
+      expect(
+        Option.isSome(
+          yield* resharesResult.actAs(as(moderator), resharesResult.reads.targetOf(sharer)),
+        ),
+      ).toBe(true);
     }),
   );
 });
@@ -334,24 +353,24 @@ describe("accepted answers: the question's write gate and the answer's parent", 
 
   it.effect.each(writers)("$label accepting an answer", ({ viewer, outcome }) =>
     Effect.gen(function* () {
-      const q = qanda();
-      const question = yield* q.ask(member);
-      const answer = yield* q.reply(otherMember, question);
-      expect(yield* tagOf(q.accept(viewer, question, answer))).toEqual(outcome);
+      const qandaResult = qanda();
+      const question = yield* qandaResult.ask(member);
+      const answer = yield* qandaResult.reply(otherMember, question);
+      expect(yield* tagOf(qandaResult.accept(viewer, question, answer))).toEqual(outcome);
     }),
   );
 
   it.effect("refuses an answer to another question, after the gate", () =>
     Effect.gen(function* () {
-      const q = qanda();
-      const question = yield* q.ask(member);
-      const elsewhere = yield* q.ask(otherMember);
-      const answer = yield* q.reply(otherMember, elsewhere);
-      expect(yield* tagOf(q.accept(as(member), question, answer))).toEqual(
+      const qandaResult = qanda();
+      const question = yield* qandaResult.ask(member);
+      const elsewhere = yield* qandaResult.ask(otherMember);
+      const answer = yield* qandaResult.reply(otherMember, elsewhere);
+      expect(yield* tagOf(qandaResult.accept(as(member), question, answer))).toEqual(
         Option.some("AnswerNotOfQuestion"),
       );
       // A stranger is refused by the gate first, so it learns nothing about the answer.
-      expect(yield* tagOf(q.accept(as(otherMember), question, answer))).toEqual(
+      expect(yield* tagOf(qandaResult.accept(as(otherMember), question, answer))).toEqual(
         Option.some("Forbidden"),
       );
     }),
@@ -359,19 +378,19 @@ describe("accepted answers: the question's write gate and the answer's parent", 
 
   it.effect("holds one accepted answer per question; only a writer un-accepts it", () =>
     Effect.gen(function* () {
-      const q = qanda();
-      const question = yield* q.ask(member);
-      const first = yield* q.reply(otherMember, question);
-      const second = yield* q.reply(otherMember, question);
-      const { id } = yield* q.accept(as(member), question, first);
-      expect(yield* tagOf(q.accept(as(member), question, second))).toEqual(
+      const qandaResult = qanda();
+      const question = yield* qandaResult.ask(member);
+      const first = yield* qandaResult.reply(otherMember, question);
+      const second = yield* qandaResult.reply(otherMember, question);
+      const { id } = yield* qandaResult.accept(as(member), question, first);
+      expect(yield* tagOf(qandaResult.accept(as(member), question, second))).toEqual(
         Option.some("EdgeCardinalityExceeded"),
       );
-      expect(yield* tagOf(q.actAs(as(otherMember), q.accepted.delete(id)))).toEqual(
-        Option.some("Forbidden"),
-      );
-      yield* q.actAs(as(member), q.accepted.delete(id));
-      expect(yield* tagOf(q.accept(as(member), question, second))).toEqual(Option.none());
+      expect(
+        yield* tagOf(qandaResult.actAs(as(otherMember), qandaResult.accepted.delete(id))),
+      ).toEqual(Option.some("Forbidden"));
+      yield* qandaResult.actAs(as(member), qandaResult.accepted.delete(id));
+      expect(yield* tagOf(qandaResult.accept(as(member), question, second))).toEqual(Option.none());
     }),
   );
 });
@@ -394,6 +413,7 @@ const bylines = () =>
       as(otherMember),
       profiles.ops.create({ id: Option.none(), state: { visibility: "public" } }),
     );
+
     return { posts, byline, actAs, post: post.id, profile: profile.id };
   });
 
@@ -402,28 +422,45 @@ const bylines = () =>
 describe("bylines: credit only", () => {
   it.effect("lists the credited authors to every reader of the node", () =>
     Effect.gen(function* () {
-      const b = yield* bylines();
-      yield* b.actAs(as(member), b.byline.append(b.post, b.profile));
-      const page = yield* b.actAs(anonymous, b.byline.list(b.post, { limit: 10, offset: 0 }));
-      expect(page.rows.map((row) => row.memberId)).toEqual([b.profile]);
+      const bylinesResult = yield* bylines();
+      yield* bylinesResult.actAs(
+        as(member),
+        bylinesResult.byline.append(bylinesResult.post, bylinesResult.profile),
+      );
+      const page = yield* bylinesResult.actAs(
+        anonymous,
+        bylinesResult.byline.list(bylinesResult.post, { limit: 10, offset: 0 }),
+      );
+      expect(page.rows.map((row) => row.memberId)).toEqual([bylinesResult.profile]);
     }),
   );
 
   it.effect("grants a credited co-author no write on the node or its byline", () =>
     Effect.gen(function* () {
-      const b = yield* bylines();
-      yield* b.actAs(as(member), b.byline.append(b.post, b.profile));
+      const bylinesResult = yield* bylines();
+      yield* bylinesResult.actAs(
+        as(member),
+        bylinesResult.byline.append(bylinesResult.post, bylinesResult.profile),
+      );
       expect(
         yield* tagOf(
-          b.actAs(
+          bylinesResult.actAs(
             as(otherMember),
-            b.posts.ops.update({ id: b.post, patch: { visibility: "private" } }),
+            bylinesResult.posts.ops.update({
+              id: bylinesResult.post,
+              patch: { visibility: "private" },
+            }),
           ),
         ),
       ).toEqual(Option.some("Forbidden"));
-      expect(yield* tagOf(b.actAs(as(otherMember), b.byline.remove(b.post, b.profile)))).toEqual(
-        Option.some("Forbidden"),
-      );
+      expect(
+        yield* tagOf(
+          bylinesResult.actAs(
+            as(otherMember),
+            bylinesResult.byline.remove(bylinesResult.post, bylinesResult.profile),
+          ),
+        ),
+      ).toEqual(Option.some("Forbidden"));
     }),
   );
 });

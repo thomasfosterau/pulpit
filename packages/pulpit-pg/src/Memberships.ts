@@ -33,10 +33,10 @@ import {
 } from "@thomasfosterau/pulpit/Audience";
 import * as Filter from "@thomasfosterau/pulpit/Filter";
 import type { Page } from "@thomasfosterau/pulpit/Filter";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { tableRelation, type FilterRelations } from "./Filter.ts";
 import { loose, type ClientKey, type StoreError } from "./internal/client.ts";
@@ -89,11 +89,14 @@ export const makeMembershipTable = (options: {
       invitedBy: key("invited_by", options.accounts).nullable(),
       at: timestamptz().defaultSql("now()"),
     },
-    (t) => [
-      Constraint.primaryKey({ name: `${name}_pkey`, columns: [t.groupId, t.accountId] }),
-      Constraint.check(`${name}_role`, sql`${t.role} IN ('member', 'admin')`),
-      Constraint.check(`${name}_status`, sql`${t.status} IN ('active', 'pending')`),
-      Constraint.check(`${name}_inviter`, sql`(${t.status} = 'active') = (${t.invitedBy} IS NULL)`),
+    (target) => [
+      Constraint.primaryKey({ name: `${name}_pkey`, columns: [target.groupId, target.accountId] }),
+      Constraint.check(`${name}_role`, sql`${target.role} IN ('member', 'admin')`),
+      Constraint.check(`${name}_status`, sql`${target.status} IN ('active', 'pending')`),
+      Constraint.check(
+        `${name}_inviter`,
+        sql`(${target.status} = 'active') = (${target.invitedBy} IS NULL)`,
+      ),
     ],
   );
   return storeTable(table, Index.make(`${name}_account`, table, [table.accountId]));
@@ -167,7 +170,7 @@ export const makeMembershipStore = <I>(config: {
     return yield* countOf(rows);
   });
   const totalOf = (page: ReadonlyArray<{ readonly total: number }>, where: AnyExpr) =>
-    Option.match(Arr.head(page), {
+    Option.match(Array.head(page), {
       onSome: ({ total }) => Effect.succeed(total),
       onNone: () => counted(where),
     });
@@ -180,7 +183,8 @@ export const makeMembershipStore = <I>(config: {
       .where(keyed(groupId, accountId, "active"))
       .limit(1);
     const roles = yield* Effect.orDie(decodeRoles(rows));
-    return Option.map(Arr.head(roles), ({ role }) => role);
+
+    return Option.map(Array.head(roles), ({ role }) => role);
   });
   const invitationFields = {
     groupId: table.groupId,
@@ -216,7 +220,8 @@ export const makeMembershipStore = <I>(config: {
             setWhere: eq(table.status, "pending"),
           })
           .returning({ role: table.role });
-        return Arr.isReadonlyArrayNonEmpty(written);
+
+        return Array.isReadonlyArrayNonEmpty(written);
       }),
     setRole: (groupId, accountId, role) =>
       Effect.gen(function* () {
@@ -226,7 +231,8 @@ export const makeMembershipStore = <I>(config: {
           .set({ role })
           .where(and(keyed(groupId, accountId, "active"), ne(table.role, role)))
           .returning({ role: table.role });
-        return Arr.isReadonlyArrayNonEmpty(changed);
+
+        return Array.isReadonlyArrayNonEmpty(changed);
       }),
     remove: (groupId, accountId) =>
       Effect.gen(function* () {
@@ -235,7 +241,8 @@ export const makeMembershipStore = <I>(config: {
           .deleteFrom(table)
           .where(keyed(groupId, accountId, "active"))
           .returning({ role: table.role });
-        return Arr.isReadonlyArrayNonEmpty(gone);
+
+        return Array.isReadonlyArrayNonEmpty(gone);
       }),
     roleOf,
     list: ({ groupId, limit, offset, total }) =>
@@ -254,7 +261,7 @@ export const makeMembershipStore = <I>(config: {
             .offset(skip);
           const page = yield* Effect.orDie(decodeMembers(rows));
           return {
-            rows: Arr.map(page.slice(0, take), ({ accountId, role, at: since }) => ({
+            rows: Array.map(page.slice(0, take), ({ accountId, role, at: since }) => ({
               accountId,
               role,
               at: since,
@@ -270,8 +277,13 @@ export const makeMembershipStore = <I>(config: {
           .limit(take)
           .offset(skip);
         const page = yield* Effect.orDie(decodeMemberPage(rows));
+
         return {
-          rows: Arr.map(page, ({ accountId, role, at: since }) => ({ accountId, role, at: since })),
+          rows: Array.map(page, ({ accountId, role, at: since }) => ({
+            accountId,
+            role,
+            at: since,
+          })),
           total: yield* totalOf(page, where),
         } satisfies Page<Omit<Membership, "groupId">>;
       }),
@@ -282,6 +294,7 @@ export const makeMembershipStore = <I>(config: {
           .deleteFrom(table)
           .where(eq(table.groupId, groupId))
           .returning({ role: table.role });
+
         return gone.length;
       }),
     isMember: (accountId, groupId) => Effect.map(roleOf(groupId, accountId), Option.isSome),
@@ -317,7 +330,8 @@ export const makeMembershipStore = <I>(config: {
           })
           .onConflictDoNothing()
           .returning({ role: table.role });
-        return Arr.isReadonlyArrayNonEmpty(written);
+
+        return Array.isReadonlyArrayNonEmpty(written);
       }),
     invitationOf: (groupId, accountId) =>
       Effect.gen(function* () {
@@ -328,7 +342,8 @@ export const makeMembershipStore = <I>(config: {
           .where(keyed(groupId, accountId, "pending"))
           .limit(1);
         const found = yield* Effect.orDie(decodeInvitationPage(rows));
-        return Option.map(Arr.head(found), ({ total: _total, ...invitation }) => invitation);
+
+        return Option.map(Array.head(found), ({ total: _total, ...invitation }) => invitation);
       }),
     accept: (groupId, accountId, joinedAt) =>
       Effect.gen(function* () {
@@ -338,7 +353,8 @@ export const makeMembershipStore = <I>(config: {
           .set({ status: "active", at: joinedAt, invitedBy: Option.none() })
           .where(keyed(groupId, accountId, "pending"))
           .returning({ role: table.role });
-        return Arr.isReadonlyArrayNonEmpty(changed);
+
+        return Array.isReadonlyArrayNonEmpty(changed);
       }),
     removeInvitation: (groupId, accountId) =>
       Effect.gen(function* () {
@@ -347,7 +363,8 @@ export const makeMembershipStore = <I>(config: {
           .deleteFrom(table)
           .where(keyed(groupId, accountId, "pending"))
           .returning({ role: table.role });
-        return Arr.isReadonlyArrayNonEmpty(gone);
+
+        return Array.isReadonlyArrayNonEmpty(gone);
       }),
     invitations: (query) =>
       Effect.gen(function* () {
@@ -381,8 +398,9 @@ export const makeMembershipStore = <I>(config: {
           .limit(take)
           .offset(skip);
         const page = yield* Effect.orDie(decodeInvitationPage(rows));
+
         return {
-          rows: Arr.map(page, ({ total: _total, ...invitation }) => invitation),
+          rows: Array.map(page, ({ total: _total, ...invitation }) => invitation),
           total: yield* totalOf(page, where),
         } satisfies Page<Invitation>;
       }),
@@ -411,7 +429,7 @@ export const makeGroupOwners = <I>(config: {
 }): GroupOwnership<StoreError, I> & GroupOwnerStore<StoreError, I> => {
   const { table, id, owner, client } = config;
   const ownerKey = Option.getOrElse(
-    Arr.findFirst(R.toEntries(Table.getColumns(table)), ([, column]) => column === owner),
+    Array.findFirst(Record.toEntries(Table.getColumns(table)), ([, column]) => column === owner),
     () => {
       throw new VersionTreeError({
         message: "makeGroupOwners: `owner` is not a column of `table`",
@@ -427,7 +445,8 @@ export const makeGroupOwners = <I>(config: {
           .from(table)
           .where(sql`${id}::text = ${groupId}`.as(Schema.Boolean))
           .limit(1);
-        return Option.map(Arr.head(rows), (row) => row.owner);
+
+        return Option.map(Array.head(rows), (row) => row.owner);
       }),
     reassignOwner: (accountId, to, limit) =>
       limit < 1
@@ -445,6 +464,7 @@ export const makeGroupOwners = <I>(config: {
               .set({ [ownerKey]: to })
               .where(sql`${id} IN ${chosen}`.as(Schema.Boolean))
               .returning({ id });
+
             return moved.length;
           }),
   };

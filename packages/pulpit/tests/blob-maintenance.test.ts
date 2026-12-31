@@ -8,7 +8,7 @@
 
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
@@ -145,7 +145,9 @@ describe("sweepPending", () => {
       const second = yield* page(first.next);
       expect([first.missing.length, second.missing.length]).toEqual([2, 1]);
       expect(second.next).toEqual(Option.none());
-      expect(Arr.dedupe([...first.missing, ...second.missing].map(({ id }) => id))).toHaveLength(3);
+      expect(Array.dedupe([...first.missing, ...second.missing].map(({ id }) => id))).toHaveLength(
+        3,
+      );
     }),
   );
 });
@@ -211,7 +213,7 @@ describe("findUnreferenced", () => {
       const stored = HashMap.size(blobs.objects());
       const store = makeInMemoryPurgeStore({ chains: [chain], blobColumns: ["contentHash"] });
       const report = yield* findUnreferenced({ blobs, store }, all);
-      expect(Arr.sort(report.unreferenced, Order.String)).toEqual([orphan, orphanRendition]);
+      expect(Array.sort(report.unreferenced, Order.String)).toEqual([orphan, orphanRendition]);
       expect(HashMap.size(blobs.objects())).toBe(stored);
       // Pages by key, with an empty page of hashes where the keys aren't the kernel's.
       const last = yield* findUnreferenced(

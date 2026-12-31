@@ -8,7 +8,7 @@
  *
  * @internal
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -43,8 +43,9 @@ export const purgeNode =
       if (Option.isNone(head)) return yield* new NodeNotFound({ type, id: nodeId });
       const erased = yield* store.eraseNode(nodeId);
       yield* chain.purge(nodeId);
-      const documents = yield* store.deleteUnreferencedDocuments(Arr.dedupe(erased.documents));
-      const freed = yield* store.unreferencedBlobs(Arr.dedupe(erased.blobs));
+      const documents = yield* store.deleteUnreferencedDocuments(Array.dedupe(erased.documents));
+      const freed = yield* store.unreferencedBlobs(Array.dedupe(erased.blobs));
+
       return { head: head.value.version, documents, freed };
     });
 
@@ -69,9 +70,10 @@ export const purgeNode =
         (hash) => Effect.map(deleteBytes(hash), (gone) => [hash, gone] as const),
         { concurrency: 1 },
       );
+
       const gone = (wanted: boolean) =>
-        Arr.map(
-          Arr.filter(deleted, ([, deletedNow]) => deletedNow === wanted),
+        Array.map(
+          Array.filter(deleted, ([, deletedNow]) => deletedNow === wanted),
           ([hash]) => hash,
         );
       const report: PurgeReport = {

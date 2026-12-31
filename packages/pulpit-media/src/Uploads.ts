@@ -22,11 +22,11 @@ import type {
   MediaMetadata,
   MetadataExtractor,
 } from "@thomasfosterau/pulpit/Media";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 
 // ── The extractor ─────────────────────────────────────────────────────
 
@@ -50,7 +50,7 @@ const exifOf = (exif: Exif.Exif): Option.Option<MediaExif> => {
     orientation: Option.getOrUndefined(Exif.orientation(exif)),
     location: Option.getOrUndefined(locationOf(exif)),
   };
-  return Arr.some(R.values<string, unknown>(recorded), P.isNotUndefined)
+  return Array.some(Record.values<string, unknown>(recorded), Predicate.isNotUndefined)
     ? Option.some(recorded)
     : Option.none();
 };

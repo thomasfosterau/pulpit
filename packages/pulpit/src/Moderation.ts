@@ -52,13 +52,13 @@
  * @since 0.1.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Formatter from "effect/Formatter";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { BoundBudget } from "./Budgets.ts";
@@ -164,11 +164,11 @@ const stamps = (
 ): ChainPatch => ({
   ...Option.match(declaration.moderatedAtColumn, {
     onNone: () => ({}),
-    onSome: (column) => R.singleton(column, now),
+    onSome: (column) => Record.singleton(column, now),
   }),
   ...Option.match(declaration.moderatedByColumn, {
     onNone: () => ({}),
-    onSome: (column) => R.singleton(column, account.id),
+    onSome: (column) => Record.singleton(column, account.id),
   }),
 });
 
@@ -177,8 +177,8 @@ const carried = (event: BeforeWriteEvent, declaration: ModerationDeclaration): C
   Option.match(event.prior, {
     onNone: () => ({}),
     onSome: (prior) =>
-      R.fromEntries(
-        Arr.map(
+      Record.fromEntries(
+        Array.map(
           [
             declaration.column,
             ...Option.toArray(declaration.moderatedAtColumn),
@@ -198,7 +198,7 @@ const touchesReview = (event: BeforeWriteEvent, declaration: ModerationDeclarati
     onNone: () => ({}),
     onSome: ({ state }) => state,
   });
-  const written = R.filter(event.patch, (value) => value !== undefined);
+  const written = Record.filter(event.patch, (value) => value !== undefined);
   return changesAny(
     declaration.reReviewOn,
     before,
@@ -269,7 +269,7 @@ const decided = (decision: {
   if (Option.isNone(moderator)) return Result.fail(`${column} is the moderate rung's to change`);
   if (!isModerationState(asked) || !isModerationTransition(decision.from, asked)) {
     return Result.fail(
-      `${column} can't move to ${P.isString(asked) ? asked : Formatter.format(asked)}`,
+      `${column} can't move to ${Predicate.isString(asked) ? asked : Formatter.format(asked)}`,
     );
   }
   return Result.succeed(
@@ -303,15 +303,15 @@ export const moderationHook = <E = never, R = never>(
 ): BeforeWriteHook<E, R> => ({
   name: "moderation",
   run: (event) =>
-    Effect.flatMap(nowDate, (now) => {
-      return Result.match(moderatePatch(event, declaration, policy, now), {
-        onSuccess: Effect.succeed,
-        onFailure: (reason) =>
-          Effect.fail(
+    Effect.flatMap(nowDate, (now) =>
+      Effect.fromResult(
+        Result.mapError(
+          moderatePatch(event, declaration, policy, now),
+          (reason) =>
             new WriteRejected({ type: event.type, id: event.id, action: event.action, reason }),
-          ),
-      });
-    }),
+        ),
+      ),
+    ),
 });
 
 // ── The decision ──────────────────────────────────────────────────────
@@ -441,7 +441,7 @@ const bandFor = (score: number): ModerationPriority =>
   score >= 0.9 ? "urgent" : score >= 0.75 ? "high" : score >= 0.5 ? "medium" : "low";
 
 const top = (values: ReadonlyArray<readonly [string, number]>) =>
-  Arr.reduce(values, 0, (worst, [, score]) => Math.max(worst, score));
+  Array.reduce(values, 0, (worst, [, score]) => Math.max(worst, score));
 
 /**
  * Grade a classifier's scores against the leaf's thresholds (a category
@@ -470,17 +470,17 @@ export const gradeScores = (
   thresholds: { readonly [category: string]: number },
   defaultThreshold: number = DEFAULT_MODERATION_THRESHOLD,
 ): ModerationGrade => {
-  const entries = R.toEntries(scores.categoryScores);
-  const breaches = Arr.filter(
+  const entries = Record.toEntries(scores.categoryScores);
+  const breaches = Array.filter(
     entries,
     ([category, score]) => score > (thresholds[category] ?? defaultThreshold),
   );
   const topScore = top(entries);
   const topExceeded = top(breaches);
   return {
-    isFlagged: scores.flagged || Arr.isReadonlyArrayNonEmpty(breaches),
-    exceeded: Arr.sort(
-      Arr.map(breaches, ([category]) => category),
+    isFlagged: scores.flagged || Array.isReadonlyArrayNonEmpty(breaches),
+    exceeded: Array.sort(
+      Array.map(breaches, ([category]) => category),
       Order.String,
     ),
     topScore,
@@ -782,6 +782,7 @@ export const defineReports = <Resource, E, R>(definition: {
       resolvedBy: Option.none(),
       resolutionNote: Option.none(),
     });
+
     return { id };
   });
 
@@ -798,6 +799,7 @@ export const defineReports = <Resource, E, R>(definition: {
     if (Option.isNone(row) || !readable(viewer, row.value)) {
       return yield* new ReportNotFound({ id });
     }
+
     return row.value;
   });
 
@@ -890,6 +892,7 @@ export const withReports = <E, R>(definition: {
           resolutionNote: Option.none(),
         });
       }
+
       return write;
     }),
 });

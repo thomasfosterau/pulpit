@@ -29,11 +29,11 @@ import {
   type PreferenceStore,
 } from "@thomasfosterau/pulpit/Notifications";
 import type { Page } from "@thomasfosterau/pulpit/Filter";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { loose, type ClientKey, type StoreError } from "./internal/client.ts";
 import { countOf } from "./internal/count.ts";
@@ -94,10 +94,10 @@ export const makeOutboxTable = (options: {
       at: timestamptz().named("at").defaultSql("now()"),
       processedAt: timestamptz().nullable().named("processed_at"),
     },
-    (t) => [
+    (target) => [
       Constraint.check(
         `${name}_subject`,
-        sql`(${t.subjectTag} = 'Account') = (${t.subjectType} IS NULL)`,
+        sql`(${target.subjectTag} = 'Account') = (${target.subjectType} IS NULL)`,
       ),
     ],
   );
@@ -210,7 +210,7 @@ export type PreferenceTable = ReturnType<typeof makePreferenceTable>["table"];
 /** A stored outbox row's fields as a read selects them; `Kind` is the caller's notification-kind union (the `kind` column holds text). */
 const StoredEventFields = <Kind extends string>() => ({
   id: Schema.String,
-  kind: Schema.declare((u): u is Kind => P.isString(u)),
+  kind: Schema.declare((input): input is Kind => Predicate.isString(input)),
   recipientId: Schema.String,
   actorId: Schema.Option(Schema.String),
   subjectTag: Schema.Literals(["Node", "Account"]),
@@ -283,8 +283,8 @@ const subjectOf = <Kind extends string>(row: StoredEventRow<Kind>): Notification
 /** A draft's subject as the outbox columns hold it: `(subject_tag, subject_type, subject_id)`. */
 const subjectColumns = (subject: NotificationSubject) =>
   Match.value(subject).pipe(
-    Match.when({ _tag: "Node" }, (s) => [s._tag, s.type, s.id] as const),
-    Match.when({ _tag: "Account" }, (s) => [s._tag, null, s.id] as const),
+    Match.when({ _tag: "Node" }, (node) => [node._tag, node.type, node.id] as const),
+    Match.when({ _tag: "Account" }, (account) => [account._tag, null, account.id] as const),
     Match.exhaustive,
   );
 
@@ -325,7 +325,7 @@ export const makeOutboxStore = <I, Kind extends string = string>(config: {
   const { table, client } = config;
   return {
     enqueue: (drafts, at) =>
-      Arr.isReadonlyArrayNonEmpty(drafts)
+      Array.isReadonlyArrayNonEmpty(drafts)
         ? Effect.gen(function* () {
             const db = yield* client;
             const raw = rawOf(db);
@@ -333,7 +333,7 @@ export const makeOutboxStore = <I, Kind extends string = string>(config: {
               ", ",
               false,
             )(
-              Arr.map(drafts, (draft) => {
+              Array.map(drafts, (draft) => {
                 const [tag, type, id] = subjectColumns(draft.subject);
                 return raw.sql`(gen_random_uuid(), ${draft.kind}, ${draft.recipientId}, ${Option.getOrNull(draft.actorId)}, ${tag}, ${type}, ${id}, ${at.toISOString()}::timestamptz)`;
               }),
@@ -353,7 +353,8 @@ export const makeOutboxStore = <I, Kind extends string = string>(config: {
               .where(isNull(table.processedAt))
               .orderBy(asc(table.at), asc(table.id))
               .limit(take);
-            return Arr.map(
+
+            return Array.map(
               yield* Effect.orDie(
                 Schema.decodeUnknownEffect(Schema.Array(StoredEvent<Kind>()))(rows),
               ),
@@ -362,8 +363,8 @@ export const makeOutboxStore = <I, Kind extends string = string>(config: {
           });
     },
     markProcessed: (ids) => {
-      const wanted = Arr.dedupe(Arr.filter(ids, isNodeId));
-      return Arr.isReadonlyArrayNonEmpty(wanted)
+      const wanted = Array.dedupe(Array.filter(ids, isNodeId));
+      return Array.isReadonlyArrayNonEmpty(wanted)
         ? Effect.flatMap(client, (db) =>
             Effect.asVoid(
               db
@@ -439,7 +440,8 @@ export const makeInboxStore = <I, Kind extends string = string>(config: {
               .values({ eventId: event.id, readAt: Option.none() })
               .onConflictDoNothing()
               .returning({ eventId: table.eventId });
-            return Arr.isReadonlyArrayNonEmpty(written);
+
+            return Array.isReadonlyArrayNonEmpty(written);
           }),
     list: ({ recipientId, unreadOnly, limit, offset }) =>
       Effect.gen(function* () {
@@ -475,27 +477,29 @@ export const makeInboxStore = <I, Kind extends string = string>(config: {
             ),
           )(rows),
         );
-        const entries = Arr.map(decoded, (row): InboxEntry<Kind> => {
+        const entries = Array.map(decoded, (row): InboxEntry<Kind> => {
           const { readAt, pageTotal: _total, ...event } = row;
           return { event: toEvent<Kind>(event), readAt };
         });
-        const exact = yield* Option.match(Arr.head(decoded), {
+        const exact = yield* Option.match(Array.head(decoded), {
           onSome: (row) => Effect.succeed(row.pageTotal),
           onNone: () => (skip > 0 ? counted : Effect.succeed(0)),
         });
+
         return { rows: entries, total: exact } satisfies Page<InboxEntry<Kind>>;
       }),
     markRead: (recipientId, ids, at) => {
-      const wanted = Arr.dedupe(Arr.filter(ids, isNodeId));
-      return Arr.isReadonlyArrayNonEmpty(wanted)
+      const wanted = Array.dedupe(Array.filter(ids, isNodeId));
+      return Array.isReadonlyArrayNonEmpty(wanted)
         ? Effect.gen(function* () {
             const db = yield* client;
             const raw = rawOf(db);
-            const keys = raw.sql.join(", ", false)(Arr.map(wanted, (id) => raw.sql`${id}::uuid`));
+            const keys = raw.sql.join(", ", false)(Array.map(wanted, (id) => raw.sql`${id}::uuid`));
             const rows = yield* selectRows(
               raw.sql`UPDATE ${raw.table(table)} SET ${raw.name(table.readAt)} = ${at.toISOString()}::timestamptz FROM ${raw.table(outbox)} WHERE ${raw.column(table.eventId)} = ${raw.column(outbox.id)} AND ${raw.column(outbox.recipientId)} = ${recipientId} AND ${raw.column(table.readAt)} IS NULL AND ${raw.column(table.eventId)} IN (${keys}) RETURNING 1 AS one`,
               Schema.Struct({ one: Schema.Int }),
             );
+
             return rows.length;
           })
         : Effect.succeed(0);
@@ -563,7 +567,8 @@ export const makePreferenceStore = <I>(config: {
           .where(eq(table.accountId, accountId))
           .limit(1);
         const decoded = yield* Effect.orDie(decodePreferences(rows));
-        return Option.map(Arr.head(decoded), (row): NotificationPreferences => ({
+
+        return Option.map(Array.head(decoded), (row): NotificationPreferences => ({
           channels: row.channels,
           mutedKinds: row.mutedKinds,
         }));

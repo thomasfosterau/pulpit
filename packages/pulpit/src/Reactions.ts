@@ -38,11 +38,11 @@
  * @since 0.1.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { MAX_SET_VALUES, pageWindow } from "./Filter.ts";
 import { nowDate, signedIn as signedInAs } from "./internal/plain-rows.ts";
@@ -91,13 +91,13 @@ export class ReactionDeclarationError extends Schema.TaggedError<
  * @since 0.1.0
  */
 export const reactionKinds = (kinds: ReadonlyArray<string>): ReactionKinds => {
-  if (!Arr.isReadonlyArrayNonEmpty(kinds)) {
+  if (!Array.isReadonlyArrayNonEmpty(kinds)) {
     throw new ReactionDeclarationError({ message: "reactions declare no kind" });
   }
   if (kinds.some((kind) => kind === "")) {
     throw new ReactionDeclarationError({ message: "a reaction kind is empty" });
   }
-  const repeated = Arr.findFirst(kinds, (kind, index) => kinds.slice(0, index).includes(kind));
+  const repeated = Array.findFirst(kinds, (kind, index) => kinds.slice(0, index).includes(kind));
   if (Option.isSome(repeated)) {
     throw new ReactionDeclarationError({
       message: `the reaction kind '${repeated.value}' is named twice`,
@@ -302,33 +302,38 @@ export const defineReactions = <Resource, E, R>(
       kind,
       reactedAt: yield* nowDate,
     });
+
     return { replaced };
   });
 
   const unreact = Effect.fn(`${type}.reactions.unreact`)(function* (nodeId: string) {
     const account = yield* signedIn;
     yield* target.get(nodeId);
+
     return { removed: yield* reactions.delete(nodeId, account.id) };
   });
 
-  const zero: { readonly [kind: string]: number } = R.fromEntries(
-    Arr.map(kinds, (kind) => [kind, 0] as const),
+  const zero: { readonly [kind: string]: number } = Record.fromEntries(
+    Array.map(kinds, (kind) => [kind, 0] as const),
   );
 
   const tally = Effect.fn(`${type}.reactions.tally`)(function* (nodeIds: ReadonlyArray<string>) {
-    const wanted = Arr.dedupe(nodeIds);
-    if (!Arr.isReadonlyArrayNonEmpty(wanted) || wanted.length > MAX_SET_VALUES) {
+    const wanted = Array.dedupe(nodeIds);
+    if (!Array.isReadonlyArrayNonEmpty(wanted) || wanted.length > MAX_SET_VALUES) {
       return HashMap.empty<string, Tally>();
     }
     const readable = yield* target.getMany(wanted);
-    const shown = Arr.filter(wanted, (id) => HashMap.has(readable, id));
-    if (!Arr.isReadonlyArrayNonEmpty(shown)) return HashMap.empty<string, Tally>();
+    const shown = Array.filter(wanted, (id) => HashMap.has(readable, id));
+    if (!Array.isReadonlyArrayNonEmpty(shown)) return HashMap.empty<string, Tally>();
     const counted = yield* reactions.tally(shown);
+
     return HashMap.fromIterable(
-      Arr.map(shown, (id) => {
+      Array.map(shown, (id) => {
         const stored = Option.getOrElse(HashMap.get(counted, id), () => ({}));
-        const counts = R.map(zero, (_, kind) => Option.getOrElse(R.get(stored, kind), () => 0));
-        const total = Arr.reduce(R.values(counts), 0, (sum, count) => sum + count);
+        const counts = Record.map(zero, (_, kind) =>
+          Option.getOrElse(Record.get(stored, kind), () => 0),
+        );
+        const total = Array.reduce(Record.values(counts), 0, (sum, count) => sum + count);
         return [id, { counts, total }] as const;
       }),
     );
@@ -343,9 +348,10 @@ export const defineReactions = <Resource, E, R>(
       accountId: account.id,
       ...pageWindow(request),
     });
-    if (!Arr.isReadonlyArrayNonEmpty(rows)) return rows;
-    const readable = yield* target.getMany(Arr.dedupe(Arr.map(rows, (row) => row.nodeId)));
-    return Arr.filter(rows, (row) => HashMap.has(readable, row.nodeId));
+    if (!Array.isReadonlyArrayNonEmpty(rows)) return rows;
+    const readable = yield* target.getMany(Array.dedupe(Array.map(rows, (row) => row.nodeId)));
+
+    return Array.filter(rows, (row) => HashMap.has(readable, row.nodeId));
   });
 
   return { react, unreact, tally, mine };

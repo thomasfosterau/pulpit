@@ -50,13 +50,13 @@
  */
 
 import { Resource } from "@thomasfosterau/effect-jsonapi";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import {
   blobKey,
   ContentHash,
@@ -269,7 +269,7 @@ const compact = (
   // oxlint-disable-next-line effect/prefer-option-over-null -- the input is an object literal whose optional fields read `undefined` when absent; dropping those keys is this function's whole job
   entries: Readonly<Record<string, Schema.Json | undefined>>,
 ): { readonly [key: string]: Schema.Json } =>
-  R.filter(entries, (value): value is Schema.Json => value !== undefined);
+  Record.filter(entries, (value): value is Schema.Json => value !== undefined);
 
 /**
  * A column {@link defineMediaUploads} records from an upload.
@@ -342,7 +342,9 @@ export const mediaColumns = (
 ): ChainState => {
   const columns = everyColumn(metadata, options.keepLocation);
   const { fields } = options;
-  return fields === undefined ? columns : R.filter(columns, (_, name) => fields.includes(name));
+  return fields === undefined
+    ? columns
+    : Record.filter(columns, (_, name) => fields.includes(name));
 };
 
 /** Every extracted column. */
@@ -380,9 +382,9 @@ const everyColumn = (metadata: MediaMetadata, keepLocation: boolean) =>
  */
 const underWriter = (extracted: ChainState, written: ChainPatch): ChainState => {
   const { capturedAt = null, capturedOffset = null } = written;
-  if (capturedAt === null || !R.has(extracted, "capturedAt")) return extracted;
+  if (capturedAt === null || !Record.has(extracted, "capturedAt")) return extracted;
   const kept = { ...extracted, capturedAt };
-  return R.has(extracted, "capturedOffset") ? { ...kept, capturedOffset } : kept;
+  return Record.has(extracted, "capturedOffset") ? { ...kept, capturedOffset } : kept;
 };
 
 /**
@@ -477,8 +479,8 @@ export const defineMediaUploads = <FE, XE, R>(definition: {
  * @since 0.2.0
  */
 export interface RenditionPolicy {
-  readonly widths: Arr.NonEmptyReadonlyArray<number>;
-  readonly formats: Arr.NonEmptyReadonlyArray<string>;
+  readonly widths: Array.NonEmptyReadonlyArray<number>;
+  readonly formats: Array.NonEmptyReadonlyArray<string>;
   readonly ratios?: Readonly<Record<string, RenditionSize>>;
 }
 
@@ -489,20 +491,23 @@ export interface RenditionPolicy {
 const checkPolicy = (policy: RenditionPolicy): RenditionPolicy => {
   const { widths, formats } = policy;
   // The types say non-empty; a declaration built at runtime may not be.
-  if (Arr.isReadonlyArrayEmpty(widths) || Arr.isReadonlyArrayEmpty(formats)) {
+  if (Array.isReadonlyArrayEmpty(widths) || Array.isReadonlyArrayEmpty(formats)) {
     throw new MediaDeclarationError({ message: "a rendition policy needs a width and a format" });
   }
-  if (!Arr.every(widths, (width) => Number.isInteger(width) && width > 0)) {
+  if (!Array.every(widths, (width) => Number.isInteger(width) && width > 0)) {
     throw new MediaDeclarationError({ message: "rendition widths must be positive integers" });
   }
-  if (!Arr.every(Arr.zip(widths, Arr.drop(widths, 1)), ([lower, upper]) => upper > lower)) {
+  if (!Array.every(Array.zip(widths, Array.drop(widths, 1)), ([lower, upper]) => upper > lower)) {
     throw new MediaDeclarationError({ message: "rendition widths must be strictly ascending" });
   }
-  if (Arr.dedupe(formats).length !== formats.length || !Arr.every(formats, Str.isNonEmpty)) {
+  if (Array.dedupe(formats).length !== formats.length || !Array.every(formats, String.isNonEmpty)) {
     throw new MediaDeclarationError({ message: "rendition formats must be distinct media types" });
   }
-  const sides = Arr.flatMap(R.values(policy.ratios ?? {}), ({ width, height }) => [width, height]);
-  if (!Arr.every(sides, (side) => Number.isInteger(side) && side > 0)) {
+  const sides = Array.flatMap(Record.values(policy.ratios ?? {}), ({ width, height }) => [
+    width,
+    height,
+  ]);
+  if (!Array.every(sides, (side) => Number.isInteger(side) && side > 0)) {
     throw new MediaDeclarationError({
       message: "rendition ratios must have positive integer sides",
     });
@@ -531,15 +536,15 @@ const checkPolicy = (policy: RenditionPolicy): RenditionPolicy => {
  * @since 0.2.0
  */
 export const renditionWidth = (
-  widths: Arr.NonEmptyReadonlyArray<number>,
+  widths: Array.NonEmptyReadonlyArray<number>,
   requested: number,
 ): number =>
   requested > 0
     ? Option.getOrElse(
-        Arr.findFirst(widths, (width) => width >= requested),
-        () => Arr.lastNonEmpty(widths),
+        Array.findFirst(widths, (width) => width >= requested),
+        () => Array.lastNonEmpty(widths),
       )
-    : Arr.headNonEmpty(widths);
+    : Array.headNonEmpty(widths);
 
 /** One media range of an `Accept` header: its type, subtype and weight. */
 interface MediaRange {
@@ -550,11 +555,11 @@ interface MediaRange {
 
 /** Parse one `Accept` media range; malformed ranges are skipped. */
 const mediaRange = (range: string): Option.Option<MediaRange> => {
-  const [value = "", ...parameters] = Arr.map(range.split(";"), Str.trim);
-  const [type = "", subtype = ""] = Arr.map(value.toLowerCase().split("/"), Str.trim);
+  const [value = "", ...parameters] = Array.map(range.split(";"), String.trim);
+  const [type = "", subtype = ""] = Array.map(value.toLowerCase().split("/"), String.trim);
   if (type === "" || subtype === "") return Option.none();
-  const q = qOf(parameters);
-  return Number.isNaN(q) ? Option.none() : Option.some({ type, subtype, q });
+  const qOfValue = qOf(parameters);
+  return Number.isNaN(qOfValue) ? Option.none() : Option.some({ type, subtype, q: qOfValue });
 };
 
 /**
@@ -591,19 +596,19 @@ const specificity = (range: MediaRange, format: string): Option.Option<number> =
  * @since 0.2.0
  */
 export const renditionFormat = (
-  formats: Arr.NonEmptyReadonlyArray<string>,
+  formats: Array.NonEmptyReadonlyArray<string>,
   // oxlint-disable-next-line effect/prefer-option-over-null -- an HTTP header read off a request is `string | undefined`; the parameter takes it as it comes
   accept: string | undefined,
 ): string => {
-  if (accept === undefined || Str.trim(accept) === "") return Arr.headNonEmpty(formats);
-  const ranges = Arr.getSomes(Arr.map(accept.split(","), mediaRange));
-  const weighted = Arr.map(formats, (format) => {
-    const matches = Arr.getSomes(
-      Arr.map(ranges, (range) =>
+  if (accept === undefined || String.trim(accept) === "") return Array.headNonEmpty(formats);
+  const ranges = Array.getSomes(Array.map(accept.split(","), mediaRange));
+  const weighted = Array.map(formats, (format) => {
+    const matches = Array.getSomes(
+      Array.map(ranges, (range) =>
         Option.map(specificity(range, format), (score) => ({ score, q: range.q })),
       ),
     );
-    const best = Arr.reduce(matches, Option.none<{ score: number; q: number }>(), (acc, match) =>
+    const best = Array.reduce(matches, Option.none<{ score: number; q: number }>(), (acc, match) =>
       Option.match(acc, {
         onNone: () => Option.some(match),
         onSome: (current) => (match.score > current.score ? Option.some(match) : acc),
@@ -611,13 +616,16 @@ export const renditionFormat = (
     );
     return { format, q: Option.match(best, { onNone: () => 0, onSome: (match) => match.q }) };
   });
-  const chosen = Arr.reduce(weighted, Option.none<{ format: string; q: number }>(), (acc, entry) =>
-    entry.q > 0 && Option.match(acc, { onNone: () => true, onSome: (best) => entry.q > best.q })
-      ? Option.some(entry)
-      : acc,
+  const chosen = Array.reduce(
+    weighted,
+    Option.none<{ format: string; q: number }>(),
+    (acc, entry) =>
+      entry.q > 0 && Option.match(acc, { onNone: () => true, onSome: (best) => entry.q > best.q })
+        ? Option.some(entry)
+        : acc,
   );
   return Option.match(chosen, {
-    onNone: () => Arr.lastNonEmpty(formats),
+    onNone: () => Array.lastNonEmpty(formats),
     onSome: (entry) => entry.format,
   });
 };
@@ -820,7 +828,7 @@ const isContentHash = Schema.is(ContentHash);
 
 /** Check that no two of `types` are the same, throwing {@link MediaDeclarationError} for `what`. */
 const checkDistinct = (types: ReadonlyArray<string>, what: string): void => {
-  if (Arr.dedupe(types).length !== types.length) {
+  if (Array.dedupe(types).length !== types.length) {
     throw new MediaDeclarationError({ message: `${what} twice` });
   }
 };
@@ -856,7 +864,7 @@ export const defineRenditions = <Resource, A, E, R, TE = E, TR = R>(definition: 
   const policy = checkPolicy(definition.policy);
   const { references, leaves, transform, uses = [] } = definition;
   checkDistinct(
-    Arr.map(uses, (source) => source.type),
+    Array.map(uses, (source) => source.type),
     "renditions declare a use",
   );
 
@@ -865,17 +873,17 @@ export const defineRenditions = <Resource, A, E, R, TE = E, TR = R>(definition: 
     contentHash: ContentHash,
     refs: ReadonlyArray<NodeRef>,
   ) {
-    const checks = Arr.map(leaves, (leaf) => {
-      const ids = Arr.dedupe(
-        Arr.map(
-          Arr.filter(refs, (ref) => ref.type === leaf.ops.type),
+    const checks = Array.map(leaves, (leaf) => {
+      const ids = Array.dedupe(
+        Array.map(
+          Array.filter(refs, (ref) => ref.type === leaf.ops.type),
           (ref) => ref.id,
         ),
       );
-      return Arr.isReadonlyArrayNonEmpty(ids)
+      return Array.isReadonlyArrayNonEmpty(ids)
         ? Effect.map(leaf.ops.getMany(ids), (found) =>
-            Arr.findFirst(
-              Arr.getSomes(Arr.map(Arr.fromIterable(HashMap.values(found)), leaf.fileOf)),
+            Array.findFirst(
+              Array.getSomes(Array.map(Array.fromIterable(HashMap.values(found)), leaf.fileOf)),
               (file) => file.contentHash === contentHash && !file.bytesPending,
             ),
           )
@@ -894,13 +902,14 @@ export const defineRenditions = <Resource, A, E, R, TE = E, TR = R>(definition: 
       const refs = yield* references.referencing(contentHash, { after, limit: MAX_PAGE_LIMIT });
       const file = yield* opens(contentHash, refs);
       if (Option.isSome(file) || pages === 1 || refs.length < MAX_PAGE_LIMIT) return file;
-      return yield* anyOpens(contentHash, Arr.last(refs), pages - 1);
+      return yield* anyOpens(contentHash, Array.last(refs), pages - 1);
     });
 
   /** The gate: the readable file with these bytes, or none. */
   const gate = Effect.fnUntraced(function* (contentHash: ContentHash, found: FoundOn) {
     const named = found.node === undefined ? [] : [found.node];
     const file = yield* opens(contentHash, named);
+
     return Option.isSome(file)
       ? file
       : yield* anyOpens(contentHash, Option.none(), MAX_REFERENCE_PAGES);
@@ -916,12 +925,13 @@ export const defineRenditions = <Resource, A, E, R, TE = E, TR = R>(definition: 
   /** The use's edits, once its image has opened the gate; outer none when either isn't found. */
   const usedAs = Effect.fnUntraced(function* (contentHash: ContentHash, use: ImageUse) {
     const file = yield* opens(contentHash, [use.image]);
-    const source = Arr.findFirst(uses, ({ type }) => type === use.type);
+    const source = Array.findFirst(uses, ({ type }) => type === use.type);
     if (Option.isNone(file) || Option.isNone(source)) return Option.none();
     const edits = yield* source.value.editsOf(use).pipe(
       Effect.asSome,
       Effect.catchIf(isNodeNotFound, () => Effect.succeedNone),
     );
+
     return Option.map(edits, (found) => ({ file: file.value, edits: found }));
   });
 
@@ -930,7 +940,7 @@ export const defineRenditions = <Resource, A, E, R, TE = E, TR = R>(definition: 
     const missing = new RenditionNotFound({ contentHash });
     if (!isContentHash(contentHash)) return yield* missing;
     const ratio = Option.flatMap(Option.fromUndefinedOr(request.ratio), (name) =>
-      R.get(policy.ratios ?? {}, name),
+      Record.get(policy.ratios ?? {}, name),
     );
     if (request.ratio !== undefined && Option.isNone(ratio)) return yield* missing;
     const found =
@@ -959,6 +969,7 @@ export const defineRenditions = <Resource, A, E, R, TE = E, TR = R>(definition: 
       ...(Option.isSome(ratio) && { ratio: ratio.value }),
       ...(Option.isSome(edits) && { edits: edits.value }),
     });
+
     return { ...rendered, format };
   });
 
@@ -1044,9 +1055,9 @@ export const cachedRenditions = <A extends RenditionImage, E, R, EB, RB>(
     request: Parameters<RenditionTransform<A, E, R>["render"]>[0],
   ) {
     const { contentHash, width, format, ratio, edits } = request;
-    const variant = Arr.join(
+    const variant = Array.join(
       [
-        String(width),
+        globalThis.String(width),
         ...(ratio === undefined ? [] : [`${ratio.width}x${ratio.height}`]),
         ...(edits === undefined
           ? []
@@ -1063,6 +1074,7 @@ export const cachedRenditions = <A extends RenditionImage, E, R, EB, RB>(
     }
     const rendered: Rendered<RenditionImage> = yield* transform.render(request);
     yield* keep(contentHash, key, rendered.rendition);
+
     return rendered;
   });
 
@@ -1093,7 +1105,7 @@ export interface AlbumDefinition<Parent, Item, E, R> extends Omit<
   CollectionDefinition<Parent, MediaItem<Item>, E, R>,
   "members"
 > {
-  readonly media: Arr.NonEmptyReadonlyArray<Pick<SubtypeOps<Item, E, R>, "type" | "getMany">>;
+  readonly media: Array.NonEmptyReadonlyArray<Pick<SubtypeOps<Item, E, R>, "type" | "getMany">>;
 }
 
 /**
@@ -1111,12 +1123,12 @@ export const defineAlbum = <Parent, Item, E, R>(
   definition: AlbumDefinition<Parent, Item, E, R>,
 ): CollectionOps<MediaItem<Item>, E, R> => {
   const { media, ...collection } = definition;
-  const types = Arr.map(media, (leaf) => leaf.type);
+  const types = Array.map(media, (leaf) => leaf.type);
   checkDistinct(types, `album ${definition.type} declares a leaf`);
   const getMany = (ids: ReadonlyArray<string>) =>
     Effect.map(
       Effect.all(
-        Arr.map(media, (leaf) =>
+        Array.map(media, (leaf) =>
           Effect.map(leaf.getMany(ids), (found) =>
             HashMap.map(found, (resource): MediaItem<Item> => ({ type: leaf.type, resource })),
           ),
@@ -1125,7 +1137,7 @@ export const defineAlbum = <Parent, Item, E, R>(
       ),
       // The first leaf that finds an id wins; ids are node ids, so at most one does.
       (maps) =>
-        Arr.reduce(maps, HashMap.empty<string, MediaItem<Item>>(), (acc, map) =>
+        Array.reduce(maps, HashMap.empty<string, MediaItem<Item>>(), (acc, map) =>
           HashMap.union(map, acc),
         ),
     );

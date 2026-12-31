@@ -12,7 +12,7 @@ import { Aggregate, Archive, FieldRole, Ontology, Type } from "@thomasfosterau/e
 import * as Effect from "effect/Effect";
 import { identity } from "effect/Function";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { describe, expect } from "vite-plus/test";
 import * as Leaf from "../src/Leaf.ts";
@@ -52,6 +52,7 @@ const page = Effect.fnUntraced(function* (state: ChainState, locales: LocaleStat
     locales,
     actorId: ACTOR,
   });
+
   const write = (patch: LocalePatch, shared: ChainPatch = {}) =>
     chain.update({ id: ID, patch: shared, locales: patch, actorId: ACTOR });
   const at = (version: bigint) =>
@@ -125,7 +126,7 @@ describe("a typed leaf's locales", () => {
         {},
         { fr: { title: "Thé", ...derived(0) }, en: { title: "Tea" }, de: { title: "Tee" } },
       );
-      expect(R.keys((yield* at(0n)).locales ?? {})).toEqual(["en", "fr", "de"]);
+      expect(Record.keys((yield* at(0n)).locales ?? {})).toEqual(["en", "fr", "de"]);
       yield* write({ en: null });
       expect((yield* at(1n)).locales).toEqual({
         de: { title: "Tee" },

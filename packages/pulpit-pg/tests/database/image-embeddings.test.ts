@@ -25,7 +25,7 @@ import {
   makeInMemoryImageRanking,
 } from "@thomasfosterau/pulpit/testing";
 import type { ChainState } from "@thomasfosterau/pulpit/VersionChain";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -63,8 +63,8 @@ const ranking = makeImageRanking({
     makeSearchBranch({ view: views.leaves.photos, owners, name: "image", rank, client: Db }),
 });
 
-const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const hash = (c: string) => c.repeat(64);
+const id = (count: number) => `00000000-0000-4000-8000-${String(count).padStart(12, "0")}`;
+const hash = (character: string) => character.repeat(64);
 const NOW = DateTime.toDate(DateTime.makeUnsafe("2030-01-01T00:00:00.000Z"));
 const PAST = DateTime.toDate(DateTime.makeUnsafe("2020-01-01T00:00:00.000Z"));
 
@@ -96,14 +96,17 @@ const photos: ReadonlyArray<readonly [number, Photo]> = [
   [7, photo("not a hash")],
   [8, photo(hash("f"))],
 ];
-const rows: ReadonlyArray<FilterRow & { readonly id: string }> = Arr.map(photos, ([n, state]) => ({
-  id: id(n),
-  contentHash: state.contentHash,
-  visibility: state.visibility,
-}));
+const rows: ReadonlyArray<FilterRow & { readonly id: string }> = Array.map(
+  photos,
+  ([count, state]) => ({
+    id: id(count),
+    contentHash: state.contentHash,
+    visibility: state.visibility,
+  }),
+);
 
 const memory = () =>
-  makeInMemoryImageEmbeddingStore({ images: () => Arr.map("abcf".split(""), hash) });
+  makeInMemoryImageEmbeddingStore({ images: () => Array.map("abcf".split(""), hash) });
 let fake = memory();
 
 beforeEach(() =>
@@ -113,7 +116,8 @@ beforeEach(() =>
     yield* run(
       Effect.forEach(
         photos,
-        ([n, state]) => chain.create({ id: Option.some(id(n)), state, actorId: Option.none() }),
+        ([count, state]) =>
+          chain.create({ id: Option.some(id(count)), state, actorId: Option.none() }),
         { concurrency: 1, discard: true },
       ),
     );
@@ -125,6 +129,7 @@ const pending = (limit: number, by: EmbeddingModel = model) =>
   Effect.gen(function* () {
     const fromSql = yield* run(store.pending(limit, by));
     expect(fromSql).toEqual(yield* fake.pending(limit, by));
+
     return fromSql;
   });
 
@@ -160,12 +165,12 @@ describe("ImageEmbeddingStore over PostgreSQL agrees with the in-memory store", 
 
   it.live("a write and a discard answer for their own model only", () =>
     Effect.gen(function* () {
-      yield* writeBoth(Arr.take(written, 1));
+      yield* writeBoth(Array.take(written, 1));
       yield* run(store.discard([hash("b")], model));
       yield* fake.discard([hash("b")], model);
       expect(yield* pending(10)).toEqual([hash("c"), hash("f")]);
       expect(yield* pending(10, other)).toEqual([hash("a"), hash("b"), hash("c"), hash("f")]);
-      yield* writeBoth(Arr.take(written, 2), other);
+      yield* writeBoth(Array.take(written, 2), other);
       expect(yield* pending(10, other)).toEqual([hash("c"), hash("f")]);
       expect(yield* pending(10)).toHaveLength(4);
     }),
@@ -202,9 +207,9 @@ describe("ImageRanking over PostgreSQL agrees with the in-memory ranking", () =>
     Effect.gen(function* () {
       yield* writeBoth(written);
       const reference = makeInMemoryImageRanking({ store: fake, rows: () => rows, now: NOW });
-      const cases = Arr.flatMap(scopes, (scope) =>
-        Arr.flatMap([-1, 0.5, 0.99], (minSimilarity) =>
-          Arr.map([model, other], (by) => ({ ...request, scope, minSimilarity, model: by })),
+      const cases = Array.flatMap(scopes, (scope) =>
+        Array.flatMap([-1, 0.5, 0.99], (minSimilarity) =>
+          Array.map([model, other], (by) => ({ ...request, scope, minSimilarity, model: by })),
         ),
       );
       yield* Effect.forEach(
@@ -271,6 +276,7 @@ const stored = (named: string) =>
       const db = yield* Db;
       const found =
         yield* db.sql`SELECT 1 FROM pulpit_photos.image_embedding WHERE hash = decode(${named}, 'hex')`;
+
       return found.length === 1;
     }),
   );
@@ -327,7 +333,7 @@ describe("erasure", () => {
             return yield* db.sql`SELECT 1 FROM pg_stat_activity
               WHERE datname = current_database() AND wait_event_type = 'Lock'`;
           }),
-        ).pipe(Effect.repeat({ until: Arr.isReadonlyArrayNonEmpty }));
+        ).pipe(Effect.repeat({ until: Array.isReadonlyArrayNonEmpty }));
         yield* Deferred.succeed(release, undefined);
         yield* Fiber.join(writing);
         yield* Fiber.join(purging);

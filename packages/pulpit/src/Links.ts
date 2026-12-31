@@ -54,7 +54,7 @@
  * @since 0.2.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Match from "effect/Match";
@@ -101,7 +101,7 @@ export type FollowedTarget<Entry> =
   | {
       readonly kind: "list";
       readonly id: string;
-      readonly links: Arr.NonEmptyReadonlyArray<Link<Entry>>;
+      readonly links: Array.NonEmptyReadonlyArray<Link<Entry>>;
     };
 
 /**
@@ -342,38 +342,38 @@ export const defineLinkList = <Entry, E, R>(
   const readList = Effect.fnUntraced(function* (
     parentId: string,
     locale: string,
-    open: Arr.NonEmptyReadonlyArray<string>,
+    open: Array.NonEmptyReadonlyArray<string>,
     budget: Ref.Ref<number>,
   ) {
     // The collection's own gates: the parent (`NodeNotFound`) and each entry.
     const page = yield* entries.list(parentId, { limit: MAX_COLLECTION_SIZE, offset: 0 });
     const rows = yield* Ref.modify(budget, (left) => {
-      const taken = Arr.take(page.rows, left);
+      const taken = Array.take(page.rows, left);
       return [taken, left - taken.length] as const;
     });
     const locales = localeFallbacks(locale, defaultLocale);
     const entriesById = yield* entryLeaf.getManyLocalised(
-      Arr.map(rows, (row) => row.memberId),
+      Array.map(rows, (row) => row.memberId),
       locales,
     );
-    const read = Arr.getSomes(
-      Arr.map(rows, (row) =>
+    const read = Array.getSomes(
+      Array.map(rows, (row) =>
         Option.map(HashMap.get(entriesById, row.memberId), (localised): ReadEntry<Entry> => ({
           entryId: row.memberId,
           ...localised,
         })),
       ),
     );
-    const targeted = Arr.getSomes(
-      Arr.map(read, (found) => Option.map(target(found.resource), (to) => ({ found, to }))),
+    const targeted = Array.getSomes(
+      Array.map(read, (found) => Option.map(target(found.resource), (to) => ({ found, to }))),
     );
     // One gated read for every node target.
-    const nodeIds = Arr.dedupe(
-      Arr.getSomes(
-        Arr.map(targeted, ({ to }) => (to.kind === "node" ? Option.some(to.id) : Option.none())),
+    const nodeIds = Array.dedupe(
+      Array.getSomes(
+        Array.map(targeted, ({ to }) => (to.kind === "node" ? Option.some(to.id) : Option.none())),
       ),
     );
-    const readable = Arr.isReadonlyArrayNonEmpty(nodeIds)
+    const readable = Array.isReadonlyArrayNonEmpty(nodeIds)
       ? yield* nodes.getMany(nodeIds)
       : HashMap.empty<string, unknown>();
     const follow = (to: LinkTarget): Effect.Effect<Option.Option<FollowedTarget<Entry>>, E, R> =>
@@ -398,7 +398,8 @@ export const defineLinkList = <Entry, E, R>(
         ),
       { concurrency: 1 },
     );
-    return Arr.map(Arr.getSomes(followed), ({ found, resolved }, index): Link<Entry> => ({
+
+    return Array.map(Array.getSomes(followed), ({ found, resolved }, index): Link<Entry> => ({
       entryId: found.entryId,
       index,
       locale: found.locale,
@@ -415,14 +416,14 @@ export const defineLinkList = <Entry, E, R>(
   const followList = (
     id: string,
     locale: string,
-    open: Arr.NonEmptyReadonlyArray<string>,
+    open: Array.NonEmptyReadonlyArray<string>,
     budget: Ref.Ref<number>,
   ): Effect.Effect<Option.Option<FollowedTarget<Entry>>, E, R> =>
-    open.length >= maxDepth || Arr.contains(open, id)
+    open.length >= maxDepth || Array.contains(open, id)
       ? Effect.succeedNone
-      : readList(id, locale, Arr.append(open, id), budget).pipe(
+      : readList(id, locale, Array.append(open, id), budget).pipe(
           Effect.map((links) =>
-            Arr.isReadonlyArrayNonEmpty(links)
+            Array.isReadonlyArrayNonEmpty(links)
               ? Option.some<FollowedTarget<Entry>>({ kind: "list", id, links })
               : Option.none(),
           ),
@@ -431,7 +432,7 @@ export const defineLinkList = <Entry, E, R>(
 
   const list = Effect.fn(`${type}.list`)(function* (parentId: string, locale: string) {
     const budget = yield* Ref.make(MAX_COLLECTION_SIZE);
-    return yield* readList(parentId, locale, Arr.of(parentId), budget);
+    return yield* readList(parentId, locale, Array.of(parentId), budget);
   });
 
   return { list };

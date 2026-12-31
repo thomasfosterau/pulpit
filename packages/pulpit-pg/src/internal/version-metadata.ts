@@ -33,12 +33,12 @@ import {
   type VersionChainEntry,
   type VersionChangesRequest,
 } from "@thomasfosterau/pulpit/VersionChain";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import type { ClientKey } from "./client.ts";
 import { loose } from "./client.ts";
@@ -121,8 +121,10 @@ export const versionMetadataReader = <I>(config: {
   const orderTimestamp = sql`date_trunc('milliseconds', ${timestamp})`.as(Schema.Date);
   const columns = Table.getColumns(version);
   // An application's own column, or the one `OntologyTree` declares.
-  const changeNote = Option.orElse(R.get(columns, "changeNote"), () => R.get(columns, "note"));
-  const minor = R.get(columns, "minor");
+  const changeNote = Option.orElse(Record.get(columns, "changeNote"), () =>
+    Record.get(columns, "note"),
+  );
+  const minor = Record.get(columns, "minor");
 
   const selection = (db: Parameters<typeof loose>[0]) => {
     const zero = Table.alias(version, "change_version_zero");
@@ -214,7 +216,7 @@ export const versionMetadataReader = <I>(config: {
   return {
     entries: (nodeId, versions) =>
       Effect.gen(function* () {
-        if (!isNodeId(nodeId) || Arr.isReadonlyArrayEmpty(versions)) {
+        if (!isNodeId(nodeId) || Array.isReadonlyArrayEmpty(versions)) {
           return HashMap.empty<string, VersionChainEntry>();
         }
         const db = yield* client;
@@ -225,10 +227,11 @@ export const versionMetadataReader = <I>(config: {
             versions.length,
             false,
           ),
-          (input) => decodeMetadataRows(Arr.map(input, fromOptions)).pipe(Effect.orDie),
+          (input) => decodeMetadataRows(Array.map(input, fromOptions)).pipe(Effect.orDie),
         );
+
         return HashMap.fromIterable(
-          Arr.map(found, (row) => [String(row.version), entryOf(row)] as const),
+          Array.map(found, (row) => [String(row.version), entryOf(row)] as const),
         );
       }),
     versions: (request: VersionChangesRequest) =>
@@ -238,12 +241,13 @@ export const versionMetadataReader = <I>(config: {
         const db = yield* client;
         const found = yield* Effect.flatMap(
           rows(db, predicatesFor(request), limit + 1, true),
-          (input) => decodeMetadataRows(Arr.map(input, fromOptions)).pipe(Effect.orDie),
+          (input) => decodeMetadataRows(Array.map(input, fromOptions)).pipe(Effect.orDie),
         );
+
         const page = found.slice(0, limit);
         return {
-          rows: Arr.map(page, (row) => versionOf(type, row)),
-          more: Arr.length(found) > limit,
+          rows: Array.map(page, (row) => versionOf(type, row)),
+          more: Array.length(found) > limit,
         };
       }),
   };

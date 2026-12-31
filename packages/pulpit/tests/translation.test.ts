@@ -27,7 +27,7 @@ import { layer } from "@effect/vitest";
 import { Aggregate, Archive, FieldRole, Ontology, Type } from "@thomasfosterau/effect-domain";
 import * as Translator from "@thomasfosterau/effect-l10n/Translator";
 import { describe, expect, test } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -86,9 +86,11 @@ const Pages = Aggregate.forRoot(Page, {
 const candidatesOf = (ids: () => ReadonlyArray<string>): TranslationCandidates<never, never> => ({
   nodes: ({ after, limit }) =>
     Effect.succeed(
-      Arr.take(
-        Arr.filter(
-          Arr.sort(ids(), (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)),
+      Array.take(
+        Array.filter(
+          Array.sort(ids(), (left: string, right: string) =>
+            left < right ? -1 : left > right ? 1 : 0,
+          ),
           (id) => Option.match(after, { onNone: () => true, onSome: (cursor) => id > cursor }),
         ),
         limit,
@@ -204,14 +206,14 @@ layer(prefixing)("translation", (it) => {
 
           const pending = yield* translation.pending(first);
           expect(
-            Arr.map(pending.pairs, ({ locale, reason, source }) => ({ locale, reason, source })),
+            Array.map(pending.pairs, ({ locale, reason, source }) => ({ locale, reason, source })),
           ).toEqual([
             { locale: "fr", reason: "missing", source: "en" },
             { locale: "de", reason: "missing", source: "en" },
           ]);
 
           const summary = yield* translation.sweep(first);
-          expect(Arr.map(summary.landed, ({ locale }) => locale)).toEqual(["fr", "de"]);
+          expect(Array.map(summary.landed, ({ locale }) => locale)).toEqual(["fr", "de"]);
           expect(summary.conflicts).toEqual([]);
           const after = yield* head("n-1");
           expect(after.version).toBe(1n);
@@ -222,7 +224,7 @@ layer(prefixing)("translation", (it) => {
             derivedFromRevision: 0,
             derivation: "machine",
           });
-          expect(Arr.map(port.rows(), (row) => row.actorId)).toEqual([Option.none(), BOT]);
+          expect(Array.map(port.rows(), (row) => row.actorId)).toEqual([Option.none(), BOT]);
           expect((yield* translation.pending(first)).pairs).toEqual([]);
         }),
     );
@@ -243,7 +245,7 @@ layer(prefixing)("translation", (it) => {
             actorId: Option.none(),
           });
           const pending = yield* translation.pending(first);
-          expect(Arr.map(pending.pairs, ({ locale, reason }) => ({ locale, reason }))).toEqual([
+          expect(Array.map(pending.pairs, ({ locale, reason }) => ({ locale, reason }))).toEqual([
             { locale: "fr", reason: "stale" },
             { locale: "de", reason: "stale" },
           ]);
@@ -292,7 +294,7 @@ layer(prefixing)("translation", (it) => {
           landing: { kind: "direct", update: port.update, actorId: BOT },
         });
         const pending = yield* translation.pending(first);
-        expect(Arr.map(pending.pairs, ({ locale, reason }) => ({ locale, reason }))).toEqual([
+        expect(Array.map(pending.pairs, ({ locale, reason }) => ({ locale, reason }))).toEqual([
           { locale: "de", reason: "missing" },
         ]);
       }),
@@ -488,7 +490,7 @@ layer(prefixing)("translation", (it) => {
             agentOf: ({ provider, model }) => ({ ref: model, provider, model }),
           },
         }).sweep(first);
-        expect(Arr.map(summary.landed, ({ locale }) => locale)).toEqual(["fr"]);
+        expect(Array.map(summary.landed, ({ locale }) => locale)).toEqual(["fr"]);
         expect(recorded).toEqual([]);
       }),
     );
@@ -507,8 +509,8 @@ layer(prefixing)("translation", (it) => {
             submit: (input) => Effect.sync(() => submitted.push(input)),
             hasPending: (_, locale) => Effect.succeed(locale === "fr"),
           }).sweep(first);
-          expect(Arr.map(summary.landed, ({ locale }) => locale)).toEqual(["de"]);
-          expect(Arr.map(summary.skipped, ({ locale }) => locale)).toEqual(["fr"]);
+          expect(Array.map(summary.landed, ({ locale }) => locale)).toEqual(["de"]);
+          expect(Array.map(summary.skipped, ({ locale }) => locale)).toEqual(["fr"]);
           expect(submitted).toEqual([
             {
               targetId: "n-1",
@@ -537,7 +539,7 @@ layer(prefixing)("translation", (it) => {
           yield* create("n-1", { en: { title: "Hello" } });
           const proposals = translation({ kind: "proposal", submit: () => Effect.void });
           const summary = yield* proposals.sweep(first);
-          expect(Arr.map(summary.landed, ({ locale }) => locale)).toEqual(["fr", "de"]);
+          expect(Array.map(summary.landed, ({ locale }) => locale)).toEqual(["fr", "de"]);
           const skipping = translation({
             kind: "proposal",
             submit: () => Effect.void,
@@ -545,7 +547,7 @@ layer(prefixing)("translation", (it) => {
           });
           const all = yield* skipping.sweep(first);
           expect(all.landed).toEqual([]);
-          expect(Arr.map(all.skipped, ({ locale }) => locale)).toEqual(["fr", "de"]);
+          expect(Array.map(all.skipped, ({ locale }) => locale)).toEqual(["fr", "de"]);
         }),
     );
   });
@@ -559,10 +561,10 @@ layer(prefixing)("translation", (it) => {
         yield* create("c", { en: { title: "C" } });
         const translation = direct();
         const one = yield* translation.pending({ after: Option.none(), limit: 2 });
-        expect(Arr.dedupe(Arr.map(one.pairs, ({ id }) => id))).toEqual(["a", "b"]);
+        expect(Array.dedupe(Array.map(one.pairs, ({ id }) => id))).toEqual(["a", "b"]);
         expect(one.next).toEqual(Option.some("b"));
         const two = yield* translation.pending({ after: one.next, limit: 2 });
-        expect(Arr.dedupe(Arr.map(two.pairs, ({ id }) => id))).toEqual(["c"]);
+        expect(Array.dedupe(Array.map(two.pairs, ({ id }) => id))).toEqual(["c"]);
         expect(two.next).toEqual(Option.none());
       }),
     );
@@ -573,7 +575,7 @@ layer(prefixing)("translation", (it) => {
         yield* create("a", { en: { title: "A" } });
         yield* create("b", { en: { title: "B" } });
         const page = yield* direct().pending({ after: Option.none(), limit });
-        expect(Arr.dedupe(Arr.map(page.pairs, ({ id }) => id))).toEqual(["a"]);
+        expect(Array.dedupe(Array.map(page.pairs, ({ id }) => id))).toEqual(["a"]);
         expect(page.next).toEqual(Option.some("a"));
       }),
     );
@@ -606,7 +608,7 @@ layer(prefixing)("translation", (it) => {
           actorId: Option.none(),
         });
         const pending = yield* translation.pending(first);
-        expect(Arr.map(pending.pairs, ({ locale }) => locale)).toEqual(["fr", "de"]);
+        expect(Array.map(pending.pairs, ({ locale }) => locale)).toEqual(["fr", "de"]);
       }),
     );
 

@@ -18,7 +18,7 @@ import * as Column from "@thomasfosterau/effect-orm-pg/Column";
 import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
 import { MAX_SET_VALUES } from "@thomasfosterau/pulpit/Filter";
 import type { ExternalIdLink, ExternalIdStore } from "@thomasfosterau/pulpit/ReferenceImport";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
@@ -127,8 +127,8 @@ export const makeExternalIdStore = <I>(config: {
   };
   return {
     lookup: (authority, externalIds) => {
-      const named = Arr.dedupe(externalIds);
-      if (!Arr.isReadonlyArrayNonEmpty(named) || named.length > MAX_SET_VALUES) {
+      const named = Array.dedupe(externalIds);
+      if (!Array.isReadonlyArrayNonEmpty(named) || named.length > MAX_SET_VALUES) {
         return Effect.succeed(HashMap.empty<string, ExternalIdLink>());
       }
       return Effect.gen(function* () {
@@ -151,6 +151,7 @@ export const makeExternalIdStore = <I>(config: {
             ]),
           { concurrency: 1 },
         );
+
         return HashMap.fromIterable(links);
       });
     },
@@ -162,13 +163,14 @@ export const makeExternalIdStore = <I>(config: {
           .values({ authority, externalId, nodeId })
           .onConflictDoNothing()
           .returning({ authority: table.authority });
-        if (Arr.isReadonlyArrayNonEmpty(inserted)) return "linked" as const;
+        if (Array.isReadonlyArrayNonEmpty(inserted)) return "linked" as const;
         const stored = yield* db
           .select({ nodeId: nodeIdText })
           .from(table)
           .where(and(eq(table.authority, authority), eq(table.externalId, externalId)))
           .limit(1);
-        return Option.exists(Arr.head(stored), (row) => row.nodeId === nodeId)
+
+        return Option.exists(Array.head(stored), (row) => row.nodeId === nodeId)
           ? ("present" as const)
           : ("taken" as const);
       }),

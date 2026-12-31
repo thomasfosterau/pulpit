@@ -4,13 +4,13 @@
  * @internal
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import {
   always,
@@ -66,7 +66,7 @@ import { relate, publicly } from "./related.ts";
 import { itemResponse } from "./bodies.ts";
 
 const unless = (values: ReadonlyArray<string>, filter: () => ListFilter) =>
-  Arr.isReadonlyArrayNonEmpty(values) ? filter() : always;
+  Array.isReadonlyArrayNonEmpty(values) ? filter() : always;
 
 /**
  * `column NOT IN values` as WordPress reads it: an unset column is core's
@@ -102,11 +102,11 @@ const searchOrder = (
     ),
     Match.when("id", () =>
       Option.some(
-        Order.make<ShownItem>((a, b) => {
-          const [x, y] = [wireOf(a), wireOf(b)];
-          return P.isNumber(x) && P.isNumber(y)
-            ? Order.Number(x, y)
-            : Order.String(String(x), String(y));
+        Order.make<ShownItem>((left, right) => {
+          const [firstWireId, secondWireId] = [wireOf(left), wireOf(right)];
+          return Predicate.isNumber(firstWireId) && Predicate.isNumber(secondWireId)
+            ? Order.Number(firstWireId, secondWireId)
+            : Order.String(String(firstWireId), String(secondWireId));
         }),
       ),
     ),
@@ -114,7 +114,7 @@ const searchOrder = (
     Match.when("modified", () => Option.some(byNumber(({ fields }) => fields.modified.getTime()))),
     Match.when("slug", () => Option.some(byText(({ fields }) => fields.slug))),
     Match.when("title", () =>
-      Option.some(byText(({ fields }) => (P.isString(fields.title) ? fields.title : ""))),
+      Option.some(byText(({ fields }) => (Predicate.isString(fields.title) ? fields.title : ""))),
     ),
     Match.when("parent", () =>
       Option.some(byText(({ fields }) => Option.getOrElse(fields.parent, () => ""))),
@@ -149,9 +149,9 @@ const termMembership = Effect.fnUntraced(function* <R>(
   params: CollectionParams,
   decoded: ReadonlyArray<ReadonlyArray<string>>,
 ) {
-  if (!Arr.isReadonlyArrayNonEmpty(params.terms)) return always;
+  if (!Array.isReadonlyArrayNonEmpty(params.terms)) return always;
   const filters = yield* Effect.forEach(
-    Arr.zip(params.terms, decoded),
+    Array.zip(params.terms, decoded),
     ([[taxonomy, mode], termIds]) =>
       Option.match(Option.fromNullishOr(api.config.taxonomies?.[taxonomy]), {
         onNone: () => Effect.succeed<ListFilter>(mode === "include" ? never : always),
@@ -160,6 +160,7 @@ const termMembership = Effect.fnUntraced(function* <R>(
       }),
     { concurrency: 1 },
   );
+
   return params.taxRelation === "OR" ? or(...filters) : and(...filters);
 });
 
@@ -177,13 +178,16 @@ const withSchedules = Effect.fnUntraced(function* <R>(
   items: ReadonlyArray<ShownItem>,
 ) {
   // An attachment has no `future`: it is `inherit` once it is not a draft.
-  const undecided = Arr.filter(
+  const undecided = Array.filter(
     items,
     ({ fields }) => type !== "attachment" && fields.draft && !fields.deleted,
   );
-  if (!Arr.isReadonlyArrayNonEmpty(undecided)) return items;
-  const pending = yield* internal(binding.scheduled(Arr.map(undecided, ({ fields }) => fields.id)));
-  return Arr.map(items, (item) =>
+  if (!Array.isReadonlyArrayNonEmpty(undecided)) return items;
+  const pending = yield* internal(
+    binding.scheduled(Array.map(undecided, ({ fields }) => fields.id)),
+  );
+
+  return Array.map(items, (item) =>
     Option.match(HashMap.get(pending, item.fields.id), {
       onNone: () => item,
       onSome: (at): ShownItem => ({
@@ -212,6 +216,7 @@ const localisedItem = Effect.fnUntraced(function* <R>(
     reads.get(id, localePreferences([tag], reads.defaultLocale)),
     invalidId,
   );
+
   return { item: found.item, served: Option.some(found.locale) };
 });
 
@@ -247,11 +252,12 @@ export const getItem = Effect.fnUntraced(function* <R>(
   const context = Option.contains(query.scalar("context"), "embed") ? "embed" : "view";
   const embed = embedsOf(query);
   const related = yield* relate(api, type, [item], embed);
+
   const isPublic = publicly(viewer, [item], related, embed);
   return respond(api, 200, itemResponse(api, type, item, related, context, query), [
     cacheControl(isPublic, api.config.caching),
     ...cacheTags(api, isPublic, related.tags),
-    ...Arr.fromOption(Option.map(served, (tag) => ["content-language", tag] as const)),
+    ...Array.fromOption(Option.map(served, (tag) => ["content-language", tag] as const)),
   ]);
 });
 
@@ -349,7 +355,7 @@ export const listItems = Effect.fnUntraced(function* <R>(
     const request = {
       where,
       orderBy,
-      includeDeleted: Arr.contains(params.statuses, "trash"),
+      includeDeleted: Array.contains(params.statuses, "trash"),
       limit: byInclude ? maxListParameter : params.perPage,
       offset: byInclude ? 0 : offset,
     };
@@ -371,9 +377,10 @@ export const listItems = Effect.fnUntraced(function* <R>(
       ),
       Effect.mapError((error) => (Schema.is(WpRestError)(error) ? error : internalError())),
     );
+
     return {
       rows: byInclude
-        ? Arr.sort(
+        ? Array.sort(
             page.rows,
             Order.mapInput(Order.Number, (item: ShownItem) => include.indexOf(item.fields.id)),
           ).slice(offset, offset + params.perPage)
@@ -388,34 +395,35 @@ export const listItems = Effect.fnUntraced(function* <R>(
         invalidParams({ search: "search is not supported for this post type." }),
       ),
     );
-    const hits = Arr.dedupe(
+    const hits = Array.dedupe(
       yield* internal(
         search({
           query: text,
           where,
-          includeDeleted: Arr.contains(params.statuses, "trash"),
+          includeDeleted: Array.contains(params.statuses, "trash"),
           limit: MAX_PAGE_LIMIT,
         }),
       ),
     );
-    const shown = Arr.isReadonlyArrayNonEmpty(hits)
+    const shown = Array.isReadonlyArrayNonEmpty(hits)
       ? yield* internal(binding.getMany(hits))
       : HashMap.empty<string, ShownItem>();
     // The hits the viewer's read gate lets through, best first.
-    const hydrated = Arr.flatMap(hits, (id) => Option.toArray(HashMap.get(shown, id)));
+    const hydrated = Array.flatMap(hits, (id) => Option.toArray(HashMap.get(shown, id)));
     const wire =
-      Arr.isReadonlyArrayNonEmpty(hydrated) && params.orderby === "id"
+      Array.isReadonlyArrayNonEmpty(hydrated) && params.orderby === "id"
         ? HashMap.fromIterable(
-            Arr.zip(
+            Array.zip(
               hydrated.map(({ fields }) => fields.id),
               yield* internal(api.ids.encode(hydrated.map(({ fields }) => fields.id))),
             ),
           )
         : HashMap.empty<string, WireId>();
+
     const ordered = searchOrder(params, include, wire);
     const sorted = Option.match(ordered, {
       onNone: () => hydrated,
-      onSome: (order) => Arr.sort(hydrated, order),
+      onSome: (order) => Array.sort(hydrated, order),
     });
     return {
       rows: sorted.slice(offset, offset + params.perPage),
@@ -437,6 +445,7 @@ export const listItems = Effect.fnUntraced(function* <R>(
   const embed = embedsOf(query);
   const rows = yield* withSchedules(api, type, binding, shownRows);
   const related = yield* relate(api, type, rows, embed);
+
   const collection = api.restUrl(`/wp/v2/${baseOf(type)}`);
   const pageLink = (to: number, rel: string): readonly [string, string] => [
     "link",

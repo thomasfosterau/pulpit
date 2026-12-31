@@ -45,7 +45,7 @@
 import * as Ontology from "@thomasfosterau/effect-domain/Ontology";
 import * as Type from "@thomasfosterau/effect-domain/Type";
 import type { Resource } from "@thomasfosterau/effect-jsonapi";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -217,7 +217,7 @@ const fail = (message: string): never => {
 const checkFlagsHaveResource = (entry: RegistryEntry): void => {
   if (Option.isSome(resourceOf(entry))) return;
   Option.map(
-    Arr.findFirst(RESOURCE_FLAGS, (flag) => entry[flag] === true),
+    Array.findFirst(RESOURCE_FLAGS, (flag) => entry[flag] === true),
     (flag) => fail(`'${entry.type.name}' is flagged '${flag}' but declares no resource`),
   );
 };
@@ -308,14 +308,14 @@ export const make = <const Entries extends ReadonlyArray<RegistryEntry>>(
   options: { readonly checks?: ReadonlyArray<RegistryCheck> } = {},
 ): Registry<Entries> => {
   const all: ReadonlyArray<Entries[number]> = entries;
-  const ontology = Ontology.make(Arr.map(all, (entry): Entries[number]["type"] => entry.type));
-  const byName = HashMap.fromIterable(Arr.map(all, (entry) => [entry.type.name, entry] as const));
+  const ontology = Ontology.make(Array.map(all, (entry): Entries[number]["type"] => entry.type));
+  const byName = HashMap.fromIterable(Array.map(all, (entry) => [entry.type.name, entry] as const));
   const get = (name: string) => HashMap.get(byName, name);
-  Arr.forEach(all, (entry) => {
+  Array.forEach(all, (entry) => {
     checkFlagsHaveResource(entry);
     checkTrustAxis(entry);
     checkIdLockstep(entry);
-    Arr.forEach(options.checks ?? [], (check) => Option.map(check(entry, get), fail));
+    Array.forEach(options.checks ?? [], (check) => Option.map(check(entry, get), fail));
   });
   return { entries, ontology, get };
 };
@@ -384,7 +384,7 @@ const membersOf = (
   registry: Any,
   isMember: (entry: RegistryEntry) => boolean,
 ): ReadonlyArray<Resource.Any> =>
-  Arr.filterMap(registry.entries, (entry) =>
+  Array.filterMap(registry.entries, (entry) =>
     isMember(entry) ? Result.fromOption(resourceOf(entry), () => undefined) : Result.failVoid,
   );
 
@@ -432,7 +432,7 @@ export const branchMembers = <T extends readonly RegistryEntry[], Root extends T
 export const identifiersOf = <const Members extends readonly Resource.Any[]>(
   members: Members,
 ): Identifiers<Members> => {
-  const identifiers = Arr.map(members, (member) => member.identifier);
+  const identifiers = Array.map(members, (member) => member.identifier);
   // SAFETY: `Arr.map` keeps the tuple's length and order, member for member,
   // which its `Array` return type cannot say.
   return identifiers as Identifiers<Members>;
@@ -470,11 +470,11 @@ export const registryWireTypes = <Root extends Type.Any>(
   roots: ReadonlyArray<Root>,
 ): RegistryWireTypes<Root["name"]> => {
   const typesOf = (isMember: (entry: RegistryEntry) => boolean): ReadonlyArray<string> =>
-    Arr.map(membersOf(registry, isMember), (resource) => resource.type);
+    Array.map(membersOf(registry, isMember), (resource) => resource.type);
   const flagged = (flag: RegistryFlag): ReadonlyArray<string> =>
     typesOf((entry) => entry[flag] === true);
   const branches = HashMap.fromIterable(
-    Arr.map(roots, (root): readonly [Root["name"], ReadonlyArray<string>] => [
+    Array.map(roots, (root): readonly [Root["name"], ReadonlyArray<string>] => [
       root.name,
       typesOf(({ type }) => Type.isSubtypeOf(type, root)),
     ]),

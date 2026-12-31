@@ -8,7 +8,7 @@
  */
 
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 
 /**
  * A row as effect-orm reads it, in the kernel's spelling: each nullable
@@ -17,7 +17,7 @@ import * as R from "effect/Record";
  * @since 0.0.0
  */
 export const fromOptions = <A>(row: { readonly [column: string]: A | Option.Option<A> }) =>
-  R.map(row, (value) => (Option.isOption(value) ? Option.getOrNull(value) : value));
+  Record.map(row, (value) => (Option.isOption(value) ? Option.getOrNull(value) : value));
 
 /**
  * The kernel's column values as effect-orm writes them: `null` as
@@ -26,4 +26,4 @@ export const fromOptions = <A>(row: { readonly [column: string]: A | Option.Opti
  * @since 0.0.0
  */
 export const toOptions = <A>(values: { readonly [column: string]: A }) =>
-  R.map(values, (value) => (value === null ? Option.none() : value));
+  Record.map(values, (value) => (value === null ? Option.none() : value));

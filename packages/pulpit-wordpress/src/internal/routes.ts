@@ -4,11 +4,11 @@
  * @internal
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import type { WordPressRequest, WordPressResponse } from "../Api.ts";
 import {
@@ -28,23 +28,23 @@ import { getUser, listUsers } from "./users.ts";
 
 /** `/users` is routed when any post type is bound: its authors are the only accounts it lists. */
 const servesUsers = <R>(api: Context<R>) =>
-  Arr.some(ROUTES, ([, type]) => Option.isSome(api.bound(type)));
+  Array.some(ROUTES, ([, type]) => Option.isSome(api.bound(type)));
 
 const routesBody = <R>(api: Context<R>): Schema.JsonObject => {
   const idPattern = api.ids.mode === "integer" ? "(?P<id>[\\d]+)" : "(?P<id>[^/]+)";
   const userPattern = api.authors.ids.mode === "integer" ? "(?P<id>[\\d]+)" : "(?P<id>[^/]+)";
   const routed: ReadonlyArray<readonly [base: string, pattern: string]> = [
-    ...Arr.filter(ROUTES, ([, type]) => Option.isSome(api.bound(type))).map(
+    ...Array.filter(ROUTES, ([, type]) => Option.isSome(api.bound(type))).map(
       ([base]) => [base, idPattern] as const,
     ),
-    ...Arr.filter(
+    ...Array.filter(
       TAXONOMIES,
       ([, taxonomy]) => api.config.taxonomies?.[taxonomy] !== undefined,
     ).map(([base]) => [base, idPattern] as const),
     ...(servesUsers(api) ? [["users", userPattern] as const] : []),
   ];
-  return R.fromEntries(
-    Arr.flatMap(routed, ([base, pattern]) =>
+  return Record.fromEntries(
+    Array.flatMap(routed, ([base, pattern]) =>
       [`/wp/v2/${base}`, `/wp/v2/${base}/${pattern}`].map(
         (route) =>
           [
@@ -83,7 +83,7 @@ const routeOther = <R>(
   collectionEtag: (response: WordPressResponse) => Effect.Effect<WordPressResponse>,
 ): Effect.Effect<Option.Option<WordPressResponse>, WpRestError, R> => {
   const taxonomy = Option.flatMap(
-    Arr.findFirst(TAXONOMIES, ([routed]) => Option.contains(base, routed)),
+    Array.findFirst(TAXONOMIES, ([routed]) => Option.contains(base, routed)),
     ([, found]) =>
       Option.map(
         Option.fromNullishOr(api.config.taxonomies?.[found]),

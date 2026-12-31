@@ -9,11 +9,11 @@
  * @internal
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import type { Viewer } from "@thomasfosterau/pulpit/Viewer";
 import type { PostType, Taxonomy } from "../Api.ts";
@@ -46,7 +46,7 @@ export const noRoute = (): WpRestError =>
 export const invalidParams = (params: Readonly<Record<string, string>>): WpRestError =>
   new WpRestError({
     code: "rest_invalid_param",
-    message: `Invalid parameter(s): ${R.keys(params).join(", ")}`,
+    message: `Invalid parameter(s): ${Record.keys(params).join(", ")}`,
     status: 400,
     params,
   });
@@ -98,7 +98,7 @@ export const ROUTES: ReadonlyArray<readonly [base: string, type: PostType]> = [
 export const baseOf = (type: PostType): string =>
   Option.getOrElse(
     Option.map(
-      Arr.findFirst(ROUTES, ([, routed]) => routed === type),
+      Array.findFirst(ROUTES, ([, routed]) => routed === type),
       ([base]) => base,
     ),
     () => "posts",
@@ -106,7 +106,7 @@ export const baseOf = (type: PostType): string =>
 
 export const typeOf = (base: string): Option.Option<PostType> =>
   Option.map(
-    Arr.findFirst(ROUTES, ([routed]) => routed === base),
+    Array.findFirst(ROUTES, ([routed]) => routed === base),
     ([, type]) => type,
   );
 
@@ -203,22 +203,22 @@ const bare = (key: string) => (key.endsWith("[]") ? key.slice(0, -2) : key);
 /** Read a query string's pairs as {@link Query}. */
 export const readQuery = (pairs: ReadonlyArray<readonly [string, string]>): Query => {
   const valuesOf = (name: string) =>
-    Arr.filter(pairs, ([key]) => bare(key) === name).map(([key, value]) => ({
+    Array.filter(pairs, ([key]) => bare(key) === name).map(([key, value]) => ({
       listed: key.endsWith("[]"),
       value,
     }));
   return {
-    scalar: (name) => Option.map(Arr.last(valuesOf(name)), ({ value }) => value),
+    scalar: (name) => Option.map(Array.last(valuesOf(name)), ({ value }) => value),
     list: (name) => {
       const values = valuesOf(name);
-      if (!Arr.isReadonlyArrayNonEmpty(values)) return Option.none();
+      if (!Array.isReadonlyArrayNonEmpty(values)) return Option.none();
       return Option.some(
-        Arr.flatMap(values, ({ listed, value }) =>
-          listed ? [value] : Arr.filter(value.split(","), (part) => part.trim() !== ""),
+        Array.flatMap(values, ({ listed, value }) =>
+          listed ? [value] : Array.filter(value.split(","), (part) => part.trim() !== ""),
         ).map((value) => value.trim()),
       );
     },
-    names: Arr.dedupe(pairs.map(([key]) => bare(key))),
+    names: Array.dedupe(pairs.map(([key]) => bare(key))),
     pairs,
   };
 };
@@ -232,11 +232,11 @@ export const withQuery = (
   const kept = Option.match(page, {
     onNone: () => pairs,
     onSome: (value) => [
-      ...Arr.filter(pairs, ([key]) => key !== "page"),
+      ...Array.filter(pairs, ([key]) => key !== "page"),
       ["page", String(value)] as const,
     ],
   });
-  if (!Arr.isReadonlyArrayNonEmpty(kept)) return href;
+  if (!Array.isReadonlyArrayNonEmpty(kept)) return href;
   return `${href}?${kept.map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`).join("&")}`;
 };
 
@@ -255,7 +255,7 @@ const addPath = (tree: FieldTree, path: ReadonlyArray<string>): FieldTree => {
   if (head === undefined) return tree;
   const current = tree[head];
   if (current === true) return tree;
-  const next: FieldTree | true = Arr.isReadonlyArrayNonEmpty(rest)
+  const next: FieldTree | true = Array.isReadonlyArrayNonEmpty(rest)
     ? addPath(current ?? {}, rest)
     : true;
   return { ...tree, [head]: next };
@@ -263,18 +263,18 @@ const addPath = (tree: FieldTree, path: ReadonlyArray<string>): FieldTree => {
 
 /** The `_fields` request (`title.rendered,id`) as a tree. */
 export const fieldTree = (fields: ReadonlyArray<string>): FieldTree =>
-  Arr.reduce(fields, {}, (tree: FieldTree, field) => addPath(tree, field.split(".")));
+  Array.reduce(fields, {}, (tree: FieldTree, field) => addPath(tree, field.split(".")));
 
 /** A JSON object: not `null`, not an array, not a scalar. */
 const isJsonObject = (value: Schema.Json): value is Schema.JsonObject =>
-  P.isObject(value) && !Array.isArray(value);
+  Predicate.isObject(value) && !globalThis.Array.isArray(value);
 
 /** Keep only the requested fields of a response object, as `rest_filter_response_fields` does. */
 export const projectFields = (value: Schema.Json, tree: FieldTree): Schema.Json => {
   if (!isJsonObject(value)) return value;
   const source = value;
-  return R.fromEntries(
-    Arr.flatMap(R.toEntries(tree), ([key, sub]) => {
+  return Record.fromEntries(
+    Array.flatMap(Record.toEntries(tree), ([key, sub]) => {
       const field = source[key];
       if (field === undefined) return [];
       return [[key, sub === true ? field : projectFields(field, sub)] as const];

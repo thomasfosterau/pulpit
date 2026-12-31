@@ -9,10 +9,10 @@
 import { Table } from "@thomasfosterau/effect-orm";
 import { Column, PgSchema } from "@thomasfosterau/effect-orm-pg";
 import { VersionTree } from "@thomasfosterau/effect-orm-domain";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { describe, expect, it } from "vite-plus/test";
 import { makeLeafStores, makeNodeOwnerTable, OWNER_COLUMN } from "../src/LeafStore.ts";
 import { Db, owners, tables, tree, views } from "./fixtures/tree.ts";
@@ -27,12 +27,12 @@ describe("makeLeafStores", () => {
   });
 
   it("binds one store per leaf view", () => {
-    expect(Arr.sort(R.keys(stores), Str.Order)).toEqual(["links", "notes", "posts"]);
+    expect(Array.sort(Record.keys(stores), String.Order)).toEqual(["links", "notes", "posts"]);
   });
 
   it("reads the view's columns, the identity extras and the joined owner", () => {
-    expect(Arr.sort([...stores.posts.columns], Str.Order)).toEqual(
-      Arr.sort(
+    expect(Array.sort([...stores.posts.columns], String.Order)).toEqual(
+      Array.sort(
         [
           "id",
           "version",
@@ -49,7 +49,7 @@ describe("makeLeafStores", () => {
           "createdAt",
           OWNER_COLUMN,
         ],
-        Str.Order,
+        String.Order,
       ),
     );
   });

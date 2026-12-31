@@ -1,7 +1,7 @@
 import { Aggregate } from "@thomasfosterau/effect-domain";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Leaf from "../Leaf.ts";
@@ -25,9 +25,9 @@ const Column = Stored.pipe(
         return "number" in stored ? stored.number : stored.json;
       },
       encode: (value) => {
-        if (P.isDate(value)) return { date: value };
-        if (P.isBigInt(value)) return { bigint: value };
-        return P.isNumber(value) ? { number: value } : { json: value };
+        if (Predicate.isDate(value)) return { date: value };
+        if (Predicate.isBigInt(value)) return { bigint: value };
+        return Predicate.isNumber(value) ? { number: value } : { json: value };
       },
     }),
   ),

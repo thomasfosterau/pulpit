@@ -47,16 +47,16 @@ import {
   type AnyExpr,
   type AnySubquery,
   type OrderTerm,
-  type Predicate,
+  type Predicate as SqlPredicate,
 } from "@thomasfosterau/effect-orm/Expr";
 import { unbound } from "@thomasfosterau/effect-orm/Query";
 import * as Table from "@thomasfosterau/effect-orm/Table";
 import { columnOf } from "@thomasfosterau/effect-orm-domain/VersionTree";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 
@@ -137,7 +137,7 @@ export const tableRelation = (table: Table.AnyTable, key: string): FilterRelatio
  *
  * @since 0.0.0
  */
-export type FilterPredicate = Predicate<string>;
+export type FilterPredicate = SqlPredicate<string>;
 
 /** A raw SQL condition, typed as the predicate it is. */
 const condition = (expr: AnyExpr): FilterPredicate => sql`${expr}`.as(nullable(Schema.Boolean));
@@ -146,13 +146,13 @@ const condition = (expr: AnyExpr): FilterPredicate => sql`${expr}`.as(nullable(S
 const isStringAst = (ast: SchemaAST.AST): boolean =>
   Match.value(ast).pipe(
     Match.tag("String", "TemplateLiteral", () => true),
-    Match.tag("Literal", (literal) => P.isString(literal.literal)),
+    Match.tag("Literal", (literal) => Predicate.isString(literal.literal)),
     Match.tag("Union", (union) => {
-      const present = Arr.filter(
+      const present = Array.filter(
         union.types,
         (member) => !SchemaAST.isNull(member) && !SchemaAST.isUndefined(member),
       );
-      return Arr.isReadonlyArrayNonEmpty(present) && Arr.every(present, isStringAst);
+      return Array.isReadonlyArrayNonEmpty(present) && Array.every(present, isStringAst);
     }),
     Match.orElse(() => false),
   );
@@ -199,12 +199,12 @@ const bound = (
   value: Extract<ListFilter, { readonly _tag: "Compare" }>["value"],
 ): Option.Option<Bound> =>
   Option.map(comparandOf(value), (comparand) => {
-    if (P.isTagged(comparand, "Now")) return { isText: false, sql: sql`now()` };
-    if (P.isNumber(comparand) && !Number.isFinite(comparand)) {
+    if (Predicate.isTagged(comparand, "Now")) return { isText: false, sql: sql`now()` };
+    if (Predicate.isNumber(comparand) && !Number.isFinite(comparand)) {
       const infinity = sql.raw(comparand > 0 ? "'Infinity'" : "'-Infinity'");
       return { isText: false, sql: sql`${infinity}::float8` };
     }
-    return { isText: P.isString(comparand), sql: sql`${comparand}` };
+    return { isText: Predicate.isString(comparand), sql: sql`${comparand}` };
   });
 
 /** `col <op> $v`: an equality over {@link operand}, a string's order by code point. */
@@ -301,15 +301,15 @@ const render = (filter: ListFilter, reading: Reading): FilterPredicate => {
   const leaf = <A>(
     name: string,
     needs: Option.Option<A>,
-    f: (column: FilterColumn, needed: A) => FilterPredicate,
+    transform: (column: FilterColumn, needed: A) => FilterPredicate,
   ): FilterPredicate =>
-    Option.match(Option.zipWith(R.get(columns, name), needs, f), {
+    Option.match(Option.zipWith(Record.get(columns, name), needs, transform), {
       onNone: () => unanswerable,
       onSome: (predicate) => predicate,
     });
   const all = (filters: ReadonlyArray<ListFilter>, conjunction: boolean): FilterPredicate => {
-    const parts = Arr.map(filters, (part) => render(part, reading));
-    if (!Arr.isReadonlyArrayNonEmpty(parts)) return conjunction ? always : never;
+    const parts = Array.map(filters, (part) => render(part, reading));
+    if (!Array.isReadonlyArrayNonEmpty(parts)) return conjunction ? always : never;
     return conjunction ? and(...parts) : or(...parts);
   };
   return Match.value(filter).pipe(
@@ -324,11 +324,11 @@ const render = (filter: ListFilter, reading: Reading): FilterPredicate => {
       In: ({ field, values }) =>
         leaf(
           field,
-          values.length > MAX_SET_VALUES ? Option.none() : Option.all(Arr.map(values, bound)),
+          values.length > MAX_SET_VALUES ? Option.none() : Option.all(Array.map(values, bound)),
           (column, known) => {
-            if (Arr.isReadonlyArrayEmpty(known)) return isNegated ? always : never;
+            if (Array.isReadonlyArrayEmpty(known)) return isNegated ? always : never;
             const set = sql.join(
-              Arr.map(known, (value) => value.sql),
+              Array.map(known, (value) => value.sql),
               ", ",
             );
             return isNegated
@@ -355,7 +355,7 @@ const render = (filter: ListFilter, reading: Reading): FilterPredicate => {
         Option.match(relationshipOf(relationship), {
           onNone: () => unanswerable,
           onSome: ({ column: field, relation }) =>
-            leaf(field, R.get(relations, relation), (column, source) => {
+            leaf(field, Record.get(relations, relation), (column, source) => {
               const set = source.members(
                 render(members, {
                   columns: source.columns,
@@ -395,10 +395,10 @@ export const renderListOrder = (
   columns: FilterColumns,
   id: FilterColumn,
 ): ReadonlyArray<OrderTerm<string>> => [
-  ...Arr.flatMap(orderBy, ({ column, direction }) =>
+  ...Array.flatMap(orderBy, ({ column, direction }) =>
     Option.toArray(
-      Option.map(R.get(columns, column), (c) => {
-        const key = isStringColumn(c) ? codePoint(c) : c;
+      Option.map(Record.get(columns, column), (anyExpr) => {
+        const key = isStringColumn(anyExpr) ? codePoint(anyExpr) : anyExpr;
         return direction === "asc" ? asc(key, { nulls: "last" }) : desc(key, { nulls: "last" });
       }),
     ),

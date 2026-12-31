@@ -84,7 +84,7 @@
  * @since 0.1.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
@@ -433,7 +433,7 @@ export const fileMediaFields = <E, R>(
     caption: described.caption,
     description: described.description,
     altText: described.altText,
-    mediaType: Arr.contains<string>(MEDIA_TYPES, topLevel) ? topLevel : "application",
+    mediaType: Array.contains<string>(MEDIA_TYPES, topLevel) ? topLevel : "application",
     mimeType: file.mediaType,
     sourceUrl: Option.getOrElse(fileUrl(file, blobs), () => ""),
     mediaDetails: described.mediaDetails ?? {},
@@ -481,7 +481,7 @@ export const bind = <Resource, E, R>(
       Effect.map(
         binding.ops.list({ ...request, total: true, where: and(request.where, confirmed) }),
         (page) => ({
-          rows: Arr.filter(page.rows.map(shown), isConfirmed),
+          rows: Array.filter(page.rows.map(shown), isConfirmed),
           total: page.total ?? 0,
         }),
       ),
@@ -520,7 +520,7 @@ export const bind = <Resource, E, R>(
               where: and(request.where, confirmed),
             }),
             (page) => ({
-              rows: Arr.filter(
+              rows: Array.filter(
                 page.rows.map(({ locale, resource }) => ({ locale, item: shown(resource) })),
                 ({ item }) => isConfirmed(item),
               ),
@@ -690,7 +690,7 @@ export const bindTaxonomy = <Term, Edge, E, R>(
         total: false,
       }),
       (page) =>
-        Arr.match(page.rows, {
+        Array.match(page.rows, {
           onEmpty: () => Effect.succeed(page.rows),
           onNonEmpty: (rows) =>
             page.more === true
@@ -718,12 +718,14 @@ export const bindTaxonomy = <Term, Edge, E, R>(
     nonMembers: (termIds) => binding.assignments.nonMemberFilter(binding.ends.post.alias, termIds),
     counts: (termIds) => binding.assignments.countBy(binding.ends.term.alias, termIds),
     termsOf: (postIds) =>
-      Arr.isReadonlyArrayNonEmpty(postIds)
+      Array.isReadonlyArrayNonEmpty(postIds)
         ? Effect.map(edgesFrom(postIds, 0), (edges) =>
-            Arr.reduce(edges, HashMap.empty<string, ReadonlyArray<string>>(), (byPost, edge) => {
+            Array.reduce(edges, HashMap.empty<string, ReadonlyArray<string>>(), (byPost, edge) => {
               const { post, term } = binding.assignment(edge);
               const held = Option.getOrElse(HashMap.get(byPost, post), () => []);
-              return Arr.contains(held, term) ? byPost : HashMap.set(byPost, post, [...held, term]);
+              return Array.contains(held, term)
+                ? byPost
+                : HashMap.set(byPost, post, [...held, term]);
             }),
           )
         : Effect.succeed(HashMap.empty()),

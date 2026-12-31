@@ -40,11 +40,11 @@ import type {
   LocalisedListQuery,
 } from "@thomasfosterau/pulpit/Subtype";
 import { VersionAction } from "@thomasfosterau/pulpit/VersionChain";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import {
   distinctKey,
@@ -109,8 +109,8 @@ export const sourceOf = (
   leaf: string,
 ): RowSource => {
   const all = columnsOf(relation);
-  const columns = R.filter(all, (_, key) => Arr.contains(keys, key));
-  const id = Option.getOrElse(R.get(columns, "id"), () => {
+  const columns = Record.filter(all, (_, key) => Array.contains(keys, key));
+  const id = Option.getOrElse(Record.get(columns, "id"), () => {
     throw new VersionTreeError({ message: `pulpit-pg: leaf "${leaf}"'s rows have no id` });
   });
   return { relation, columns, id, relations: {} };
@@ -148,7 +148,7 @@ const decodeLeafRows = Schema.decodeUnknownEffect(
  *
  * @since 0.0.0
  */
-export const equal = (a: AnyExpr, b: AnyExpr) => sql`${a} = ${b}`.as(Schema.Boolean);
+export const equal = (left: AnyExpr, right: AnyExpr) => sql`${left} = ${right}`.as(Schema.Boolean);
 
 /**
  * The unpaged total a page reads beside its rows: `count(*) OVER ()`.
@@ -170,7 +170,7 @@ export const readsOver = <I>(leaf: string, client: ClientKey<I>) => {
   const asLeafRows = <A>(
     rows: ReadonlyArray<{ readonly [column: string]: A | Option.Option<A> }>,
   ): Effect.Effect<ReadonlyArray<LeafRow>> =>
-    decodeLeafRows(Arr.map(rows, fromOptions)).pipe(
+    decodeLeafRows(Array.map(rows, fromOptions)).pipe(
       Effect.catch(() =>
         Effect.die(
           new VersionTreeError({
@@ -197,7 +197,7 @@ export const readsOver = <I>(leaf: string, client: ClientKey<I>) => {
   });
 
   /** The source's rows with these ids (canonical UUIDs, deduplicated by the caller). */
-  const byIds = (sourceFor: Source, ids: Arr.NonEmptyReadonlyArray<string>) =>
+  const byIds = (sourceFor: Source, ids: Array.NonEmptyReadonlyArray<string>) =>
     where(sourceFor, (source) => sql`${source.id} IN (${sql.join(ids, ", ")})`, ids.length);
 
   /** A page under the kernel's filter and order, with its total or the next-row flag. */
@@ -233,10 +233,11 @@ export const readsOver = <I>(leaf: string, client: ClientKey<I>) => {
       .orderBy(...renderListOrder(query.orderBy, source.columns, source.id))
       .limit(query.limit)
       .offset(query.offset);
+
     return {
-      rows: yield* asLeafRows(Arr.map(rows, ({ pageTotal: _total, ...row }) => row)),
+      rows: yield* asLeafRows(Array.map(rows, ({ pageTotal: _total, ...row }) => row)),
       total: Option.getOrElse(
-        Option.map(Arr.head(rows), (row) => row.pageTotal),
+        Option.map(Array.head(rows), (row) => row.pageTotal),
         () => 0,
       ),
     };
@@ -247,7 +248,7 @@ export const readsOver = <I>(leaf: string, client: ClientKey<I>) => {
     Effect.gen(function* () {
       const db = yield* client;
       const source = sourceFor(db);
-      const chosen = Option.flatMap(R.get(source.columns, query.column), (column) =>
+      const chosen = Option.flatMap(Record.get(source.columns, query.column), (column) =>
         Option.map(distinctKey(column), (key) => ({ column, key })),
       );
       if (Option.isNone(chosen)) return emptyPage<string>(query);
@@ -257,7 +258,7 @@ export const readsOver = <I>(leaf: string, client: ClientKey<I>) => {
         .from(source.relation)
         .where(and(renderWhere(query.where, source.columns, source.relations), isNotNull(column)))
         .as("distinct_values");
-      const valueColumn = yield* Option.match(R.get(columnsOf(values), "value"), {
+      const valueColumn = yield* Option.match(Record.get(columnsOf(values), "value"), {
         onNone: () =>
           Effect.die(
             new VersionTreeError({ message: "pulpit-pg: distinct values have no value column" }),
@@ -272,7 +273,7 @@ export const readsOver = <I>(leaf: string, client: ClientKey<I>) => {
           .limit(query.limit + 1)
           .offset(query.offset);
         return {
-          rows: Arr.map(rows.slice(0, query.limit), (row) => row.value),
+          rows: Array.map(rows.slice(0, query.limit), (row) => row.value),
           more: rows.length > query.limit,
         } satisfies Page<string>;
       }
@@ -282,10 +283,11 @@ export const readsOver = <I>(leaf: string, client: ClientKey<I>) => {
         .orderBy(asc(valueColumn))
         .limit(query.limit)
         .offset(query.offset);
+
       return {
-        rows: Arr.map(rows, (row) => row.value),
+        rows: Array.map(rows, (row) => row.value),
         total: Option.getOrElse(
-          Option.map(Arr.head(rows), (row) => row.total),
+          Option.map(Array.head(rows), (row) => row.total),
           () => 0,
         ),
       } satisfies Page<string>;
@@ -297,12 +299,12 @@ export const readsOver = <I>(leaf: string, client: ClientKey<I>) => {
       isNodeId(nodeId)
         ? Effect.map(
             where(sourceFor, (source) => sql`${source.id} = ${nodeId}`, 1),
-            Arr.head,
+            Array.head,
           )
         : Effect.succeedNone,
     getMany: (ids: ReadonlyArray<string>) => {
-      const valid = Arr.dedupe(Arr.filter(ids, isNodeId));
-      return Arr.isReadonlyArrayNonEmpty(valid) ? byIds(sourceFor, valid) : Effect.succeed([]);
+      const valid = Array.dedupe(Array.filter(ids, isNodeId));
+      return Array.isReadonlyArrayNonEmpty(valid) ? byIds(sourceFor, valid) : Effect.succeed([]);
     },
   });
 
@@ -316,7 +318,7 @@ export const readsOver = <I>(leaf: string, client: ClientKey<I>) => {
  * @since 0.0.0
  */
 export const viewId = (leaf: string, view: Table.AnyTable): FilterColumn =>
-  Option.getOrElse(R.get(columnsOf(view), "id"), () => {
+  Option.getOrElse(Record.get(columnsOf(view), "id"), () => {
     throw new VersionTreeError({ message: `pulpit-pg: leaf "${leaf}"'s view has no id column` });
   });
 
@@ -334,21 +336,24 @@ const FACET_COLUMNS = { base: "localeBase", revision: "localeRevision", lineage:
  */
 const rowColumnsOf = (view: Table.AnyTable): FilterColumns => {
   const columns = columnsOf(view);
-  const lineage = R.get(columns, FACET_COLUMNS.lineage);
-  if (Option.isNone(lineage) || !R.has(columns, FACET_COLUMNS.base)) return columns;
-  const translations = R.fromEntries(
-    Arr.getSomes(
-      Arr.map(R.toEntries(columns), ([field, base]) =>
+  const lineage = Record.get(columns, FACET_COLUMNS.lineage);
+  if (Option.isNone(lineage) || !Record.has(columns, FACET_COLUMNS.base)) return columns;
+  const translations = Record.fromEntries(
+    Array.getSomes(
+      Array.map(Record.toEntries(columns), ([field, base]) =>
         Option.map(
-          R.get(columns, translationField(field)),
+          Record.get(columns, translationField(field)),
           (own) => [field, sql`coalesce(${own}, ${base})`.as(base.schema)] as const,
         ),
       ),
     ),
   );
-  const helpers = [...R.values(FACET_COLUMNS), ...Arr.map(R.keys(translations), translationField)];
+  const helpers = [
+    ...Record.values(FACET_COLUMNS),
+    ...Array.map(Record.keys(translations), translationField),
+  ];
   return {
-    ...R.filter(columns, (_, key) => !Arr.contains(helpers, key)),
+    ...Record.filter(columns, (_, key) => !Array.contains(helpers, key)),
     ...translations,
     derivedFrom: sql`${lineage.value}->>'source'`.as(nullable(Schema.String)),
     derivedFromRevision: sql`(${lineage.value}->>'sourceRevision')::int`.as(nullable(Schema.Int)),
@@ -389,7 +394,7 @@ export const ownedRows = (
       .from(view)
       .leftJoin(owners, equal(owners.nodeId, viewId(leaf, view)))
       .as(name),
-    R.keys(selection),
+    Record.keys(selection),
     leaf,
   );
 
@@ -415,12 +420,12 @@ const localeChoice =
   (
     leaf: string,
     sourceFor: Source,
-    locales: Arr.NonEmptyReadonlyArray<string>,
+    locales: Array.NonEmptyReadonlyArray<string>,
     where: ListFilter,
   ): Source =>
   (db) => {
     const source = sourceFor(db);
-    const locale = Option.getOrElse(R.get(source.columns, LOCALE_COLUMN), () => {
+    const locale = Option.getOrElse(Record.get(source.columns, LOCALE_COLUMN), () => {
       throw new VersionTreeError({
         message: `pulpit-pg: leaf "${leaf}"'s localised rows have no locale`,
       });
@@ -437,7 +442,7 @@ const localeChoice =
       )
       .orderBy(asc(source.id), asc(sql`array_position(${preference}, ${locale})`))
       .as(`${leaf}_chosen_locale`);
-    return sourceOf(relation, R.keys(source.columns), leaf);
+    return sourceOf(relation, Record.keys(source.columns), leaf);
   };
 
 /**
@@ -481,7 +486,7 @@ export const localisedPage = <I>(
   query: LocalisedListQuery,
   client: ClientKey<I>,
 ): Effect.Effect<Page<LeafRow>, StoreError, I> =>
-  Arr.isReadonlyArrayNonEmpty(query.locales) && query.locales.length <= MAX_SET_VALUES
+  Array.isReadonlyArrayNonEmpty(query.locales) && query.locales.length <= MAX_SET_VALUES
     ? readsOver(leaf, client).page(localeChoice(leaf, source, query.locales, query.where), {
         ...query,
         where: always,
@@ -520,7 +525,8 @@ export const storeOver = <I>(
               .from(owners)
               .where(sql`${owners.nodeId} = ${nodeId}`.as(Schema.Boolean))
               .limit(1);
-            return Option.map(Arr.head(rows), (row) => row.ownerId);
+
+            return Option.map(Array.head(rows), (row) => row.ownerId);
           })
         : Effect.succeedNone,
     stampOwner: (nodeId, ownerId) =>
@@ -538,7 +544,7 @@ export const storeOver = <I>(
  * @since 0.0.0
  */
 export const ownedKeys = (view: Table.AnyTable, extra: ReadonlyArray<string> = []) =>
-  HashSet.fromIterable([...R.keys(rowColumnsOf(view)), OWNER_COLUMN, ...extra]);
+  HashSet.fromIterable([...Record.keys(rowColumnsOf(view)), OWNER_COLUMN, ...extra]);
 
 /**
  * How a search branch ranks a source's rows for a query (docs/seams.md →
@@ -595,7 +601,8 @@ export const searchOver = <I>(
             ...renderListOrder([], source.columns, source.id),
           )
           .limit(limit);
-        return Arr.map(rows, ({ id }): RankedHit => ({ id }));
+
+        return Array.map(rows, ({ id }): RankedHit => ({ id }));
       }),
   };
   return options.weight === undefined ? branch : { ...branch, weight: options.weight };

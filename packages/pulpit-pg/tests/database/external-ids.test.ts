@@ -7,12 +7,12 @@
  */
 
 import { makeInMemoryExternalIdStore } from "@thomasfosterau/pulpit/testing";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as Str from "effect/String";
+import * as String from "effect/String";
 import { beforeEach, it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { makeExternalIdStore } from "../../src/ExternalIds.ts";
@@ -26,7 +26,8 @@ const chains = makeVersionChains({ tree, tables, client: Db });
 const store = makeExternalIdStore({ table: externalIds, client: Db });
 let memory = makeInMemoryExternalIdStore();
 
-const node = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const node = (count: number) =>
+  `00000000-0000-4000-8000-${globalThis.String(count).padStart(12, "0")}`;
 
 beforeEach(() =>
   run(
@@ -35,10 +36,10 @@ beforeEach(() =>
       yield* truncate;
       yield* Effect.forEach(
         [1, 2, 3, 4],
-        (n) =>
+        (count) =>
           chains.links.create({
-            id: Option.some(node(n)),
-            state: { title: `link ${String(n)}`, href: null },
+            id: Option.some(node(count)),
+            state: { title: `link ${globalThis.String(count)}`, href: null },
             actorId: Option.none(),
           }),
         { concurrency: 1 },
@@ -47,12 +48,12 @@ beforeEach(() =>
   ),
 );
 
-const byId = Order.mapInput(Str.Order, ([id]: readonly [string, unknown]) => id);
+const byId = Order.mapInput(String.Order, ([id]: readonly [string, unknown]) => id);
 const lookupBoth = (authority: string, ids: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     return {
-      sql: Arr.sort(HashMap.toEntries(yield* run(store.lookup(authority, ids))), byId),
-      memory: Arr.sort(HashMap.toEntries(yield* memory.lookup(authority, ids)), byId),
+      sql: Array.sort(HashMap.toEntries(yield* run(store.lookup(authority, ids))), byId),
+      memory: Array.sort(HashMap.toEntries(yield* memory.lookup(authority, ids)), byId),
     };
   });
 
@@ -78,6 +79,7 @@ const linkBoth = () =>
       ([authority, id, target]) => memory.link(authority, id, target),
       { concurrency: 1 },
     );
+
     return { fromSql, fromMemory };
   });
 
@@ -109,10 +111,10 @@ describe("ExternalIdStore over PostgreSQL agrees with the in-memory store", () =
         ["nope", ["Q1"]],
       ] as const;
       const both = yield* Effect.all(
-        Arr.map(cases, ([authority, ids]) => lookupBoth(authority, ids)),
+        Array.map(cases, ([authority, ids]) => lookupBoth(authority, ids)),
         { concurrency: "unbounded" },
       );
-      expect(Arr.map(both, (pair) => pair.sql)).toEqual(Arr.map(both, (pair) => pair.memory));
+      expect(Array.map(both, (pair) => pair.sql)).toEqual(Array.map(both, (pair) => pair.memory));
       expect((yield* lookupBoth("wikidata", ["Q1", "Q2"])).sql).toHaveLength(2);
     }),
   );
@@ -147,7 +149,7 @@ describe("ExternalIdStore over PostgreSQL agrees with the in-memory store", () =
       expect(
         Option.flatMap(
           HashMap.get(yield* run(store.lookup("wikidata", ["Q1"])), "Q1"),
-          (l) => l.baseline,
+          (externalIdLink) => externalIdLink.baseline,
         ),
       ).toEqual(Option.some({ title: "again" }));
     }),

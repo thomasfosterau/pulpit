@@ -6,11 +6,11 @@
  * @internal
  */
 import { Errors, FieldRole, Locale, type Type } from "@thomasfosterau/effect-domain";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
-import * as Eq from "effect/Equal";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import type { ChainState, LocaleStates } from "../VersionChain.ts";
 import { LINEAGE_COLUMNS, lineageIn, lineageState, setsLineage } from "./lineage.ts";
@@ -31,8 +31,8 @@ function fieldCodecs(
   type: Type.Any,
 ): Readonly<Record<string, Schema.Codec<FieldRole.Values, unknown>>>;
 function fieldCodecs(type: Type.Any): Readonly<Record<string, Schema.Top>> {
-  return R.map(
-    R.filter(type.fields, (_, field) => Arr.contains(Locale.translatable(type), field)),
+  return Record.map(
+    Record.filter(type.fields, (_, field) => Array.contains(Locale.translatable(type), field)),
     (schema, field) => Schema.Struct({ [field]: schema }),
   );
 }
@@ -42,12 +42,12 @@ const isOriginal = ({ lineage }: Asked): boolean => Option.isNone(lineage);
 
 /** A localisation's facets, by any string rather than a known tag. */
 const facetsOf = ({ facets }: Locale.Localisation): Readonly<Record<string, Locale.Facet>> =>
-  R.fromEntries(R.toEntries(facets));
+  Record.fromEntries(Record.toEntries(facets));
 
 /** How often each of a localisation's locales has changed, the base first. */
 const revisionsOf = ({ base, revision, facets }: Locale.Localisation) => ({
   [base]: revision,
-  ...R.map(facets, (facet) => facet.revision),
+  ...Record.map(facets, (facet) => facet.revision),
 });
 
 /** What {@link localesOfType} reads and writes the locales of `type` through. */
@@ -61,32 +61,36 @@ export const localesOfType = <E>(
 ) => {
   const { isColumns, invalid } = options;
   const translatable = Locale.translatable(type);
-  const reserved = Arr.findFirst(LINEAGE_COLUMNS, (column) => Arr.contains(translatable, column));
+  const reserved = Array.findFirst(LINEAGE_COLUMNS, (column) =>
+    Array.contains(translatable, column),
+  );
   if (Option.isSome(reserved)) {
     throw new Errors.DeclarationError({
       type: type.name,
       message: `${type.name}.${reserved.value} can't be translatable: a locale's lineage is kept in that column`,
     });
   }
-  const isTranslatable = (field: string): boolean => Arr.contains(translatable, field);
+  const isTranslatable = (field: string): boolean => Array.contains(translatable, field);
   const codecs = fieldCodecs(type);
-  const encoders = R.map(codecs, (codec) => Schema.encodeSync(codec));
-  const decoders = R.map(codecs, (codec) =>
+  const encoders = Record.map(codecs, (codec) => Schema.encodeSync(codec));
+  const decoders = Record.map(codecs, (codec) =>
     Schema.decodeUnknownEffect(codec, { onExcessProperty: "error" }),
   );
 
   const encodeFacet = (fields: FieldRole.Values): ChainState =>
-    R.reduce(fields, {}, (state: ChainState, value, field) => {
-      const encoded = Option.map(R.get(encoders, field), (encode) => encode({ [field]: value }));
+    Record.reduce(fields, {}, (state: ChainState, value, field) => {
+      const encoded = Option.map(Record.get(encoders, field), (encode) =>
+        encode({ [field]: value }),
+      );
       return { ...state, ...Option.getOrElse(Option.filter(encoded, isColumns), () => ({})) };
     });
 
   const decodeFacet = ({ tag, text }: Asked) =>
     Effect.reduce(
-      R.toEntries(text),
+      Record.toEntries(text),
       (): FieldRole.Values => ({}),
       (fields, [field, value]) =>
-        Option.match(R.get(decoders, field), {
+        Option.match(Record.get(decoders, field), {
           onNone: () => Effect.succeed(fields),
           onSome: (decode) =>
             Effect.mapBoth(decode({ [field]: value }), {
@@ -98,15 +102,15 @@ export const localesOfType = <E>(
 
   /** Each locale's text, the base first, given the instance's own columns, encoded. */
   const texts = (localisation: Locale.Localisation, columns: ChainState): LocaleStates => ({
-    [localisation.base]: R.filter(columns, (_, field) => isTranslatable(field)),
-    ...R.map(localisation.facets, ({ fields }) => encodeFacet(fields)),
+    [localisation.base]: Record.filter(columns, (_, field) => isTranslatable(field)),
+    ...Record.map(localisation.facets, ({ fields }) => encodeFacet(fields)),
   });
 
   const read = (localisation: Locale.Localisation, columns: ChainState) => ({
-    locales: R.map(texts(localisation, columns), (text, tag) => ({
+    locales: Record.map(texts(localisation, columns), (text, tag) => ({
       ...text,
       ...Option.match(
-        Option.flatMap(R.get(facetsOf(localisation), tag), ({ lineage }) => lineage),
+        Option.flatMap(Record.get(facetsOf(localisation), tag), ({ lineage }) => lineage),
         { onNone: () => ({}), onSome: lineageState },
       ),
     })),
@@ -118,9 +122,9 @@ export const localesOfType = <E>(
     if (Option.isNone(tag)) {
       return yield* Effect.fail(invalid(`'${locale}' is not a canonical language tag`));
     }
-    const unknown = Arr.findFirst(
-      R.keys(columns),
-      (column) => !isTranslatable(column) && !Arr.contains<string>(LINEAGE_COLUMNS, column),
+    const unknown = Array.findFirst(
+      Record.keys(columns),
+      (column) => !isTranslatable(column) && !Array.contains<string>(LINEAGE_COLUMNS, column),
     );
     if (Option.isSome(unknown)) {
       return yield* Effect.fail(invalid(`${type.name}.${unknown.value} is not translatable`));
@@ -132,9 +136,10 @@ export const localesOfType = <E>(
     if (Option.exists(lineage, ({ source }) => source === tag.value)) {
       return yield* Effect.fail(invalid(`${locale} can't be derived from itself`));
     }
+
     return {
       tag: tag.value,
-      text: R.filter(columns, (_, column) => isTranslatable(column)),
+      text: Record.filter(columns, (_, column) => isTranslatable(column)),
       lineage,
     };
   });
@@ -161,24 +166,24 @@ export const localesOfType = <E>(
     }>;
   }) {
     const { current, restored } = input;
-    if (Option.isSome(current) && !R.isEmptyRecord(input.adopted)) {
-      const fields = Arr.join(R.keys(input.adopted), ", ");
+    if (Option.isSome(current) && !Record.isEmptyRecord(input.adopted)) {
+      const fields = Array.join(Record.keys(input.adopted), ", ");
       return yield* Effect.fail(invalid(`${fields}: written in a locale once the node has one`));
     }
     const asked = yield* Effect.forEach(
-      R.toEntries(input.locales),
+      Record.toEntries(input.locales),
       ([locale, columns]) => parse(locale, columns),
       { concurrency: 1 },
     );
     const kept = Option.filter(current, () => Option.isNone(restored));
-    const base = Arr.findFirst(
+    const base = Array.findFirst(
       asked,
       (each) =>
         isOriginal(each) &&
         Option.exists(kept, ({ localisation }) => localisation.base === each.tag),
     ).pipe(
-      Option.orElse(() => Arr.findFirst(asked, isOriginal)),
-      Option.orElse(() => Arr.head(asked)),
+      Option.orElse(() => Array.findFirst(asked, isOriginal)),
+      Option.orElse(() => Array.head(asked)),
     );
     if (Option.isNone(base)) return yield* Effect.fail(invalid("no locale is given"));
 
@@ -192,7 +197,7 @@ export const localesOfType = <E>(
     });
     /** Where a locale new to the node starts: past any revision a translation of it was made from. */
     const startOf = (tag: string): number =>
-      Arr.reduce(R.values<string, Locale.Facet>(held.facets), 0, (start, { lineage }) =>
+      Array.reduce(Record.values<string, Locale.Facet>(held.facets), 0, (start, { lineage }) =>
         Option.match(lineage, {
           onNone: () => start,
           onSome: ({ source, sourceRevision }) =>
@@ -200,15 +205,15 @@ export const localesOfType = <E>(
         }),
       );
     const restoredRevision = (tag: string) =>
-      Option.flatMap(restored, (revisions) => R.get(revisions, tag));
+      Option.flatMap(restored, (revisions) => Record.get(revisions, tag));
     const baseText = { ...input.adopted, ...base.value.text };
-    const revisions: LocaleRevisions = R.fromEntries(
-      Arr.map(asked, ({ tag, text }) => {
+    const revisions: LocaleRevisions = Record.fromEntries(
+      Array.map(asked, ({ tag, text }) => {
         const next = tag === base.value.tag ? baseText : text;
-        const counted = Option.match(R.get<string, number>(held.revisions, tag), {
+        const counted = Option.match(Record.get<string, number>(held.revisions, tag), {
           onNone: () => startOf(tag),
           onSome: (revision) =>
-            Eq.equals(R.get<string, ChainState>(held.texts, tag), Option.some(next))
+            Equal.equals(Record.get<string, ChainState>(held.texts, tag), Option.some(next))
               ? revision
               : revision + 1,
         });
@@ -221,7 +226,8 @@ export const localesOfType = <E>(
         ];
       }),
     );
-    const revisionOf = (tag: string): number => Option.getOrElse(R.get(revisions, tag), () => 0);
+    const revisionOf = (tag: string): number =>
+      Option.getOrElse(Record.get(revisions, tag), () => 0);
     /** A restored lineage that was current counts from its source's revision here. */
     const recount = (lineage: Locale.Lineage): Locale.Lineage =>
       Option.exists(
@@ -232,7 +238,7 @@ export const localesOfType = <E>(
         : lineage;
 
     const facets = yield* Effect.forEach(
-      Arr.filter(asked, ({ tag }) => tag !== base.value.tag),
+      Array.filter(asked, ({ tag }) => tag !== base.value.tag),
       (each) =>
         Effect.map(
           decodeFacet(each),
@@ -248,13 +254,14 @@ export const localesOfType = <E>(
         ),
       { concurrency: 1 },
     );
+
     const localisation: Locale.Localisation = {
       base: base.value.tag,
       revision: revisionOf(base.value.tag),
-      facets: R.fromEntries(facets),
+      facets: Record.fromEntries(facets),
     };
     return { columns: baseText, localisation };
   });
 
-  return { isTranslatable, isLocalised: Arr.isReadonlyArrayNonEmpty(translatable), read, write };
+  return { isTranslatable, isLocalised: Array.isReadonlyArrayNonEmpty(translatable), read, write };
 };

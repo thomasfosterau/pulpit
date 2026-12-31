@@ -9,7 +9,7 @@
 
 import * as DateTime from "effect/DateTime";
 import * as Formatter from "effect/Formatter";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type { AccessPolicy, ViewerAccount } from "../src/Viewer.ts";
 import type { ColumnValue } from "../src/VersionChain.ts";
@@ -77,4 +77,4 @@ export const textOf = (value: ColumnValue): string => decodeText(value);
 
 /** A column value as a test label: a string as itself, any other value formatted. */
 export const showValue = (value: ColumnValue): string =>
-  P.isString(value) ? value : Formatter.format(value);
+  Predicate.isString(value) ? value : Formatter.format(value);

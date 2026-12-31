@@ -30,8 +30,9 @@ import { gardeneriaPolicy, member, moderator, NOW } from "./fixtures.ts";
 const tagOf = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const exit = yield* Effect.exit(effect);
+
     return Exit.isFailure(exit)
-      ? Option.map(Exit.findErrorOption(exit), (e) => e._tag)
+      ? Option.map(Exit.findErrorOption(exit), (value) => value._tag)
       : Option.none();
   });
 const day = (iso: string) => DateTime.toDate(DateTime.makeUnsafe(`${iso}T00:00:00Z`));

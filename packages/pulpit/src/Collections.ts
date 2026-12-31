@@ -48,11 +48,11 @@
  * @since 0.1.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type { Page } from "./Filter.ts";
 import type { WriteRejected } from "./Hooks.ts";
@@ -329,7 +329,7 @@ type Placed = Omit<CollectionEntry, "position">;
 
 /** The order with positions `0…n-1`. */
 const renumber = (order: ReadonlyArray<Placed>): ReadonlyArray<CollectionEntry> =>
-  Arr.map(order, ({ memberId, data }, position) => ({ memberId, position, data }));
+  Array.map(order, ({ memberId, data }, position) => ({ memberId, position, data }));
 
 const isAt = (memberId: string) => (entry: Placed) => entry.memberId === memberId;
 
@@ -346,9 +346,9 @@ const decodeRecord = Schema.decodeUnknownOption(
 
 /** Read back an order {@link recordOf} wrote, skipping anything else the column was given. */
 const placedOf = (column: ReadonlyArray<ColumnValue>): ReadonlyArray<Placed> =>
-  Arr.dedupeWith(
-    Arr.map(Arr.getSomes(Arr.map(column, (value) => decodeRecord(value))), (record): Placed =>
-      P.isString(record)
+  Array.dedupeWith(
+    Array.map(Array.getSomes(Array.map(column, (value) => decodeRecord(value))), (record): Placed =>
+      Predicate.isString(record)
         ? { memberId: record, data: Option.none() }
         : { memberId: record.id, data: Option.some(record.data) },
     ),
@@ -375,14 +375,14 @@ export const defineCollection = <Parent, Member, E, R>(
   const commit = Effect.fnUntraced(function* (parentId: string, order: ReadonlyArray<Placed>) {
     yield* store.replace(parentId, renumber(order));
     if (mode.kind === "versioned") {
-      yield* parent.update({ id: parentId, patch: { [mode.column]: Arr.map(order, recordOf) } });
+      yield* parent.update({ id: parentId, patch: { [mode.column]: Array.map(order, recordOf) } });
     }
   });
 
   /** The members of `order` the viewer can read, by id. */
   const readableOf = (order: ReadonlyArray<Placed>) => {
-    const ids = Arr.map(order, (entry) => entry.memberId);
-    return Arr.isReadonlyArrayNonEmpty(ids)
+    const ids = Array.map(order, (entry) => entry.memberId);
+    return Array.isReadonlyArrayNonEmpty(ids)
       ? members.getMany(ids)
       : Effect.succeed(HashMap.empty<string, Member>());
   };
@@ -400,8 +400,9 @@ export const defineCollection = <Parent, Member, E, R>(
   const placeOf = Effect.fnUntraced(function* (parentId: string, memberId: string) {
     yield* parent.authorize(parentId);
     const order = yield* orderOf(parentId);
-    const entry = Arr.findFirst(order, isAt(memberId));
+    const entry = Array.findFirst(order, isAt(memberId));
     if (Option.isNone(entry)) return yield* new NotMember({ parentId, memberId });
+
     return { order, entry: entry.value };
   });
 
@@ -412,7 +413,7 @@ export const defineCollection = <Parent, Member, E, R>(
       return yield* new NodeNotFound({ type, id: memberId });
     }
     const order = yield* orderOf(parentId);
-    if (Arr.some(order, isAt(memberId))) return yield* new AlreadyMember({ parentId, memberId });
+    if (Array.some(order, isAt(memberId))) return yield* new AlreadyMember({ parentId, memberId });
     if (order.length >= MAX_COLLECTION_SIZE) {
       return yield* new CollectionFull({ parentId, max: MAX_COLLECTION_SIZE });
     }
@@ -425,7 +426,7 @@ export const defineCollection = <Parent, Member, E, R>(
     index: number,
   ) {
     const { order, entry: moved } = yield* placeOf(parentId, memberId);
-    const rest = Arr.filter(order, (entry) => entry.memberId !== memberId);
+    const rest = Array.filter(order, (entry) => entry.memberId !== memberId);
     const at = Math.max(0, Math.min(Number.isFinite(index) ? Math.trunc(index) : 0, rest.length));
     return yield* commit(parentId, [...rest.slice(0, at), moved, ...rest.slice(at)]);
   });
@@ -434,7 +435,7 @@ export const defineCollection = <Parent, Member, E, R>(
     const { order } = yield* placeOf(parentId, memberId);
     return yield* commit(
       parentId,
-      Arr.filter(order, (entry) => entry.memberId !== memberId),
+      Array.filter(order, (entry) => entry.memberId !== memberId),
     );
   });
 
@@ -446,17 +447,18 @@ export const defineCollection = <Parent, Member, E, R>(
     const { order } = yield* placeOf(parentId, memberId);
     return yield* commit(
       parentId,
-      Arr.map(order, (entry) => (entry.memberId === memberId ? { memberId, data } : entry)),
+      Array.map(order, (entry) => (entry.memberId === memberId ? { memberId, data } : entry)),
     );
   });
 
   const dataOf = Effect.fn(`${type}.dataOf`)(function* (parentId: string, memberId: string) {
     yield* parent.get(parentId);
-    const entry = Arr.findFirst(yield* orderOf(parentId), isAt(memberId));
+    const entry = Array.findFirst(yield* orderOf(parentId), isAt(memberId));
     const readable = yield* readableOf(Option.toArray(entry));
     if (Option.isNone(entry) || !HashMap.has(readable, memberId)) {
       return yield* new NodeNotFound({ type, id: memberId });
     }
+
     return entry.value.data;
   });
 
@@ -468,16 +470,16 @@ export const defineCollection = <Parent, Member, E, R>(
     const snapshot = yield* snapshotOf(mode.chain, parentId, head.value.version);
     const recorded = Option.flatMap(snapshot, (version) => {
       const value = version.state[mode.column] ?? null;
-      return Arr.isArray<ColumnValue>(value) ? Option.some(value) : Option.none();
+      return Array.isArray<ColumnValue>(value) ? Option.some(value) : Option.none();
     });
     if (Option.isNone(recorded)) return;
-    const order = Arr.take(placedOf(recorded.value), MAX_COLLECTION_SIZE);
+    const order = Array.take(placedOf(recorded.value), MAX_COLLECTION_SIZE);
     // Gate parity with `append`: the column is writable through the parent's
     // own `update`, so keep only the members the writer can read.
     const readable = yield* readableOf(order);
     yield* store.replace(
       parentId,
-      renumber(Arr.filter(order, (entry) => HashMap.has(readable, entry.memberId))),
+      renumber(Array.filter(order, (entry) => HashMap.has(readable, entry.memberId))),
     );
   });
 

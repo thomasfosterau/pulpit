@@ -4,7 +4,7 @@
  * @internal
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Match from "effect/Match";
@@ -53,8 +53,8 @@ const whenSome = <A>(value: Option.Option<A>, filter: (value: A) => ListFilter) 
 
 /** The readable parents of `terms` (one `getMany`), so a hidden parent is `0`. */
 const readableParents = <R>(binding: BoundTaxonomy<R>, terms: ReadonlyArray<ShownTerm>) => {
-  const parentIds = Arr.dedupe(Arr.getSomes(terms.map(({ fields }) => fields.parent)));
-  return Arr.isReadonlyArrayNonEmpty(parentIds)
+  const parentIds = Array.dedupe(Array.getSomes(terms.map(({ fields }) => fields.parent)));
+  return Array.isReadonlyArrayNonEmpty(parentIds)
     ? internal(binding.getMany(parentIds))
     : Effect.succeed(HashMap.empty<string, ShownTerm>());
 };
@@ -69,11 +69,12 @@ const termBodies = Effect.fnUntraced(function* <R>(
   context: "view" | "embed",
 ) {
   const parents = yield* readableParents(binding, terms);
-  const nodeIds = Arr.dedupe([...terms.map(({ fields }) => fields.id), ...HashMap.keys(parents)]);
-  const encoded = Arr.isReadonlyArrayNonEmpty(nodeIds)
+  const nodeIds = Array.dedupe([...terms.map(({ fields }) => fields.id), ...HashMap.keys(parents)]);
+  const encoded = Array.isReadonlyArrayNonEmpty(nodeIds)
     ? yield* internal(api.ids.encode(nodeIds))
     : [];
-  const wire = HashMap.fromIterable(Arr.zip(nodeIds, encoded));
+
+  const wire = HashMap.fromIterable(Array.zip(nodeIds, encoded));
   const wireOfNode = (id: Option.Option<string>): WireId =>
     Option.getOrElse(
       Option.flatMap(id, (node) => HashMap.get(wire, node)),
@@ -92,10 +93,10 @@ const termBodies = Effect.fnUntraced(function* <R>(
   );
   return {
     bodies,
-    tags: Arr.dedupe([
+    tags: Array.dedupe([
       ...nodeTags(
         binding.type,
-        Arr.map(terms, (term) => term.fields.id),
+        Array.map(terms, (term) => term.fields.id),
       ),
       ...nodeTags(binding.type, [...HashMap.keys(parents)]),
     ]),
@@ -121,6 +122,7 @@ export const getTerm = Effect.fnUntraced(function* <R>(
     bodies: [body = {}],
     tags,
   } = yield* termBodies(api, taxonomy, binding, [term], counts, context);
+
   const isPublic = Option.isNone(viewer) && term.serveable;
   return respond(api, 200, fieldsFilterOf(query)(body), [
     cacheControl(isPublic, api.config.caching),
@@ -135,11 +137,11 @@ const termsOfPost = Effect.fnUntraced(function* <R>(
   postId: string,
 ) {
   const found = yield* Effect.forEach(
-    Arr.getSomes(binding.postTypes.map(api.bound)),
+    Array.getSomes(binding.postTypes.map(api.bound)),
     (postBinding) => internal(postBinding.get(postId)),
     { concurrency: 1 },
   );
-  if (!Arr.some(found, Option.isSome)) {
+  if (!Array.some(found, Option.isSome)) {
     return yield* new WpRestError({
       code: "rest_post_invalid_id",
       message: "Invalid post ID.",
@@ -147,6 +149,7 @@ const termsOfPost = Effect.fnUntraced(function* <R>(
     });
   }
   const byPost = yield* internal(binding.termsOf([postId]));
+
   return Option.getOrElse(HashMap.get(byPost, postId), () => []);
 });
 
@@ -182,13 +185,14 @@ const everyTerm = Effect.fnUntraced(function* <R>(
     });
   }
   const counts = yield* internal(binding.counts(all.rows.map(({ fields }) => fields.id)));
+
   const countOf = (term: ShownTerm) =>
     Option.getOrElse(HashMap.get(counts, term.fields.id), () => 0);
-  const kept = params.hideEmpty ? Arr.filter(all.rows, (term) => countOf(term) > 0) : all.rows;
+  const kept = params.hideEmpty ? Array.filter(all.rows, (term) => countOf(term) > 0) : all.rows;
   const byCount = Order.mapInput(Order.Number, countOf);
   const sorted =
     params.orderby === "count"
-      ? Arr.sort(kept, params.order === "desc" ? Order.flip(byCount) : byCount)
+      ? Array.sort(kept, params.order === "desc" ? Order.flip(byCount) : byCount)
       : kept;
   return { rows: sorted, total: sorted.length, counts };
 });
@@ -215,7 +219,7 @@ export const listTerms = Effect.fnUntraced(function* <R>(
   ]);
   const ofPost = Option.isSome(postWire)
     ? Option.some(
-        yield* Option.match(Arr.head(post), {
+        yield* Option.match(Array.head(post), {
           onNone: () =>
             Effect.fail(
               new WpRestError({
@@ -230,7 +234,7 @@ export const listTerms = Effect.fnUntraced(function* <R>(
     : Option.none<ReadonlyArray<string>>();
   const where = and(
     whenSome(params.include, () => anyOf("id", include)),
-    Arr.isReadonlyArrayNonEmpty(exclude) ? noneOf("id", exclude) : always,
+    Array.isReadonlyArrayNonEmpty(exclude) ? noneOf("id", exclude) : always,
     whenSome(params.slug, (slugs) => anyOf(columns.slug, slugs)),
     whenSome(params.parent, (wire) =>
       Option.match(Option.fromNullishOr(columns.parent), {
@@ -258,7 +262,7 @@ export const listTerms = Effect.fnUntraced(function* <R>(
     ? yield* Effect.map(everyTerm(binding, params, request), (all) => {
         const ordered =
           params.orderby === "include"
-            ? Arr.sort(
+            ? Array.sort(
                 all.rows,
                 Order.mapInput(Order.Number, (term: ShownTerm) => include.indexOf(term.fields.id)),
               )
@@ -276,7 +280,8 @@ export const listTerms = Effect.fnUntraced(function* <R>(
         ),
       );
   const { bodies, tags } = yield* termBodies(api, taxonomy, binding, rows, counts, params.context);
-  const isPublic = Option.isNone(viewer) && Arr.every(rows, (term) => term.serveable);
+
+  const isPublic = Option.isNone(viewer) && Array.every(rows, (term) => term.serveable);
   return respond(api, 200, bodies.map(fieldsFilterOf(query)), [
     ...pagingHeaders(
       api,

@@ -27,7 +27,7 @@ import * as Pg from "@thomasfosterau/effect-orm-domain/VersionChain";
 import type { AnyTables, Tree } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import type { VersionChain } from "@thomasfosterau/pulpit/VersionChain";
 import * as Effect from "effect/Effect";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import type { ClientKey } from "./internal/client.ts";
 import { fromLeafChain, type ErasedLeafChain } from "./internal/leaf-chain.ts";
 import { purgeNode } from "./internal/purge.ts";
@@ -124,9 +124,9 @@ export const makeVersionChains = <S, I>(config: {
   type Chains = typeof chains;
   const { client, tables } = config;
   const versionColumns = Table.getColumns(tables.root.version);
-  const recordsProposedBy = R.has(versionColumns, "proposedBy");
-  const recordsChangeNote = R.has(versionColumns, "changeNote");
-  const recordsMinor = R.has(versionColumns, "minor");
+  const recordsProposedBy = Record.has(versionColumns, "proposedBy");
+  const recordsChangeNote = Record.has(versionColumns, "changeNote");
+  const recordsMinor = Record.has(versionColumns, "minor");
 
   const purge = (leaf: string) =>
     Effect.fn(`${leaf}.purge`)(purgeNode({ level: leaf, tables, client }));
@@ -136,7 +136,7 @@ export const makeVersionChains = <S, I>(config: {
   // its erased form: the same runtime operations, over the same keys
   // (`ErasedLeafChain`); only the per-leaf precision is dropped.
   const erased = chains as unknown as Readonly<Record<string, ErasedLeafChain<I>>>;
-  const ports = R.map(erased, (chain, leaf) =>
+  const ports = Record.map(erased, (chain, leaf) =>
     fromLeafChain(
       { ...chain, metadata: versionMetadataReader({ type: leaf, level: leaf, tables, client }) },
       {

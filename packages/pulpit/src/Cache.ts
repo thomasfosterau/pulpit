@@ -366,6 +366,7 @@ export const makeResourceCache = <Resource, E, R>(
       yield* evictIt;
       return Option.none<Resource>();
     }
+
     return resource;
   });
 

@@ -50,11 +50,11 @@
  * @since 0.2.0
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type { EdgeRow, EdgeStore, EdgeWriteGate, EdgeWriteRequest, EndpointView } from "./Edges.ts";
 import { anyOf, MAX_SET_VALUES } from "./Filter.ts";
@@ -115,7 +115,9 @@ const nodeAt = (
   type: string,
 ): Effect.Effect<string, NodeNotFound> => {
   const id = request.edge[column];
-  return P.isString(id) ? Effect.succeed(id) : Effect.fail(new NodeNotFound({ type, id: "" }));
+  return Predicate.isString(id)
+    ? Effect.succeed(id)
+    : Effect.fail(new NodeNotFound({ type, id: "" }));
 };
 
 // ── Reshares ──────────────────────────────────────────────────────────
@@ -198,7 +200,7 @@ export const defineReshares = <Sharer, Target, E, R>(
 
   /** Each readable sharer's stored target id (a store read under no viewer filter). */
   const storedTargets = (sharerIds: ReadonlyArray<string>) =>
-    Arr.isReadonlyArrayEmpty(sharerIds)
+    Array.isReadonlyArrayEmpty(sharerIds)
       ? Effect.succeed(HashMap.empty<string, Option.Option<string>>())
       : Effect.map(
           edges.list({
@@ -208,24 +210,30 @@ export const defineReshares = <Sharer, Target, E, R>(
           }),
           (page) =>
             HashMap.fromIterable(
-              Arr.flatMap(page.rows, (row) => {
+              Array.flatMap(page.rows, (row) => {
                 const sharerId = row[sharerColumn];
-                return P.isString(sharerId)
-                  ? [[sharerId, Option.liftPredicate(row[targetColumn], P.isString)] as const]
+                return Predicate.isString(sharerId)
+                  ? [
+                      [
+                        sharerId,
+                        Option.liftPredicate(row[targetColumn], Predicate.isString),
+                      ] as const,
+                    ]
                   : [];
               }),
             ),
         );
 
   const targetsOf = Effect.fn(`${type}.targetsOf`)(function* (ids: ReadonlyArray<string>) {
-    const unique = Arr.dedupe(ids);
+    const unique = Array.dedupe(ids);
     if (unique.length > MAX_SET_VALUES) return HashMap.empty<string, ReshareTarget<Target>>();
     const readable = yield* sharer.getMany(unique);
-    const stored = yield* storedTargets(Arr.filter(unique, (id) => HashMap.has(readable, id)));
-    const targetIds = Arr.dedupe(Arr.getSomes(Arr.fromIterable(HashMap.values(stored))));
-    const targets = Arr.isReadonlyArrayEmpty(targetIds)
+    const stored = yield* storedTargets(Array.filter(unique, (id) => HashMap.has(readable, id)));
+    const targetIds = Array.dedupe(Array.getSomes(Array.fromIterable(HashMap.values(stored))));
+    const targets = Array.isReadonlyArrayEmpty(targetIds)
       ? HashMap.empty<string, Target>()
       : yield* target.getMany(targetIds);
+
     return HashMap.map(stored, (targetId): ReshareTarget<Target> =>
       Option.match(
         Option.flatMap(targetId, (id) => HashMap.get(targets, id)),
@@ -239,6 +247,7 @@ export const defineReshares = <Sharer, Target, E, R>(
 
   const targetOf = Effect.fn(`${type}.targetOf`)(function* (id: string) {
     yield* sharer.get(id);
+
     return HashMap.get(yield* targetsOf([id]), id);
   });
 
@@ -304,13 +313,14 @@ export const acceptedAnswerGate = <Question, E, R>(
       const question = yield* nodeAt(request, questionColumn, questionType);
       const account = yield* questions.authorize(question);
       const answer = request.edge[answerColumn];
-      const row = P.isString(answer) ? yield* answers.get(answer) : Option.none();
+      const row = Predicate.isString(answer) ? yield* answers.get(answer) : Option.none();
       if (!Option.exists(row, (node) => node[parentColumn] === question)) {
         return yield* new AnswerNotOfQuestion({
           question,
-          answer: P.isString(answer) ? answer : "",
+          answer: Predicate.isString(answer) ? answer : "",
         });
       }
+
       return account;
     });
 };

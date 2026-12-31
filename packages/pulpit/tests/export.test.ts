@@ -13,7 +13,7 @@
  */
 
 // @effect-diagnostics experimentalApiUsage:off -- the archive is read back with the decoder of the zip module that wrote it.
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Zip from "effect/encoding/Zip";
@@ -22,7 +22,7 @@ import * as Formatter from "effect/Formatter";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { it } from "@effect/vitest";
@@ -139,6 +139,7 @@ const stageAll = (
       Schema.encodeEffect(CursorText)(next.value),
       Schema.decodeEffect(CursorText),
     );
+
     return nodes + (yield* stageAll(ops, request, Option.some(stored)));
   });
 
@@ -154,13 +155,14 @@ const unzip = (ops: Ops, job: string) =>
       ),
       Stream.runCollect,
     );
-    const paths = Arr.map(files, ([path]) => path);
-    expect(Arr.dedupe(paths)).toEqual(paths);
-    return R.fromEntries(files);
+
+    const paths = Array.map(files, ([path]) => path);
+    expect(Array.dedupe(paths)).toEqual(paths);
+    return Record.fromEntries(files);
   });
 
 const fileText = (files: Readonly<Record<string, Uint8Array>>, path: string) =>
-  Effect.map(Effect.fromOption(R.get(files, path)), text);
+  Effect.map(Effect.fromOption(Record.get(files, path)), text);
 const nodeAt = (files: Readonly<Record<string, Uint8Array>>, path: string) =>
   Effect.flatMap(fileText(files, path), Schema.decodeEffect(ExportedNodeText));
 const manifestOf = (files: Readonly<Record<string, Uint8Array>>) =>
@@ -169,8 +171,8 @@ const manifestOf = (files: Readonly<Record<string, Uint8Array>>) =>
     Schema.decodeEffect(Schema.fromJsonString(Schema.Json)),
   );
 const contentPaths = (files: Readonly<Record<string, Uint8Array>>) =>
-  Arr.sort(
-    Arr.filter(R.keys(files), (path) => path.startsWith("content/")),
+  Array.sort(
+    Array.filter(Record.keys(files), (path) => path.startsWith("content/")),
     Order.String,
   );
 const failureOf = <A, E>(effect: Effect.Effect<A, E>) =>
@@ -183,7 +185,7 @@ const exported = Effect.fnUntraced(function* (ops: Ops, request: Omit<StageReque
   yield* stageAll(ops, request);
   const files = yield* unzip(ops, request.job);
   return yield* Effect.forEach(
-    Arr.filter(contentPaths(files), (path) => path.endsWith(".json")),
+    Array.filter(contentPaths(files), (path) => path.endsWith(".json")),
     (path) => nodeAt(files, path),
     { concurrency: 1 },
   );
@@ -306,12 +308,14 @@ describe("a full export", () => {
         [first]: { text: "first" },
         [second]: { text: "second" },
       });
-      expect(Arr.map(node.history, ({ version, state }) => [version, state["body"]])).toEqual([
+      expect(Array.map(node.history, ({ version, state }) => [version, state["body"]])).toEqual([
         [0n, first],
         [1n, second],
       ]);
       expect(yield* fileText(files, "content/works/a.md")).toContain('---\n\n{"text":"second"}\n');
-      expect(Arr.some(R.values(files), (bytes) => text(bytes).includes("s3cret"))).toBe(false);
+      expect(Array.some(Record.values(files), (bytes) => text(bytes).includes("s3cret"))).toBe(
+        false,
+      );
     }),
   );
 
@@ -330,7 +334,7 @@ describe("a full export", () => {
       yield* stageAll(ops, { job: "j" });
       const files = yield* unzip(ops, "j");
       expect(yield* fileText(files, `media/${hash}.png`)).toBe("pixels");
-      expect(R.has(files, `media/${lost}`)).toBe(false);
+      expect(Record.has(files, `media/${lost}`)).toBe(false);
       expect((yield* nodeAt(files, "content/media/a.json")).files).toEqual({
         [hash]: `media/${hash}.png`,
       });
@@ -357,6 +361,7 @@ describe("who gets what", () => {
     yield* post("theirs-public", contributor.id, "public");
     yield* post("gone", member.id, "public");
     yield* posts.chain.delete("gone", none);
+
     const { as, viewer } = switchable(admin);
     return { as, posts, ...siteOf(viewer, [exportFamily({ leaf: posts })]) };
   });
@@ -365,9 +370,9 @@ describe("who gets what", () => {
     Effect.gen(function* () {
       const { ops } = yield* world();
       const live = yield* exported(ops, { job: "live" });
-      expect(Arr.map(live, ({ id }) => id)).toEqual(["mine", "theirs-private", "theirs-public"]);
+      expect(Array.map(live, ({ id }) => id)).toEqual(["mine", "theirs-private", "theirs-public"]);
       const all = yield* exported(ops, { job: "all", deleted: true });
-      expect(Arr.map(all, ({ id, action }) => [id, action])).toContainEqual(["gone", "delete"]);
+      expect(Array.map(all, ({ id, action }) => [id, action])).toContainEqual(["gone", "delete"]);
     }),
   );
 
@@ -376,7 +381,7 @@ describe("who gets what", () => {
       const { as, ops } = yield* world();
       as(Option.some(member));
       const nodes = yield* exported(ops, { job: "j", deleted: true, history: true });
-      expect(Arr.map(nodes, ({ id, history }) => [id, history.length])).toEqual([
+      expect(Array.map(nodes, ({ id, history }) => [id, history.length])).toEqual([
         ["mine", 1],
         ["theirs-public", 0],
       ]);
@@ -389,7 +394,7 @@ describe("who gets what", () => {
       const { ops } = siteOf(Effect.succeedSome(member), [
         exportFamily({ leaf: posts, where: (account) => eq("ownerId", account.id) }),
       ]);
-      expect(Arr.map(yield* exported(ops, { job: "j" }), ({ id }) => id)).toEqual(["mine"]);
+      expect(Array.map(yield* exported(ops, { job: "j" }), ({ id }) => id)).toEqual(["mine"]);
     }),
   );
 
@@ -420,6 +425,7 @@ describe("a job", () => {
     const works = leafOf("works", ["title"]);
     yield* seed(works, "a", { title: "A" });
     yield* seed(works, "c", { title: "C" });
+
     return { works, ...siteOf(Effect.succeedSome(admin), [exportFamily({ leaf: works })]) };
   });
 

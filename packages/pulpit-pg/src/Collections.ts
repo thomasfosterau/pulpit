@@ -19,7 +19,7 @@ import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import * as Column from "@thomasfosterau/effect-orm-pg/Column";
 import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
 import type { CollectionEntry, CollectionStore } from "@thomasfosterau/pulpit/Collections";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { ClientKey, StoreError } from "./internal/client.ts";
@@ -66,7 +66,9 @@ export const makeCollectionTable = (options: {
       position: Column.integer(),
       data: Column.jsonb(Schema.JsonObject).nullable(),
     },
-    (t) => [Constraint.primaryKey({ name: `${name}_pkey`, columns: [t.parentId, t.memberId] })],
+    (target) => [
+      Constraint.primaryKey({ name: `${name}_pkey`, columns: [target.parentId, target.memberId] }),
+    ],
   );
   return storeTable(table, Index.make(`${name}_position`, table, [table.parentId, table.position]));
 };
@@ -131,8 +133,8 @@ export const makeCollectionStore = <I>(config: {
           }),
     replace: (parentId, entries) => {
       if (!isNodeId(parentId)) return Effect.void;
-      const kept = Arr.dedupeWith(
-        Arr.filter(entries, (entry) => isNodeId(entry.memberId)),
+      const kept = Array.dedupeWith(
+        Array.filter(entries, (entry) => isNodeId(entry.memberId)),
         (left: CollectionEntry, right: CollectionEntry) => left.memberId === right.memberId,
       );
       return Effect.gen(function* () {
@@ -143,15 +145,15 @@ export const makeCollectionStore = <I>(config: {
             eq(table.parentId, parentId),
             notInArray(
               table.memberId,
-              Arr.map(kept, (entry) => entry.memberId),
+              Array.map(kept, (entry) => entry.memberId),
             ),
           ),
         );
-        if (!Arr.isReadonlyArrayNonEmpty(kept)) return;
+        if (!Array.isReadonlyArrayNonEmpty(kept)) return;
         yield* db
           .insert(table)
           .values(
-            Arr.map(kept, ({ memberId, position, data }) => ({
+            Array.map(kept, ({ memberId, position, data }) => ({
               parentId,
               memberId,
               position,

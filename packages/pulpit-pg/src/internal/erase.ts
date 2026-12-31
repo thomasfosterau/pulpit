@@ -6,9 +6,9 @@
 
 import { and, asc, inArray, not, sql, type AnyExpr } from "@thomasfosterau/effect-orm/Expr";
 import type * as Table from "@thomasfosterau/effect-orm/Table";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { loose, type StoreClient } from "./client.ts";
 
@@ -27,7 +27,7 @@ export const eraseBatch = (
   db: StoreClient,
   batch: {
     readonly table: Table.AnyTable;
-    readonly key: Arr.NonEmptyReadonlyArray<AnyExpr>;
+    readonly key: Array.NonEmptyReadonlyArray<AnyExpr>;
     readonly where: AnyExpr;
     readonly limit: number;
   },
@@ -38,15 +38,18 @@ export const eraseBatch = (
         const { table, where, key } = batch;
         const columns = sql.join(key, ", ");
         const chosen = loose(db)
-          .select(R.fromEntries(Arr.map(key, (column, i) => [`k${i}`, column] as const)))
+          .select(
+            Record.fromEntries(Array.map(key, (column, index) => [`k${index}`, column] as const)),
+          )
           .from(table)
           .where(where)
-          .orderBy(...Arr.map(key, (column) => asc(column)))
+          .orderBy(...Array.map(key, (column) => asc(column)))
           .limit(Math.trunc(batch.limit));
         const gone = yield* db
           .deleteFrom(table)
           .where(sql`(${columns}) IN ${chosen}`.as(Schema.Boolean))
           .returning({ one: sql`1`.as(Schema.Int) });
+
         return gone.length;
       });
 
@@ -82,8 +85,8 @@ export const eraseOrRewrite = (
           .orderBy(asc(id))
           .limit(Math.trunc(batch.limit))
           .for("update");
-        const ids = Arr.map(picked, (row) => row.id);
-        if (!Arr.isReadonlyArrayNonEmpty(ids)) return 0;
+        const ids = Array.map(picked, (row) => row.id);
+        if (!Array.isReadonlyArrayNonEmpty(ids)) return 0;
         const deleted = yield* db
           .deleteFrom(table)
           .where(and(inArray(id, ids), doomed))
@@ -93,5 +96,6 @@ export const eraseOrRewrite = (
           .set(batch.rewrite)
           .where(and(inArray(id, ids), not(doomed)))
           .returning({ one: sql`1`.as(Schema.Int) });
+
         return deleted.length + updated.length;
       });

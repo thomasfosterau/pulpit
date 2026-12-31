@@ -7,7 +7,7 @@
 
 import type { ColumnRef } from "@thomasfosterau/effect-orm/Column";
 import * as Table from "@thomasfosterau/effect-orm/Table";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type { StoreClient } from "./client.ts";
 
 /**
@@ -19,8 +19,8 @@ export const rawOf = (db: StoreClient) => ({
   table: (table: Table.AnyTable) => db.sql(Table.qualifiedName(table)),
   column: (column: ColumnRef<unknown>) =>
     db.sql(
-      Arr.join(
-        Arr.filter([column.namespace, column.table, column.name], (part) => part !== undefined),
+      Array.join(
+        Array.filter([column.namespace, column.table, column.name], (part) => part !== undefined),
         ".",
       ),
     ),

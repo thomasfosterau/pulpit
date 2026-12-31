@@ -22,14 +22,14 @@ import type { LeafRow } from "@thomasfosterau/pulpit/Subtype";
 import { makeInMemoryMediaReferences } from "@thomasfosterau/pulpit/testing";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { expect } from "vite-plus/test";
 import type { ImageEdits } from "../src/Edits.ts";
 import { imageRenditions, imageSize } from "../src/Renditions.ts";
 import { blank, imageLeaf, photo, turnedAvif } from "./fixtures/images.ts";
 
 const fileOf = ({ contentHash, bytesPending }: LeafRow) =>
-  P.isString(contentHash)
+  Predicate.isString(contentHash)
     ? Option.some({ contentHash, bytesPending: bytesPending !== false })
     : Option.none();
 
@@ -63,6 +63,7 @@ const setup = (policy: RenditionPolicy) =>
         filename: "photo.jpg",
       },
     });
+
     references.add(contentHash, { type: "images", id });
     return { renditions, blobs, contentHash, image: { type: "images", id } };
   });
