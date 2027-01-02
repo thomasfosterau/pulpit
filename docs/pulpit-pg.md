@@ -31,6 +31,7 @@ Each module's state, and what comes next:
 - **Landed:** the `WriteCountStore` ([`./Budgets`](#budgets)), with its advisory lock checked by `limit + 1` concurrent spends on a PostgreSQL server.
 - **Landed:** the `WorkingCopyStore` ([`./WorkingCopy`](#workingcopy)), checked against the kernel's in-memory store on PostgreSQL.
 - **Landed:** the `OutboxStore`, `InboxStore` and `PreferenceStore` ([`./Notifications`](#notifications)), checked against the kernel's in-memory fakes on PostgreSQL.
+- **Landed:** every store in one layer ([`./Stores`](#stores)), its suite run over the stores by hand and through the layer on PostgreSQL.
 - **Tests:** each store's database suite (`tests/database/`) runs on PGlite, PostgreSQL compiled to WebAssembly, under `test:unit`, and on a PostgreSQL server under `test:integration`; the cases that hold two connections at once run on the server only.
 - **Next:** dropping the local guards once effect-orm ships them.
 
@@ -71,6 +72,8 @@ const posts = defineSubtype({
 ```
 
 An ungated leaf takes `makeLeafStores({ tree, tables, views, owners, client })[leaf]` as its `leaves` instead, and a localised one also passes `keyed` (see [`./Publication`](#publication)).
+
+The stores can also come as one Effect layer, with the tree and tables named in one place: see [`./Stores`](#stores).
 
 ## `./VersionChain`
 
@@ -576,6 +579,33 @@ The kernel's `AreaRoleStore` ([seams.md → `AreaRoleStore`](seams.md#arearolest
 - **`makeAreaRoleStore({ table, client })`** binds the store, every call in the caller's transaction. It exposes the `relations` its `areasOf` sets name: give them to each store that filters by one.
 
 The database suite runs the same calls through this store and the kernel's `makeInMemoryAreaRoleStore`, and checks that one of several simultaneous writes over the same role wins.
+
+## `./Stores`
+
+Every store of this package as one layer, for the kernel's store services ([seams.md → `./Stores`](seams.md#stores)). Declare each family over the ready-made stores, and name the tables once:
+
+```ts
+const backend = makeStores({
+  tree,
+  tables,
+  views,
+  owners: owners.table,
+  client: Db,
+  published: "live",
+  site: { social: relationships.table, tags: tags.tables },
+  paths: { site: paths.table },
+});
+const program = posts.create(input).pipe(Effect.provide(backend.layer)); // needs only `Db`
+```
+
+- **The leaves come from the tree.** Each leaf gets its chain and its current-version view under its own name. With `published`, each leaf that pointer's views resolve is read publish-gated, and also gets its live view and publication log.
+- **`site` holds the tables with one store each** (`SiteTables`). `paths`, `edges`, `collections`, `documents` and `notifications` hold the rest. The layer provides exactly what it is given a table for, so an operation that needs another store doesn't compile where the layer is provided. A `purge` lists the columns that reference a document or a blob, as `makePurgeStore` takes them.
+- **The sets a list's filter reads are registered for you.** The follows, memberships, area roles and tags are there under the kernel's names for them (`Stores.relations`) and under their stores' own names, and so are each edge family's. Add the application's own, and the `relation` of each `targetModerators`, in `relations`.
+- **By hand beside the layer.** `chains`, `leaves` and `publications` are the same stores by leaf, and `relations` is what a search branch or another store's filter takes.
+- **A leaf declared as an effect-domain type** has its own chain and refusals. Provide its services over this layer: `Stores.chain(type, { refuses }).layer(chain)` and `Stores.leaves(type, columns).layer(backend.leaves[level])`.
+- **Transactions are the caller's**, as for each store by hand: the layer holds the client, and a call made inside `db.transaction` runs on that transaction.
+
+The database suite runs the same cases over the stores by hand and through the layer.
 
 ## `./Erasure`
 

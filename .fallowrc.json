@@ -82,6 +82,7 @@
     "packages/pulpit-pg/src/ShareLinks.ts",
     "packages/pulpit-pg/src/Reports.ts",
     "packages/pulpit-pg/src/Social.ts",
+    "packages/pulpit-pg/src/Stores.ts",
     "packages/pulpit-pg/tests/**/*.test.ts",
     "packages/pulpit-pg/tests/**/*.types.ts",
     "packages/pulpit-pg/tests/integration/global-setup.ts",

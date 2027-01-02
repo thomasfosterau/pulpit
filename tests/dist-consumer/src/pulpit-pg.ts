@@ -12,6 +12,7 @@ import type { AnyExpr, AnySubquery, OrderTerm, Predicate } from "@thomasfosterau
 import { Column, PgSchema } from "@thomasfosterau/effect-orm-pg";
 import { VersionTree } from "@thomasfosterau/effect-orm-domain";
 import type { ChainError as PgChainError } from "@thomasfosterau/effect-orm-domain/VersionChain";
+import type * as Layer from "effect/Layer";
 import * as PulpitPg from "@thomasfosterau/pulpit-pg";
 import {
   makeVersionChains,
@@ -75,6 +76,8 @@ import {
   makeSocialStore,
   type RelationshipTable,
 } from "@thomasfosterau/pulpit-pg/Social";
+import { makeStores } from "@thomasfosterau/pulpit-pg/Stores";
+import type * as Stores from "@thomasfosterau/pulpit/Stores";
 import type { AccountErasureStore } from "@thomasfosterau/pulpit/Erasure";
 import type { PurgeStore } from "@thomasfosterau/pulpit/Purge";
 import {
@@ -193,6 +196,7 @@ export type _Root = Assert<
     | "ImageEmbeddings"
     | "ExternalIds"
     | "Social"
+    | "Stores"
     | "Erasure"
     | "Collections"
     | "Reactions"
@@ -588,6 +592,17 @@ export type _RelationshipTable = Assert<Equals<typeof relationshipTable, Relatio
 export type _SocialStore = Assert<
   Equals<typeof socialStore, SocialStore<StoreError, Db> & { readonly relations: FilterRelations }>
 >;
+
+/** The one layer provides a service for each leaf and each table it is given, and needs the client. */
+const backend = makeStores({
+  tree,
+  tables,
+  views: treeViews,
+  owners,
+  client: Db,
+  site: { social: relationshipTable },
+});
+export const socialLayer: Layer.Layer<Stores.Store<"Social">, never, Db> = backend.layer;
 
 // ── ./memberships ────────────────────────────────────────────────────────
 
