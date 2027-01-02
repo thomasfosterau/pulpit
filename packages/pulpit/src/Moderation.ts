@@ -65,7 +65,7 @@ import type { AreaModeratedLeaf, AreaModerators } from "./Access.ts";
 import type { BoundBudget } from "./Budgets.ts";
 import { always, and, eq, never, or, type ListFilter, type Page } from "./Filter.ts";
 import { changesAny, isTransition } from "./internal/moderation-rules.ts";
-import { nowDate, plainRowQuery, signedIn as signedInAs } from "./internal/plain-rows.ts";
+import { nowDate, plainRowQuery, writing } from "./internal/plain-rows.ts";
 import { ModerationState } from "./Publication.ts";
 import { WriteRejected, type BeforeWriteEvent, type BeforeWriteHook } from "./Hooks.ts";
 import type { SubtypeOps } from "./Subtype.ts";
@@ -429,12 +429,10 @@ export const defineModeration = <Resource, E, R>(definition: {
     decision: ModerationState,
     precondition: Precondition = {},
   ) {
-    const viewer = yield* knownViewerOf(definition.viewer);
-    if (Option.isNone(viewer))
-      return yield* new Unauthorized({ message: "This operation needs a signed-in viewer." });
+    const account = yield* writing(knownViewerOf(definition.viewer));
     if (
-      !definition.policy.canModerate(viewer.value) &&
-      !(yield* moderatesRow(Option.fromUndefinedOr(definition.area), viewer, id))
+      !definition.policy.canModerate(account) &&
+      !(yield* moderatesRow(Option.fromUndefinedOr(definition.area), Option.some(account), id))
     ) {
       return yield* new Forbidden({ message: "Only a moderator may do this." });
     }
@@ -755,7 +753,11 @@ export interface ReportOps<E, R> {
     readonly targetId: string;
     readonly reason: string;
     readonly details: Option.Option<string>;
-  }) => Effect.Effect<{ readonly id: string }, Unauthorized | NodeNotFound | WriteRejected | E, R>;
+  }) => Effect.Effect<
+    { readonly id: string },
+    Unauthorized | Forbidden | NodeNotFound | WriteRejected | E,
+    R
+  >;
   /** One report, for its reporter, the moderate rung or its area's moderators; `ReportNotFound` otherwise. */
   readonly get: (id: string) => Effect.Effect<ReportRow, ReportNotFound | E, R>;
   /**
@@ -845,14 +847,14 @@ export const defineReports = <Resource, E, R>(definition: {
   const { target, reports, policy, areaModerators } = definition;
   const type = target.type;
 
-  const signedIn = signedInAs(knownViewerOf(definition.viewer));
+  const writer = writing(knownViewerOf(definition.viewer));
 
   const file = Effect.fn(`${type}.reports.file`)(function* (input: {
     readonly targetId: string;
     readonly reason: string;
     readonly details: Option.Option<string>;
   }) {
-    const account = yield* signedIn;
+    const account = yield* writer;
     // A target the reporter can't read is missing to them (SEC-AUTH-ENUM-001).
     yield* target.get(input.targetId);
     if (definition.budget !== undefined) {
@@ -927,7 +929,7 @@ export const defineReports = <Resource, E, R>(definition: {
     outcome: Exclude<ReportStatus, "open">,
     note: Option.Option<string>,
   ) {
-    const account = yield* signedIn;
+    const account = yield* writer;
     if (!policy.canModerate(account)) {
       const asked = areaModerators === undefined ? Option.none() : yield* reports.get(id);
       if (Option.isNone(asked) || !(yield* inTheirArea(Option.some(account), asked.value))) {

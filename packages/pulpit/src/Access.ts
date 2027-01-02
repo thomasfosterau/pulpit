@@ -43,7 +43,7 @@ import {
 } from "./Viewer.ts";
 import { knownViewer, readScopeDelegated } from "./internal/delegated-access.ts";
 import { canViewOwnedRow, declaresColumns } from "./internal/owned-columns.ts";
-import { accountOf } from "./internal/plain-rows.ts";
+import { writingAccountOf } from "./internal/plain-rows.ts";
 import { groupArm, referenceListFilter } from "./internal/reference-columns.ts";
 
 /**
@@ -371,13 +371,14 @@ const atRung = (
   admits: (account: ViewerAccount) => boolean,
 ): Effect.Effect<ViewerAccount, Unauthorized | Forbidden> =>
   Effect.filterOrFail(
-    accountOf(viewer),
+    writingAccountOf(viewer),
     admits,
     () => new Forbidden({ message: "The viewer's role is below the rung this write needs." }),
   );
 
 /**
  * The gate for a CREATE: reference data → the corpus-write rung; owned → any signed-in account.
+ * A suspended account gets `Forbidden` from both (`SUSPEND-001`).
  *
  * @since 0.1.0
  */
@@ -386,7 +387,7 @@ export const requireCreator = (
   viewer: Viewer,
   policy: AccessPolicy,
 ): Effect.Effect<ViewerAccount, Unauthorized | Forbidden> =>
-  access.kind === "reference" ? atRung(viewer, policy.canWriteCorpus) : accountOf(viewer);
+  access.kind === "reference" ? atRung(viewer, policy.canWriteCorpus) : writingAccountOf(viewer);
 
 /**
  * The gate for a write to an EXISTING row: reference data → the corpus-write
@@ -411,6 +412,9 @@ export const requireCreator = (
  * ({@link AreaModerators}). It is asked only of a signed-in caller the gate
  * would otherwise refuse, and never on a reference leaf.
  *
+ * A suspended account gets `Forbidden` for every id, its own rows included
+ * (`SUSPEND-001`).
+ *
  * @since 0.1.0
  */
 export const requireWriter = <E, R>(
@@ -424,7 +428,7 @@ export const requireWriter = <E, R>(
   access.kind === "reference"
     ? atRung(viewer, policy.canWriteCorpus)
     : Effect.gen(function* () {
-        const account = yield* accountOf(viewer);
+        const account = yield* writingAccountOf(viewer);
         const owner = yield* ownerOf;
         if (Option.isNone(owner)) return yield* new NodeNotFound(row);
         if (account.id === owner.value || policy.canModerate(account)) return account;

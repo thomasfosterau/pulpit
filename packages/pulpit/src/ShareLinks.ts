@@ -46,7 +46,7 @@ import { pageWindow, type Page } from "./Filter.ts";
 import { membersPage, orderOf } from "./internal/collection-read.ts";
 import { knownViewerOf } from "./internal/delegated-access.ts";
 import { mintNodeId, mintToken } from "./internal/node-id.ts";
-import { dateAt, signedIn as signedInAs } from "./internal/plain-rows.ts";
+import { dateAt, signedIn as signedInAs, writing } from "./internal/plain-rows.ts";
 import type { LeafRow, LeafStore, SubtypeOps } from "./Subtype.ts";
 import { NodeNotFound } from "./VersionChain.ts";
 import { Forbidden, Unauthorized, type Viewer, type ViewerAccount } from "./Viewer.ts";
@@ -263,7 +263,9 @@ export interface ShareLinkOps<Kinds extends Record<string, unknown>, E, R> {
    * Turn a link off for good: its sharer may, and so may anyone who passes
    * the node's write gate. To anyone else it is {@link ShareLinkNotFound}.
    */
-  readonly revoke: (id: string) => Effect.Effect<void, ShareLinkNotFound | Unauthorized | E, R>;
+  readonly revoke: (
+    id: string,
+  ) => Effect.Effect<void, ShareLinkNotFound | Unauthorized | Forbidden | E, R>;
   /** The node a token opens, what the link shows of it, and until when. */
   readonly open: (
     token: string,
@@ -395,6 +397,7 @@ export const defineShareLinks = <Kinds extends Record<string, unknown>, E, R>(
   const { leaves, links, account, actAs } = definition;
   const viewer = knownViewerOf(definition.viewer);
   const signedIn = signedInAs(viewer);
+  const writer = writing(viewer);
   const isKind = (type: string): type is Kind => Record.has(leaves, type);
   const notFound = Effect.fail(new ShareLinkNotFound());
 
@@ -444,12 +447,12 @@ export const defineShareLinks = <Kinds extends Record<string, unknown>, E, R>(
   });
 
   /** The write gate sharing needs, for a node the viewer can read. */
-  const shareable = Effect.fnUntraced(function* (kind: Kind, nodeId: string) {
-    const actor = yield* signedIn;
+  const shareable = Effect.fnUntraced(function* (kind: Kind, nodeId: string, reading = false) {
+    const actor = yield* reading ? signedIn : writer;
     // Read first, so a hidden node is missing rather than forbidden (SEC-AUTH-ENUM-001).
     const readable = yield* readAs(actor, kind, [nodeId], "metadata");
     if (!HashMap.has(readable, nodeId)) return yield* new NodeNotFound({ type: kind, id: nodeId });
-    yield* leaves[kind].ops.authorize(nodeId);
+    yield* leaves[kind].ops.authorize(nodeId, { reading });
 
     return actor;
   });
@@ -495,7 +498,7 @@ export const defineShareLinks = <Kinds extends Record<string, unknown>, E, R>(
       const { id } = yield* signedIn;
       return yield* links.list({ by: { sharerId: id }, ...window });
     }
-    yield* shareable(target.type, target.id);
+    yield* shareable(target.type, target.id, true);
     return yield* links.list({
       by: { targetType: target.type, targetId: target.id },
       ...window,
@@ -506,7 +509,7 @@ export const defineShareLinks = <Kinds extends Record<string, unknown>, E, R>(
     id: string,
     expiresAt: Option.Option<Date>,
   ) {
-    const actor = yield* signedIn;
+    const actor = yield* writer;
     const link = Option.filter(yield* links.byId(id), ({ sharerId }) => sharerId === actor.id);
     if (Option.isNone(link)) return yield* notFound;
     const { targetType, targetId } = link.value;
@@ -526,7 +529,7 @@ export const defineShareLinks = <Kinds extends Record<string, unknown>, E, R>(
     );
 
   const revoke = Effect.fn("shareLinks.revoke")(function* (id: string) {
-    const actor = yield* signedIn;
+    const actor = yield* writer;
     const link = yield* links.byId(id);
     if (Option.isNone(link)) return yield* notFound;
     const { sharerId, targetType, targetId } = link.value;

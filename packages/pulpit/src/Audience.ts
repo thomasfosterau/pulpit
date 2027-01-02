@@ -50,7 +50,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { pageWindow, type MemberSet, type Page } from "./Filter.ts";
-import { nowDate, signedIn as signedInAs } from "./internal/plain-rows.ts";
+import { nowDate, signedIn as signedInAs, writing } from "./internal/plain-rows.ts";
 import { Forbidden, type Unauthorized, type Viewer, type ViewerAccount } from "./Viewer.ts";
 import { knownViewerOf } from "./internal/delegated-access.ts";
 
@@ -410,7 +410,7 @@ export interface AudienceOps<E, R> {
     groupId: string,
   ) => Effect.Effect<
     void,
-    Unauthorized | GroupNotFound | MemberNotFound | GroupOwnerMembership | E,
+    Unauthorized | Forbidden | GroupNotFound | MemberNotFound | GroupOwnerMembership | E,
     R
   >;
   /**
@@ -442,11 +442,11 @@ export interface AudienceOps<E, R> {
    */
   readonly accept: (
     groupId: string,
-  ) => Effect.Effect<void, Unauthorized | GroupNotFound | InvitationNotFound | E, R>;
+  ) => Effect.Effect<void, Unauthorized | Forbidden | GroupNotFound | InvitationNotFound | E, R>;
   /** Decline the viewer's own invitation. Fails {@link InvitationNotFound} without one. */
   readonly decline: (
     groupId: string,
-  ) => Effect.Effect<void, Unauthorized | GroupNotFound | InvitationNotFound | E, R>;
+  ) => Effect.Effect<void, Unauthorized | Forbidden | GroupNotFound | InvitationNotFound | E, R>;
   /** Withdraw `accountId`'s pending invitation. Fails {@link InvitationNotFound} without one. */
   readonly revoke: (
     groupId: string,
@@ -507,6 +507,7 @@ const notOwner = (groupId: string, owner: string, accountId: string) =>
 export const defineAudience = <E, R>(definition: AudienceDefinition<E, R>): AudienceOps<E, R> => {
   const { store, groups } = definition;
   const signedIn = signedInAs(knownViewerOf(definition.viewer));
+  const writer = writing(knownViewerOf(definition.viewer));
 
   /** The group's owner, or {@link GroupNotFound}. */
   const ownerOf = (groupId: string) =>
@@ -516,7 +517,7 @@ export const defineAudience = <E, R>(definition: AudienceDefinition<E, R>): Audi
 
   /** The signed-in viewer, if they own the group or are one of its admins; else `Forbidden`. */
   const manager = Effect.fnUntraced(function* (groupId: string) {
-    const account = yield* signedIn;
+    const account = yield* writer;
     const owner = yield* ownerOf(groupId);
     if (account.id === owner) return { account, owner };
     const role = yield* store.roleOf(groupId, account.id);
@@ -560,7 +561,7 @@ export const defineAudience = <E, R>(definition: AudienceDefinition<E, R>): Audi
   });
 
   const leave = Effect.fn("audience.leave")(function* (groupId: string) {
-    const account: ViewerAccount = yield* signedIn;
+    const account: ViewerAccount = yield* writer;
     const owner = yield* ownerOf(groupId);
     yield* notOwner(groupId, owner, account.id);
     yield* Effect.filterOrFail(
@@ -583,7 +584,7 @@ export const defineAudience = <E, R>(definition: AudienceDefinition<E, R>): Audi
   });
 
   const removeGroup = Effect.fn("audience.removeGroup")(function* (groupId: string) {
-    const account = yield* signedIn;
+    const account = yield* writer;
     const owner = yield* ownerOf(groupId);
     if (account.id !== owner) {
       return yield* new Forbidden({ message: "Only the group's owner may remove it." });
@@ -609,7 +610,7 @@ export const defineAudience = <E, R>(definition: AudienceDefinition<E, R>): Audi
   });
 
   /** The signed-in invitee and an existing group, or the operation's failure. */
-  const invitee = (groupId: string) => Effect.tap(signedIn, () => ownerOf(groupId));
+  const invitee = (groupId: string) => Effect.tap(writer, () => ownerOf(groupId));
 
   const accept = Effect.fn("audience.accept")(function* (groupId: string) {
     const account = yield* invitee(groupId);

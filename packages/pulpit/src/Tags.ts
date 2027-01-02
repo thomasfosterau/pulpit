@@ -38,7 +38,7 @@ import type * as HashSet from "effect/HashSet";
 import { always, MAX_SET_VALUES, pageWindow, type ListFilter, type Page } from "./Filter.ts";
 import { knownViewerOf } from "./internal/delegated-access.ts";
 import { byCodePoint } from "./internal/list-order.ts";
-import { signedIn as signedInAs } from "./internal/plain-rows.ts";
+import { signedIn as signedInAs, writing } from "./internal/plain-rows.ts";
 import { searchHeadFor, searchScopeFilter } from "./Search.ts";
 import type { SubtypeOps } from "./Subtype.ts";
 import type { NodeNotFound } from "./VersionChain.ts";
@@ -430,7 +430,7 @@ export const defineTags = <Kind extends string, E, R>(
   const bound: ReadonlyArray<TaggedLeaf<E, R>> = Record.values(leaves);
 
   const curator = Effect.filterOrFail(
-    signedIn,
+    writing(viewer),
     policy.canWriteCorpus,
     () => new Forbidden({ message: "The viewer's role may not curate tags." }),
   );

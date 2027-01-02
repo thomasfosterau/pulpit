@@ -45,9 +45,9 @@ import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { MAX_SET_VALUES, pageWindow } from "./Filter.ts";
-import { nowDate, signedIn as signedInAs } from "./internal/plain-rows.ts";
+import { nowDate, signedIn as signedInAs, writing } from "./internal/plain-rows.ts";
 import type { SubtypeOps } from "./Subtype.ts";
-import type { Unauthorized, Viewer } from "./Viewer.ts";
+import type { Forbidden, Unauthorized, Viewer } from "./Viewer.ts";
 import type { NodeNotFound } from "./VersionChain.ts";
 import { knownViewerOf } from "./internal/delegated-access.ts";
 
@@ -218,7 +218,7 @@ export interface ReactionOps<E, R> {
     kind: string,
   ) => Effect.Effect<
     { readonly replaced: Option.Option<string> },
-    Unauthorized | InvalidReactionKind | NodeNotFound | E,
+    Unauthorized | Forbidden | InvalidReactionKind | NodeNotFound | E,
     R
   >;
   /**
@@ -228,7 +228,7 @@ export interface ReactionOps<E, R> {
    */
   readonly unreact: (
     nodeId: string,
-  ) => Effect.Effect<{ readonly removed: boolean }, Unauthorized | NodeNotFound | E, R>;
+  ) => Effect.Effect<{ readonly removed: boolean }, Unauthorized | Forbidden | NodeNotFound | E, R>;
   /**
    * The tally of every node of `nodeIds` the viewer can read, in one
    * `getMany` and one grouped store read (`PERF-DB-001`): each readable node
@@ -290,9 +290,10 @@ export const defineReactions = <Resource, E, R>(
   const { type, target, reactions } = definition;
   const kinds = definition.kinds.kinds;
   const signedIn = signedInAs(knownViewerOf(definition.viewer));
+  const writer = writing(knownViewerOf(definition.viewer));
 
   const react = Effect.fn(`${type}.reactions.react`)(function* (nodeId: string, kind: string) {
-    const account = yield* signedIn;
+    const account = yield* writer;
     if (!kinds.includes(kind)) return yield* new InvalidReactionKind({ type, kind });
     // A node the viewer can't read is missing to them (SEC-AUTH-ENUM-001).
     yield* target.get(nodeId);
@@ -307,7 +308,7 @@ export const defineReactions = <Resource, E, R>(
   });
 
   const unreact = Effect.fn(`${type}.reactions.unreact`)(function* (nodeId: string) {
-    const account = yield* signedIn;
+    const account = yield* writer;
     yield* target.get(nodeId);
 
     return { removed: yield* reactions.delete(nodeId, account.id) };

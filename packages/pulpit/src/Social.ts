@@ -51,8 +51,8 @@ import {
   type MemberSet,
   type Page,
 } from "./Filter.ts";
-import { nowDate, signedIn as signedInAs } from "./internal/plain-rows.ts";
-import type { FollowerSeam, Unauthorized, Viewer, ViewerAccount } from "./Viewer.ts";
+import { nowDate, signedIn as signedInAs, writing } from "./internal/plain-rows.ts";
+import type { FollowerSeam, Forbidden, Unauthorized, Viewer, ViewerAccount } from "./Viewer.ts";
 import { knownViewerOf } from "./internal/delegated-access.ts";
 
 // ── Vocabulary ────────────────────────────────────────────────────────
@@ -370,13 +370,13 @@ export interface SocialOps<E, R> {
     accountId: string,
   ) => Effect.Effect<
     FollowResult,
-    Unauthorized | SelfRelationship | AccountNotVisible | InteractionBlocked | E,
+    Unauthorized | Forbidden | SelfRelationship | AccountNotVisible | InteractionBlocked | E,
     R
   >;
   /** Unfollow `accountId`, or cancel the viewer's pending request to it. */
   readonly unfollow: (
     accountId: string,
-  ) => Effect.Effect<{ readonly changed: boolean }, Unauthorized | E, R>;
+  ) => Effect.Effect<{ readonly changed: boolean }, Unauthorized | Forbidden | E, R>;
   /**
    * Approve `accountId`'s pending request to the viewer. Fails
    * {@link FollowRequestNotFound} when no request stands,
@@ -387,13 +387,13 @@ export interface SocialOps<E, R> {
     accountId: string,
   ) => Effect.Effect<
     { readonly changed: boolean },
-    Unauthorized | FollowRequestNotFound | AccountNotVisible | InteractionBlocked | E,
+    Unauthorized | Forbidden | FollowRequestNotFound | AccountNotVisible | InteractionBlocked | E,
     R
   >;
   /** Reject `accountId`'s pending request to the viewer. */
   readonly rejectFollow: (
     accountId: string,
-  ) => Effect.Effect<{ readonly changed: boolean }, Unauthorized | E, R>;
+  ) => Effect.Effect<{ readonly changed: boolean }, Unauthorized | Forbidden | E, R>;
   /** The viewer's incoming pending follow requests, newest first. */
   readonly followRequests: (
     request: SocialPageRequest,
@@ -401,10 +401,14 @@ export interface SocialOps<E, R> {
   /** Mute `accountId` (one-way and private). Fails {@link SelfRelationship} for oneself. */
   readonly mute: (
     accountId: string,
-  ) => Effect.Effect<{ readonly changed: boolean }, Unauthorized | SelfRelationship | E, R>;
+  ) => Effect.Effect<
+    { readonly changed: boolean },
+    Unauthorized | Forbidden | SelfRelationship | E,
+    R
+  >;
   readonly unmute: (
     accountId: string,
-  ) => Effect.Effect<{ readonly changed: boolean }, Unauthorized | E, R>;
+  ) => Effect.Effect<{ readonly changed: boolean }, Unauthorized | Forbidden | E, R>;
   /**
    * Block `accountId`: also removes each account's approved follow and
    * pending request involving the other. Fails {@link SelfRelationship} for
@@ -412,10 +416,14 @@ export interface SocialOps<E, R> {
    */
   readonly block: (
     accountId: string,
-  ) => Effect.Effect<{ readonly changed: boolean }, Unauthorized | SelfRelationship | E, R>;
+  ) => Effect.Effect<
+    { readonly changed: boolean },
+    Unauthorized | Forbidden | SelfRelationship | E,
+    R
+  >;
   readonly unblock: (
     accountId: string,
-  ) => Effect.Effect<{ readonly changed: boolean }, Unauthorized | E, R>;
+  ) => Effect.Effect<{ readonly changed: boolean }, Unauthorized | Forbidden | E, R>;
   /**
    * The accounts following `accountId`, newest first, as the application's
    * account visibility shows them. A subject the viewer can't see answers
@@ -493,6 +501,7 @@ const notSelf = (kind: RelationshipKind, account: ViewerAccount, to: string) =>
 export const defineSocial = <E, R>(definition: SocialDefinition<E, R>): SocialOps<E, R> => {
   const { store } = definition;
   const signedIn = signedInAs(knownViewerOf(definition.viewer));
+  const writer = writing(knownViewerOf(definition.viewer));
 
   const assertVisible = Effect.fnUntraced(function* (account: ViewerAccount, to: string) {
     const { accounts } = definition;
@@ -515,7 +524,7 @@ export const defineSocial = <E, R>(definition: SocialDefinition<E, R>): SocialOp
     );
   const retract = (kind: RelationshipKind, operation: string) =>
     Effect.fn(`social.${operation}`)(function* (to: string) {
-      const account = yield* signedIn;
+      const account = yield* writer;
 
       return { changed: yield* store.remove(kind, account.id, to) };
     });
@@ -536,7 +545,7 @@ export const defineSocial = <E, R>(definition: SocialDefinition<E, R>): SocialOp
   });
 
   const follow = Effect.fn("social.follow")(function* (to: string) {
-    const account = yield* signedIn;
+    const account = yield* writer;
     yield* notSelf("follow", account, to);
     yield* assertVisible(account, to);
     const kind = (yield* requiresApproval(account, to)) ? "follow_request" : "follow";
@@ -560,7 +569,7 @@ export const defineSocial = <E, R>(definition: SocialDefinition<E, R>): SocialOp
   });
 
   const unfollow = Effect.fn("social.unfollow")(function* (to: string) {
-    const account = yield* signedIn;
+    const account = yield* writer;
     const following = yield* store.remove("follow", account.id, to);
     const requested = yield* store.remove("follow_request", account.id, to);
 
@@ -568,7 +577,7 @@ export const defineSocial = <E, R>(definition: SocialDefinition<E, R>): SocialOp
   });
 
   const approveFollow = Effect.fn("social.approveFollow")(function* (from: string) {
-    const account = yield* signedIn;
+    const account = yield* writer;
     yield* assertVisible(account, from);
     const at = yield* nowDate;
     const outcome = yield* store.approveFollow({
@@ -586,19 +595,19 @@ export const defineSocial = <E, R>(definition: SocialDefinition<E, R>): SocialOp
   });
 
   const rejectFollow = Effect.fn("social.rejectFollow")(function* (from: string) {
-    const account = yield* signedIn;
+    const account = yield* writer;
 
     return { changed: yield* store.remove("follow_request", from, account.id) };
   });
 
   const mute = Effect.fn("social.mute")(function* (to: string) {
-    const account = yield* signedIn;
+    const account = yield* writer;
     yield* notSelf("mute", account, to);
     return yield* assert("mute", account, to);
   });
 
   const block = Effect.fn("social.block")(function* (to: string) {
-    const account = yield* signedIn;
+    const account = yield* writer;
     yield* notSelf("block", account, to);
     // A block ends both follows and requests between the accounts in one atomic step.
     const at = yield* nowDate;
