@@ -35,8 +35,8 @@
  * rejected and withdrawn proposals are deleted and accepted ones keep their
  * row under the tombstone account (`ProposalStore.eraseAuthor`); reports
  * filed are deleted (`ReportStore.eraseReporter`); reactions, follows,
- * mutes, blocks, group memberships, working copies and share links are deleted. An application adds its
- * own (memberships, notifications, …) as {@link AccountRelation}s.
+ * mutes, blocks, group memberships, area roles, working copies and share links are deleted.
+ * An application adds its own (memberships, notifications, …) as {@link AccountRelation}s.
  *
  * ## Groups the account owns
  *
@@ -120,6 +120,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
+import type { AreaRoleStore } from "./AreaRoles.ts";
 import type { GroupOwnerStore, MembershipStore } from "./Audience.ts";
 import type { BlobStore } from "./Blobs.ts";
 import type { CacheEvictionFailed, ResourceCacheSeam } from "./Cache.ts";
@@ -307,6 +308,8 @@ export interface AccountErasureDefinition<E, EB, R> {
   readonly shareLinks?: Pick<ShareLinkStore<E, R>, "eraseAccount">;
   /** Group memberships (`./Audience`): every membership and pending invitation of the account, and every pending invitation it sent, is deleted in bounded batches. */
   readonly memberships?: Pick<MembershipStore<E, R>, "eraseAccount">;
+  /** The roles the account holds in an area (`./AreaRoles`), deleted in bounded batches. */
+  readonly areaRoles?: Pick<AreaRoleStore<E, R>, "eraseAccount">;
   /** The application's own relationships to erase. */
   readonly relations?: ReadonlyArray<AccountRelation<E, R>>;
   /** Rows per batch, clamped to `[1, MAX_PAGE_LIMIT]`; {@link DEFAULT_ERASURE_BATCH} when omitted. */
@@ -714,6 +717,11 @@ export const defineAccountErasure = <E, EB, R>(
     ...Option.toArray(
       Option.map(Option.fromUndefinedOr(definition.memberships), (memberships) =>
         counted("memberships", memberships.eraseAccount),
+      ),
+    ),
+    ...Option.toArray(
+      Option.map(Option.fromUndefinedOr(definition.areaRoles), (areaRoles) =>
+        counted("areaRoles", areaRoles.eraseAccount),
       ),
     ),
     ...Array.map(definition.relations ?? [], (relation) =>

@@ -19,6 +19,7 @@ import { makeEdgeTable } from "@thomasfosterau/pulpit-pg/Edges";
 import { makeEmbeddingTables } from "@thomasfosterau/pulpit-pg/Embeddings";
 import { makeExternalIdTable } from "@thomasfosterau/pulpit-pg/ExternalIds";
 import { makeNodeOwnerTable } from "@thomasfosterau/pulpit-pg/LeafStore";
+import { makeAreaRoleTable } from "@thomasfosterau/pulpit-pg/AreaRoles";
 import { makeMembershipTable } from "@thomasfosterau/pulpit-pg/Memberships";
 import {
   makeInboxTable,
@@ -154,6 +155,10 @@ const membershipsFamily = makeMembershipTable({
 });
 export const memberships = membershipsFamily.table;
 
+/** The area role table, its accounts cascading. */
+const areaRolesFamily = makeAreaRoleTable({ schema, accounts: accounts.id });
+export const areaRoles = areaRolesFamily.table;
+
 /** The reaction table, its accounts cascading. */
 const reactionsFamily = makeReactionTable({
   schema,
@@ -283,6 +288,7 @@ export const fixtureDatabase = Database.make(
   collectionFamily,
   groups,
   membershipsFamily,
+  areaRolesFamily,
   reactionsFamily,
   tagsFamily,
   reportsFamily,

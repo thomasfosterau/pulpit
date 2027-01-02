@@ -260,6 +260,13 @@ export * as Social from "./Social.ts";
 export * as Audience from "./Audience.ts";
 
 /**
+ * Area roles: who holds which role in one part of a site, such as a forum
+ * category's moderators, and who may change that (`defineAreaRoles` over an
+ * `AreaRoleStore`).
+ */
+export * as AreaRoles from "./AreaRoles.ts";
+
+/**
  * Discovery: the keyset-paged enumeration of what a leaf's feeds and
  * sitemap list (anonymously readable, publicly serveable, live, routable),
  * the per-family metadata projection, and the purge-hint after hook

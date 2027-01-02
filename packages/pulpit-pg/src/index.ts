@@ -31,7 +31,8 @@
  * tables (`Notifications`, `./Notifications`), the
  * `SocialStore` over a relationship table (`Social`, `./Social`), the
  * `MembershipStore` and `GroupOwnerStore` over a group membership table and
- * the application's group table (`Memberships`, `./Memberships`), and the
+ * the application's group table (`Memberships`, `./Memberships`), the
+ * `AreaRoleStore` over a role assignment table (`AreaRoles`, `./AreaRoles`), and the
  * erasure seams, `PurgeStore` and `AccountErasureStore` (`Erasure`,
  * `./Erasure`).
  *
@@ -89,6 +90,9 @@ export * as Social from "./Social.ts";
 
 /** The kernel's `MembershipStore` and `GroupOwnerStore`: a group's members, invitations and owner. */
 export * as Memberships from "./Memberships.ts";
+
+/** The kernel's `AreaRoleStore`: the role one account holds in one area. */
+export * as AreaRoles from "./AreaRoles.ts";
 
 /** The kernel's erasure seams: `PurgeStore` and `AccountErasureStore`. */
 export * as Erasure from "./Erasure.ts";
