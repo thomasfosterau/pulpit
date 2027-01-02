@@ -163,7 +163,7 @@ resolve("about", "pt-BR");
 - **An alias redirects without reading a locale.** The canonical path is the node's and is shared by every locale.
 - **Tags are canonical.** The locale rows match a tag exactly, so a write takes only canonical BCP 47 tags and `localeFallbacks` canonicalises the one it is given (`pt-br` reads `pt-BR`). A malformed tag is dropped.
 
-Navigation menus are an [ordered link list](#links) over `./Collections`, and there is no page builder.
+Navigation menus are an [ordered link list](#links) over `./Collections`, and there is no page builder: [Pages made of sections](pages-of-sections.md) shows how a site builds its own.
 
 **Entry points:** `resolveLocalised`, `LocalisedRoutes`, `LocalisedRoutesConfig`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
 
