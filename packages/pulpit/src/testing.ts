@@ -124,6 +124,7 @@ import type { ShareLink, ShareLinkStore } from "./ShareLinks.ts";
 import type { Tag, TagBranch, TagStore } from "./Tags.ts";
 import type { KvEntry, ResourceCacheSeam, VersionedKv } from "./Cache.ts";
 import type { CollectionEntry, CollectionStore } from "./Collections.ts";
+import type { Area, AreaRole, AreaRoleStore } from "./AreaRoles.ts";
 import type {
   GroupOwnerStore,
   GroupOwnership,
@@ -4214,6 +4215,111 @@ export const makeInMemoryGroupOwners = (
         groups = HashMap.remove(groups, groupId);
         return existed;
       }),
+  };
+};
+
+// ── Area roles ────────────────────────────────────────────────────────
+
+/**
+ * An in-memory {@link AreaRoleStore}, plus the rows a test reads. In memory
+ * only; not for production.
+ *
+ * @since 0.7.0
+ */
+export interface InMemoryAreaRoleStore extends AreaRoleStore<never, never> {
+  /** Every stored assignment, in insertion order. */
+  readonly rows: () => ReadonlyArray<AreaRole>;
+}
+
+const inArea = (area: Area) => (row: AreaRole) =>
+  row.area.type === area.type && row.area.id === area.id;
+
+const holding = (area: Area, accountId: string) => (row: AreaRole) =>
+  row.accountId === accountId && inArea(area)(row);
+
+/**
+ * An in-memory {@link AreaRoleStore}: the seam's contract (docs/seams.md →
+ * the area role table) over an array. `areasOf` returns the ids as a literal
+ * `MemberSet`. In memory only; not for production.
+ *
+ * @example
+ * ```ts
+ * import { deepStrictEqual } from "node:assert";
+ * import * as Effect from "effect/Effect";
+ * import * as Option from "effect/Option";
+ * import { memberValues } from "@thomasfosterau/pulpit/Filter";
+ * import { makeInMemoryAreaRoleStore } from "@thomasfosterau/pulpit/testing";
+ *
+ * const store = makeInMemoryAreaRoleStore();
+ * const area = { type: "category", id: "general" };
+ * Effect.runSync(
+ *   store.assign({ area, accountId: "u-1", role: "moderator", at: new Date(0) }, Option.none()),
+ * );
+ * deepStrictEqual(store.areasOf("u-1", "category", ["moderator"]), memberValues(["general"]));
+ * ```
+ *
+ * @since 0.7.0
+ */
+export const makeInMemoryAreaRoleStore = (): InMemoryAreaRoleStore => {
+  let rows: ReadonlyArray<AreaRole> = [];
+  const held = (area: Area, accountId: string) =>
+    Option.map(Array.findFirst(rows, holding(area, accountId)), (row) => row.role);
+  /** Keep the rows `drop` refuses; how many went. */
+  const dropWhere = (drop: (row: AreaRole) => boolean) => {
+    const before = rows.length;
+    rows = Array.filter(rows, (row) => !drop(row));
+    return before - rows.length;
+  };
+  return {
+    roleOf: (area, accountId) => Effect.sync(() => held(area, accountId)),
+    assign: (assignment, from) =>
+      Effect.sync(() => {
+        const { area, accountId } = assignment;
+        if (Option.getOrUndefined(held(area, accountId)) !== Option.getOrUndefined(from)) {
+          return false;
+        }
+        dropWhere(holding(area, accountId));
+        rows = [...rows, assignment];
+        return true;
+      }),
+    remove: (area, accountId, role) =>
+      Effect.sync(() => dropWhere((row) => holding(area, accountId)(row) && row.role === role) > 0),
+    list: (query) =>
+      Effect.sync(() => {
+        const selected = Array.filter(
+          rows,
+          query.by === "area" ? inArea(query.area) : (row) => row.accountId === query.accountId,
+        );
+        const other =
+          query.by === "area"
+            ? oldestFirstBy((row: AreaRole) => row.accountId)
+            : Order.combine(
+                oldestFirstBy((row: AreaRole) => row.area.type),
+                Order.mapInput(byCodePoint, (row: AreaRole) => row.area.id),
+              );
+        return pageOf(Array.sort(selected, other), query, query.total);
+      }),
+    removeArea: (area) => Effect.sync(() => dropWhere(inArea(area))),
+    areasOf: (accountId, areaType, roles) =>
+      memberValues(
+        Array.map(
+          Array.filter(
+            rows,
+            (row) =>
+              row.accountId === accountId && row.area.type === areaType && roles.includes(row.role),
+          ),
+          (row) => row.area.id,
+        ),
+      ),
+    eraseAccount: (accountId, limit) =>
+      Effect.sync(() => {
+        const erased = Array.take(
+          Array.filter(rows, (row) => row.accountId === accountId),
+          limit,
+        );
+        return dropWhere((row) => erased.includes(row));
+      }),
+    rows: () => rows,
   };
 };
 

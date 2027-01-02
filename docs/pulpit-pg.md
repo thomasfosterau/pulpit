@@ -25,6 +25,7 @@ Each module's state, and what comes next:
 - **Landed:** the `ShareLinkStore` ([`./ShareLinks`](#sharelinks)), checked against the kernel's in-memory store on PostgreSQL.
 - **Landed:** the `SocialStore` ([`./Social`](#social)), checked against the kernel's in-memory store on PostgreSQL, a block racing a follow in two transactions.
 - **Landed:** the `MembershipStore` and `GroupOwnerStore` ([`./Memberships`](#memberships)), checked against the kernel's in-memory stores on PostgreSQL.
+- **Landed:** the `AreaRoleStore` ([`./AreaRoles`](#arearoles)), checked against the kernel's in-memory store on PostgreSQL.
 - **Landed:** the erasure seams, `PurgeStore` and `AccountErasureStore` ([`./Erasure`](#erasure)), checked against the kernel's in-memory stores on PostgreSQL, the purge as the whole chain or nothing and the redaction marker.
 - **Landed:** the `ReportStore` ([`./Reports`](#reports)), checked against the kernel's in-memory store on PostgreSQL, its lock against a second transaction and the purge cascade.
 - **Landed:** the `WriteCountStore` ([`./Budgets`](#budgets)), with its advisory lock checked by `limit + 1` concurrent spends on a PostgreSQL server.
@@ -566,6 +567,15 @@ The kernel's `MembershipStore` and `GroupOwnerStore` ([seams.md → `MembershipS
   - **`reassignOwner(accountId, to, limit)`** is `UPDATE … SET owner = $to WHERE id IN (SELECT id … WHERE owner = $accountId ORDER BY id LIMIT $limit)`, counted (`PERF-DB-001`). It leaves memberships and invitations alone.
 
 The database suite runs the same calls through these stores and the kernel's `makeInMemoryMembershipStore` and `makeInMemoryGroupOwners`. It checks every answer, every page and the `groupsOf` set agree, and that the stored active and pending rows match the fakes'. It also checks that deleting a group or an account cascades.
+
+## `./AreaRoles`
+
+The kernel's `AreaRoleStore` ([seams.md → `AreaRoleStore`](seams.md#arearolestoree-r-the-area-role-table)).
+
+- **`makeAreaRoleTable({ schema, accounts?, name? })`** (`area_role` by default) has the columns `area_type`, `area_id`, `account_id`, `role` and `at` (`DEFAULT now()`), with the primary key `(area_type, area_id, account_id)` and an index on `account_id`. `accounts`, when given, makes `account_id` reference it `ON DELETE CASCADE`. Nothing references the area, which can be any kind of thing.
+- **`makeAreaRoleStore({ table, client })`** binds the store, every call in the caller's transaction. It exposes the `relations` its `areasOf` sets name: give them to each store that filters by one.
+
+The database suite runs the same calls through this store and the kernel's `makeInMemoryAreaRoleStore`, and checks that one of several simultaneous writes over the same role wins.
 
 ## `./Erasure`
 

@@ -54,6 +54,7 @@ import {
   makeInMemoryDocumentStore,
   makeInMemoryGroupOwners,
   makeInMemoryLeafStore,
+  makeInMemoryAreaRoleStore,
   makeInMemoryMembershipStore,
   makeInMemoryProposalStore,
   makeInMemoryPurgeStore,
@@ -87,6 +88,7 @@ const makeWorld = () => {
   const workingCopies = makeInMemoryWorkingCopyStore();
   const shareLinks = makeInMemoryShareLinkStore();
   const memberships = makeInMemoryMembershipStore();
+  const areaRoles = makeInMemoryAreaRoleStore();
   const groups = makeInMemoryGroupOwners();
   const commentCache = makeInMemoryResourceCache<unknown>(() => true);
   const chains = [postChain, commentChain, taxonChain];
@@ -110,6 +112,7 @@ const makeWorld = () => {
     workingCopies,
     shareLinks,
     memberships,
+    areaRoles,
     groups,
     commentCache,
     chains,
@@ -163,6 +166,7 @@ const makeWorld = () => {
         workingCopies,
         shareLinks,
         memberships,
+        areaRoles,
         groups,
         relations: [{ name: "app.notifications", erase: () => Effect.succeed(0) }],
       } satisfies AccountErasureDefinition<never, never, never>;
@@ -293,6 +297,15 @@ const seed = (world: World) =>
     yield* world.social.add({ kind: "mute", from: OTHER, to: TOMBSTONE, at: AT });
     yield* world.memberships.add({ groupId: "g-1", accountId: GONE, role: "admin", at: AT });
     yield* world.memberships.add({ groupId: "g-1", accountId: OTHER, role: "member", at: AT });
+    yield* Effect.forEach(
+      [GONE, OTHER],
+      (accountId) =>
+        world.areaRoles.assign(
+          { area: { type: "category", id: "general" }, accountId, role: "moderator", at: AT },
+          Option.none(),
+        ),
+      { concurrency: 1, discard: true },
+    );
     // A group the account owns, with its owner's own membership (audience's model).
     yield* world.groups.put("g-own", GONE);
     yield* world.memberships.add({ groupId: "g-own", accountId: GONE, role: "admin", at: AT });
@@ -364,6 +377,7 @@ const recordedAccounts = (world: World): ReadonlyArray<string> => [
   ...Array.flatMap(world.social.rows(), (row) => [row.from, row.to]),
   ...Array.map(world.memberships.rows(), (row) => row.accountId),
   ...Array.flatMap(world.memberships.pending(), (row) => [row.accountId, row.invitedBy]),
+  ...Array.map(world.areaRoles.rows(), (row) => row.accountId),
   ...HashMap.toValues(world.groups.owners()),
   ...Array.map(Array.fromIterable(HashMap.keys(world.workingCopies.copies())), (key) =>
     key.slice(key.indexOf(":") + 1),
@@ -387,6 +401,7 @@ const snapshot = (world: World) => ({
   shareLinks: world.shareLinks.stored(),
   social: world.social.rows(),
   memberships: world.memberships.rows(),
+  areaRoles: world.areaRoles.rows(),
   invitations: world.memberships.pending(),
   groups: Array.sort(HashMap.toEntries(world.groups.owners()), byGroupId),
   copies: HashMap.toEntries(world.workingCopies.copies()),
@@ -610,6 +625,7 @@ describe("defineAccountErasure", () => {
           ["g-1", OTHER],
           ["g-own", OTHER],
         ]);
+        expect(Array.map(world.areaRoles.rows(), (row) => row.accountId)).toEqual([OTHER]);
         expect(HashMap.toEntries(world.groups.owners())).toEqual([["g-own", TOMBSTONE]]);
       }),
   );

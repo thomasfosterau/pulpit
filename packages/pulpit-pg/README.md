@@ -81,6 +81,7 @@ Every module is a namespace on the root export (`import { VersionChain } from "@
 | [`./ExternalIds`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-pg.md#external-ids) | `makeExternalIdTable` / `makeExternalIdStore`: the kernel's `ExternalIdStore`, an authority's identifiers linked to nodes. |
 | [`./Social`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-pg.md#social) | `makeRelationshipTable` / `makeSocialStore`: the kernel's `SocialStore`, follows, mutes and blocks over one relationship table. |
 | [`./Memberships`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-pg.md#memberships) | `makeMembershipTable` / `makeMembershipStore` / `makeGroupOwners`: the kernel's `MembershipStore` (members and pending invitations) and `GroupOwnerStore`. |
+| [`./AreaRoles`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-pg.md#arearoles) | `makeAreaRoleTable` / `makeAreaRoleStore`: the kernel's `AreaRoleStore`, the role one account holds in one area. |
 | [`./Erasure`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-pg.md#erasure) | `makePurgeStore` / `makeAccountErasureStore`: the kernel's erasure seams, the purge's references and dependents and the account erasure's owner records and redaction marker. |
 | [`./Filter`](https://github.com/thomasfosterau/pulpit/blob/trunk/docs/pulpit-pg.md#filter) | `renderListFilter` / `renderListOrder`: the kernel's `ListFilter` and list order as effect-orm expressions. |
 

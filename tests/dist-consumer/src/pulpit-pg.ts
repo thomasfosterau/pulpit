@@ -123,6 +123,12 @@ import type {
   GroupOwnership,
   MembershipStore,
 } from "@thomasfosterau/pulpit/Audience";
+import type { AreaRoleStore } from "@thomasfosterau/pulpit/AreaRoles";
+import {
+  makeAreaRoleStore,
+  makeAreaRoleTable,
+  type AreaRoleTable,
+} from "@thomasfosterau/pulpit-pg/AreaRoles";
 import {
   makeGroupOwners,
   makeMembershipStore,
@@ -195,6 +201,7 @@ export type _Root = Assert<
     | "Reports"
     | "Budgets"
     | "Memberships"
+    | "AreaRoles"
     | "WorkingCopy"
     | "Notifications"
   >
@@ -606,6 +613,19 @@ export type _MembershipStore = Assert<
 >;
 export type _GroupOwners = Assert<
   Equals<typeof groupOwners, GroupOwnership<StoreError, Db> & GroupOwnerStore<StoreError, Db>>
+>;
+
+// ── ./area-roles ─────────────────────────────────────────────────────────
+
+const areaRoleTable = makeAreaRoleTable({ schema }).table;
+const areaRoleStore = makeAreaRoleStore({ table: areaRoleTable, client: Db });
+
+export type _AreaRoleTable = Assert<Equals<typeof areaRoleTable, AreaRoleTable>>;
+export type _AreaRoleStore = Assert<
+  Equals<
+    typeof areaRoleStore,
+    AreaRoleStore<StoreError, Db> & { readonly relations: FilterRelations }
+  >
 >;
 
 // ── ./erasure ────────────────────────────────────────────────────────────

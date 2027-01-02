@@ -53,6 +53,7 @@
     "./ShareLinks": "./src/ShareLinks.ts",
     "./Reports": "./src/Reports.ts",
     "./Memberships": "./src/Memberships.ts",
+    "./AreaRoles": "./src/AreaRoles.ts",
     "./Notifications": "./src/Notifications.ts",
     "./Paths": "./src/Paths.ts",
     "./Search": "./src/Search.ts",
@@ -137,6 +138,10 @@
       "./Memberships": {
         "types": "./dist/Memberships.d.ts",
         "default": "./dist/Memberships.js"
+      },
+      "./AreaRoles": {
+        "types": "./dist/AreaRoles.d.ts",
+        "default": "./dist/AreaRoles.js"
       },
       "./Notifications": {
         "types": "./dist/Notifications.d.ts",

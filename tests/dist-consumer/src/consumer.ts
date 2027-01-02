@@ -39,6 +39,7 @@ import {
   Collections,
   Links,
   Social,
+  AreaRoles,
   Audience,
   Discovery,
   Relations,
@@ -374,6 +375,7 @@ import {
   type SocialOps,
   type SocialStore,
 } from "@thomasfosterau/pulpit/Social";
+import { defineAreaRoles } from "@thomasfosterau/pulpit/AreaRoles";
 import {
   audienceSeam,
   defineAudience,
@@ -1725,6 +1727,9 @@ export const socialSeam = socialFollowers(socialStore);
 
 // ── audience ────────────────────────────────────────────────
 
+export type _AreaRolesBarrel = Assert<
+  Equals<typeof AreaRoles.defineAreaRoles, typeof defineAreaRoles>
+>;
 export type _AudienceBarrel = Assert<Equals<typeof Audience.defineAudience, typeof defineAudience>>;
 export type _Members = Assert<
   Equals<

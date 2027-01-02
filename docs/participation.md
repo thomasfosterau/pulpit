@@ -207,6 +207,40 @@ audience.accept(groupId); // the invitee: the pending invitation becomes a membe
 
 **Entry points:** `defineAudience`, `AudienceDefinition`, `AudienceOps`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
 
+## `./AreaRoles`
+
+Who holds which role in one part of a site: a forum category's moderators, a group's, a section's editors. The kernel stores the assignments, so an application needs no column or check of its own for them.
+
+```ts
+import { Ladder } from "@thomasfosterau/effect-auth";
+import { defineAreaRoles } from "@thomasfosterau/pulpit/AreaRoles";
+
+const areaRoles = defineAreaRoles({
+  store: areaRoleStore, // one table, keyed (area type, area id, account)
+  ladder: Ladder.make(["moderator", "owner"]), // your own names, least to most privileged
+  manage: "owner", // may give and take away the roles below its own
+  administers: (account) => siteRoles.hasAtLeast(Option.some(account), "admin"),
+  exists: (area) => categories.exists(area.id),
+  viewer: CurrentViewer,
+});
+
+areaRoles.assign({ type: "category", id: "general" }, accountId, "moderator"); // { changed }
+areaRoles.holds(viewer, { type: "category", id: "general" }, "moderator"); // boolean
+isIn("categoryId", areaRoles.areasWhere(viewer, "category", "moderator")); // the same, for a list
+```
+
+- **An area is a type and an id.** The application owns the category or the group; `exists` says whether there is one. An account holds at most one role in an area.
+- **Area roles and the site-wide role are separate.** The role on `ViewerAccount` stays the application's, and neither implies the other: `holds` answers for the area alone, a site administrator included. A stored role that has left the ladder gives no right.
+- **A manager changes only roles below their own**, in the area they manage: an owner can name moderators but not a second owner, and no one can raise themselves. An administrator (`administers`) can set any role, which is how an area gets its first owner. Anyone may `resign` their own role.
+- **A write names the role it read.** If someone else changed the account's role in between, nothing is written and the write fails `AreaRoleChanged` (409).
+- **What an area discloses:** `list` is for an administrator or anyone with a role there. Everyone else gets `Forbidden`, the same for an area that doesn't exist (`SEC-AUTH-ENUM-001`); only an administrator gets `AreaNotFound` (404). To show a category's moderators in public, read the store in an operation of your own.
+- **Deleting an area:** call `removeArea` in the same transaction, or an area made later with the same id starts with the old one's roles.
+- **Account erasure** deletes the roles the account holds, in bounded batches, through the erasure definition's `areaRoles`. An area left with no owner is an administrator's to staff.
+
+**This module only answers who holds what.** The kernel's own write and moderation gates still ask the site-wide `AccessPolicy`; use `holds` and `areasWhere` in your operations to act on an area's roles.
+
+**Entry points:** `defineAreaRoles`, `AreaRolesDefinition`, `AreaRolesOps`, and the `AreaRoleStore` seam ([seams.md](seams.md#arearolestoree-r-the-area-role-table)). Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
+
 ## `./ShareLinks`
 
 Links that show a node, or an album and what is in it, to anyone who holds them. `./Audience` shares with accounts and groups; a link needs no account. A preview grant (`./Subtype`'s `publication.preview`) covers one node's unpublished version instead.
