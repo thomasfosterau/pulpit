@@ -16,6 +16,12 @@ The cross-cutting prose behind the packages: each module's guide (how its export
 | [Erasure and export](erasure.md) | `./Purge`, `./Erasure`, `./Export` | Purging a node's history, account erasure, and taking everything out as one zip. |
 | [Seams](seams.md) | every seam, `./Stores` and `./testing` | The shape each seam's real implementation must have (with its SQL sketch) and which package fills it, and the in-memory fakes that are each seam's reference semantics. |
 
+## Guides
+
+| Page | What it covers |
+| --- | --- |
+| [Pages made of sections](pages-of-sections.md) | A landing page or product page built from sections: where to keep them, reading what they point to, shared sections, SEO fields, language links and previews. |
+
 ## The optional packages
 
 | Page | Package | What it covers |
