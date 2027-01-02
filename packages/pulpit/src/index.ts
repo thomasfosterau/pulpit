@@ -309,3 +309,10 @@ export * as Notifications from "./Notifications.ts";
  * no-op detection (`defineReferenceImport` over an `ExternalIdStore`).
  */
 export * as ReferenceImport from "./ReferenceImport.ts";
+
+/**
+ * The stores as services: one for each store seam, with a ready-made store
+ * any `define*` accepts and the layer that fills it, so an application can
+ * take a whole backend as one layer.
+ */
+export * as Stores from "./Stores.ts";

@@ -76,6 +76,7 @@
     "./Social": "./src/Social.ts",
     "./Audience": "./src/Audience.ts",
     "./AreaRoles": "./src/AreaRoles.ts",
+    "./Stores": "./src/Stores.ts",
     "./Discovery": "./src/Discovery.ts",
     "./Relations": "./src/Relations.ts",
     "./Translation": "./src/Translation.ts",
@@ -253,6 +254,10 @@
       "./AreaRoles": {
         "types": "./dist/AreaRoles.d.ts",
         "default": "./dist/AreaRoles.js"
+      },
+      "./Stores": {
+        "types": "./dist/Stores.d.ts",
+        "default": "./dist/Stores.js"
       },
       "./Discovery": {
         "types": "./dist/Discovery.d.ts",

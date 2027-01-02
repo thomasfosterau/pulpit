@@ -121,10 +121,10 @@ describe("defineWorkingCopy", () => {
     Effect.gen(function* () {
       const { copies, id, actAs, leaf } = yield* setup();
       const operations = [
-        copies.save(id, { title: "x" }),
-        copies.get(id),
+        Effect.asVoid(copies.save(id, { title: "x" })),
+        Effect.asVoid(copies.get(id)),
         copies.discard(id),
-        copies.commit(id),
+        Effect.asVoid(copies.commit(id)),
       ];
       const refusals = yield* Effect.forEach(
         operations,

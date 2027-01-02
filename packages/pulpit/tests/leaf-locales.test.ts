@@ -257,7 +257,7 @@ const Posts = Aggregate.forRoot(Localised, {
   events: [],
 });
 
-versionChainConformance(
+versionChainConformance<Leaf.InvalidContent, never>(
   {
     type: "posts",
     make: Effect.sync(() => {

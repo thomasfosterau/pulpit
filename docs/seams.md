@@ -443,6 +443,55 @@ Filled by the application: a read-through resource cache it owns. No library is 
 
 Its security policy is `serveablePolicy({ owned, publishGated })` from `./Publication`, passed as the cache's `serveable` option; the cache applies it on both its read and write paths and evicts on a non-serveable write.
 
+## `./Stores`
+
+Every store above is a value you pass to a `define*`. `./Stores` also has an Effect service for each, so an application can take a whole backend as one layer. Both ways work, and one application can mix them.
+
+Each entry has a ready-made `store`, which any `define*` accepts and which reads the service on each call, and a `layer(store)`, which fills the service from a store you have:
+
+```ts
+import * as Effect from "effect/Effect";
+import * as Stores from "@thomasfosterau/pulpit/Stores";
+import { defineSubtype, type LeafRow } from "@thomasfosterau/pulpit/Subtype";
+import type { Viewer } from "@thomasfosterau/pulpit/Viewer";
+
+const Notes = Stores.chain("notes");
+const NoteRows = Stores.leaves("notes", ["title", "ownerId", "visibility"]);
+
+// A definition has one requirement type. Declare one member with all of them.
+type Backend = Stores.ServiceOf<typeof Notes | typeof NoteRows | typeof Stores.Social>;
+const viewer: Effect.Effect<Viewer, never, CurrentViewer | Backend> = CurrentViewer;
+
+const notes = defineSubtype({
+  type: "notes",
+  chain: Notes.store,
+  leaves: NoteRows.store,
+  followers: socialFollowers(Stores.Social.store),
+  viewer,
+  // access, policy, toResource as before
+});
+```
+
+- **One store for the site** is a constant: `Proposals`, `Reports`, `Reactions`, `Tags`, `ShareLinks`, `WriteCounts`, `WorkingCopies`, `Social`, `Memberships`, `GroupOwners`, `AreaRoles`, `Preferences`, `AccountErasure`, `Purge`, `ExternalIds`, `Embeddings`, `ImageEmbeddings`, `Contributions`, `BlobListing`, and the functions `blobs(publicUrl)`, `outbox<Kind>()` and `inbox<Kind>()`.
+- **One store for each type, namespace or family** is a function of its name: `chain`, `leaves`, `liveView`, `publication`, `paths`, `edges`, `edgeValidity`, `collection` and `documents<Document>()(name)`. Two names are two services.
+- **A missing store is a type error.** Its `Stores.Store<…>` stays in the program's requirements, and nothing reads a store as optional. An operation only some stores have is its own service where a family depends on it (`edgeValidity`, `BlobListing`). Where the kernel can do without it (`canonicalOfMany`, `anyOf`), the ready-made store asks one at a time instead.
+- **Errors.** Whatever the store fails with becomes a `StoreFailure` that names the store and the operation and holds the error as its `cause`. Log the cause, and never send it to a client. The refusals a seam names itself (`PathTaken`, `StaleVersion`, …) pass through. A leaf declared with `./Leaf` has more of its own, which `chain(type, { refuses })` must name, or they arrive as a `StoreFailure` too.
+- **Transactions.** A layer takes the store's requirements, such as the database client, when it is built. A call still runs in its caller's context, which wins where both have a service, so it joins the caller's transaction.
+- **Columns.** `defineSubtype` checks its declaration when the module loads, before any service exists, so `leaves` takes the view's columns. Its layer stops the program at startup, with a `StoreDeclarationError`, if the real view lacks one.
+
+**The relations a backend must name.** `followingOf`, `silencedBy`, `groupsOf`, `areasOf` and `tagged` answer outside Effect, so a ready-made store can't ask its backend. It answers a `membersWhere` over one of four fixed relations instead (`Stores.relations`), and a backend's leaf stores must read each under that name:
+
+| Relation | Ids | Columns filtered on |
+| --- | --- | --- |
+| `pulpit.relationships` | `toId` | `kind`, `fromId` |
+| `pulpit.memberships` | `groupId` | `accountId`, `status` (`active`, or another value for an invitation) |
+| `pulpit.area_roles` | `areaId` | `accountId`, `areaType`, `role` |
+| `pulpit.taggings` | `nodeId` | `tagId` |
+
+A leaf store without the relation reads the filter as false, `isNotIn` included, so a missing one hides rows and never shows one.
+
+`makeInMemoryStores` in [`./testing`](#testing) is the in-memory backend, with one layer for all of them. The search branches, the resource cache, the byte staging area and the delivery transport are not stores and have no service here.
+
 ## `./testing`
 
 In-memory fakes of the kernel's seams, for tests: an adapter's or an application's suite can run the real operations (`defineVersionChain`, `defineSubtype`, `defineEdgeOps`, …) over them without a database. Each fake implements its seam's contract as stated under [Seams](#seams), in memory and with no SQL, and enforces what the real table's schema enforces (a primary or unique key) and nothing the operations are responsible for. They are the fakes the kernel's own suites run against, so they are its reference semantics for each seam.
@@ -486,6 +535,7 @@ deepStrictEqual(Effect.runSync(program).name, "Ferns");
 
 | Export | Fakes | Test hooks |
 | --- | --- | --- |
+| `makeInMemoryStores({ types, paths?, edges?, collections?, documents?, kinds?, … })`, `InMemoryStoresOptions`, `InMemoryServices` | Every store below for a whole application, sharing their rows as one database would, and one `layer` that provides them to the ready-made stores in [`./Stores`](#stores). | Each fake by name (`tags`, `types.posts.chain`, `edges.terms`, …), with its own hooks. |
 | `makeInMemoryVersionChain(type)`, `InMemoryVersionChain` | [`VersionChain`](#versionchaine-r-the-version-chain-port) for one leaf, holding every chain invariant over an append log with the `(id, version)` key (`VersionConflict`), minting sequential UUID-shaped ids. | `rows()` (every appended row), `dropState(id, version)` (a partial chain), `raceNextAppend(id)` (a concurrent writer). |
 | `versionChainConformance(harness, runner)`, `ConformanceHarness`, `ConformanceChain`, `ConformanceRunner`, `ConformanceFailure` | The `VersionChain` conformance suite: every invariant, each case an Effect that fails with a `ConformanceFailure`, registered through the `describe` / `it` it is given (no test-runner dependency; pass `@effect/vitest`'s `it.effect` or `it.live` as `it`), against whatever `harness.make` yields. `harness.run` provides each operation with what it needs, such as its own transaction. The kernel runs it against `makeInMemoryVersionChain`; pulpit-pg runs it against its effect-orm chain on PGlite and PostgreSQL. Its locale case writes a `heading` column, never a shared one, as a tree's keyed level must. | `dropState` / `raceNextAppend` on a `ConformanceChain`, optional, each an Effect: the cases that need them pass unchecked without. |
 | `makeInMemoryAccountErasureStore(leaves)`, `InMemoryErasureLeaf` | [`AccountErasureStore`](#accounterasurestoree-r-owner-records-and-the-redaction-marker) over in-memory leaves: their owner stamps, and their chains' rows read for the redaction marker. | Read through the leaves' `owners()` and the chains' `rows()`. |
