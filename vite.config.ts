@@ -185,6 +185,19 @@ export default defineConfig({
           "effect/no-chained-type-assertions": "off",
         },
       },
+      // pulpit-pg's `./Stores` is where every store is built and handed to its
+      // service, so it imports their constructors. Which services its layer
+      // provides follows from which tables it is given, by conditional types
+      // over the unresolved configuration, so the record's and the layer's
+      // types are `// SAFETY:`-commented assertions.
+      {
+        files: ["packages/pulpit-pg/src/Stores.ts", "packages/pulpit-pg/tests/stores.types.ts"],
+        rules: {
+          "effect/no-service-constructor-imports": "off",
+          "effect/casting-awareness": "off",
+          "typescript/no-unsafe-type-assertion": "off",
+        },
+      },
       // pulpit-pg's `makeVersionChains` is the type-erasure seam between
       // effect-orm-domain `VersionChain`'s per-leaf typed chains and the
       // kernel's untyped `VersionChain` port. Each leaf's chain is typed by

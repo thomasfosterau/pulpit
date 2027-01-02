@@ -108,3 +108,5 @@ export * as ExternalIds from "./ExternalIds.ts";
 
 /** The kernel's `SearchBranch`: one ranked, scoped statement over a tree's view. */
 export * as Search from "./Search.ts";
+/** Every store above in one layer: the kernel's store services over one database. */
+export * as Stores from "./Stores.ts";

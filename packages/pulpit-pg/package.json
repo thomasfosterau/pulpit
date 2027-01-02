@@ -58,6 +58,7 @@
     "./Paths": "./src/Paths.ts",
     "./Search": "./src/Search.ts",
     "./Social": "./src/Social.ts",
+    "./Stores": "./src/Stores.ts",
     "./VersionChain": "./src/VersionChain.ts",
     "./WorkingCopy": "./src/WorkingCopy.ts"
   },
@@ -158,6 +159,10 @@
       "./Social": {
         "types": "./dist/Social.d.ts",
         "default": "./dist/Social.js"
+      },
+      "./Stores": {
+        "types": "./dist/Stores.d.ts",
+        "default": "./dist/Stores.js"
       },
       "./VersionChain": {
         "types": "./dist/VersionChain.d.ts",

@@ -18,6 +18,7 @@ The kernel's tree-bound seams over the tables and views `@thomasfosterau/effect-
 - **The SQL filter and the kernel's `evaluate` never disagree**; a node over a column the view lacks is `false`. The database suite checks both against `makeInMemoryLeafStore`.
 - **A wire id never fails a query**: a non-canonical UUID names no node (`src/internal/node-id.ts`).
 - **No view key has two sources**: `makeLeafStores` refuses such a tree at module load.
+- **A new store joins `./Stores`**: its table in `SiteTables` (or a field of its own), its service in `PgServices` and its layer in `makeStores`. The compiler can't match the two lists, so `tests/database/stores.test.ts` uses every service.
 - **Every leaf-shaped read goes through one row source** (`src/internal/rows.ts`); never re-spell a read per seam.
 - **Locks are part of the contract**: `PathStore.claim`, `ProposalStore.lock` / `close` and `ReportStore.lock` / `close` lock `FOR UPDATE` and update only while open/pending; an edge's cardinality lock is `FOR NO KEY UPDATE` so it never blocks inserts; `addFollow` and `addBlock` share an advisory pair lock; an image vector is written holding a version that carries it `FOR KEY SHARE`, so a purge never leaves one behind.
 - **A stored document is never rewritten** (`DOC-001`): `INSERT … ON CONFLICT DO NOTHING`, hashed by the database's `digest(document::text, 'sha256')`, pinned to the kernel's `canonicalText`.
