@@ -98,6 +98,10 @@ describe("renderListFilter — the contract table", () => {
       sql: '"posts_version"."published_at" < $1',
       params: [DateTime.toDate(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"))],
     });
+    expect(
+      text(lte("publishedAt", DateTime.toDate(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"))))
+        ?.sql,
+    ).toBe('"posts_version"."published_at" < $1::timestamptz + interval \'1 millisecond\'');
     expect(text(lte("score", Number.POSITIVE_INFINITY))?.sql).toBe(
       '"posts_version"."score" <= \'Infinity\'::float8',
     );
@@ -231,6 +235,13 @@ describe("renderListOrder — the list order contract", () => {
     ).toEqual([
       '"posts_version"."rank" DESC NULLS LAST',
       '("posts_version"."visibility")::text COLLATE "C" ASC NULLS LAST',
+      '"node"."id" ASC',
+    ]);
+  });
+
+  it("sorts an instant to the millisecond", () => {
+    expect(order([{ column: "publishedAt", direction: "desc" }])).toEqual([
+      'date_trunc(\'milliseconds\', "posts_version"."published_at") DESC NULLS LAST',
       '"node"."id" ASC',
     ]);
   });
