@@ -33,7 +33,6 @@ import type { PostType, PostColumns, ShownItem, BoundPostType } from "../Api.ts"
 import {
   baseOf,
   invalidId,
-  internalError,
   editRefused,
   invalidParams,
   linkValue,
@@ -61,6 +60,7 @@ import {
   cacheTags,
   respond,
   type Context,
+  restError,
 } from "./context.ts";
 import { relate, publicly } from "./related.ts";
 import { itemResponse } from "./bodies.ts";
@@ -375,7 +375,7 @@ export const listItems = Effect.fnUntraced(function* <R>(
           }),
         ),
       ),
-      Effect.mapError((error) => (Schema.is(WpRestError)(error) ? error : internalError())),
+      Effect.mapError(restError),
     );
 
     return {

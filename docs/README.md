@@ -16,6 +16,13 @@ The cross-cutting prose behind the packages: each module's guide (how its export
 | [Erasure and export](erasure.md) | `./Purge`, `./Erasure`, `./Export` | Purging a node's history, account erasure, and taking everything out as one zip. |
 | [Seams](seams.md) | every seam, `./Stores` and `./testing` | The shape each seam's real implementation must have (with its SQL sketch) and which package fills it, and the in-memory fakes that are each seam's reference semantics. |
 
+## Guides
+
+| Page | What it covers |
+| --- | --- |
+| [Wiring a backend](wiring-a-backend.md) | Passing stores by hand or taking a backend as one layer, moving a type from one to the other, and keeping content in one place and the rest in another. |
+| [Weaker backends](weaker-backends.md) | Keeping content in a backend that lacks history or a safe save, such as WordPress or a hosted CMS: what to refuse, which operations need what, and testing it. |
+
 ## The optional packages
 
 | Page | Package | What it covers |

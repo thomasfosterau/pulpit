@@ -70,6 +70,14 @@ export const internalError = () =>
     status: 500,
   });
 
+/** A store can't do what the request needs (the kernel's `Unsupported`). */
+export const notSupported = () =>
+  new WpRestError({
+    code: "rest_not_supported",
+    message: "This site can't do that.",
+    status: 501,
+  });
+
 export const editRefused = (viewer: Viewer, message: string) =>
   new WpRestError({
     code: "rest_forbidden_context",

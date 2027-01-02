@@ -7,10 +7,12 @@
 
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { sha256Hex } from "@thomasfosterau/pulpit/Blobs";
+import { unsupportedOf } from "@thomasfosterau/pulpit/Stores";
 import type { AccessPolicy } from "@thomasfosterau/pulpit/Viewer";
 import type { WireId, WireIds } from "../Ids.ts";
 import type {
@@ -30,6 +32,7 @@ import {
   internalError,
   linkValue,
   matchesIfNoneMatch,
+  notSupported,
   weakEtag,
   withQuery,
   WpRestError,
@@ -90,10 +93,21 @@ export const contextOf = <R>(config: WordPressConfig<R>): Context<R> => {
 
 // ── Reading through the seams ─────────────────────────────────────────
 
-/** A seam's failure (a store, the codec, the renderer) as the 500 it answers. */
+/**
+ * A failure as the WordPress error it answers: its own when it is one
+ * already, 501 when a store says its backend can't do it, and 500 for any
+ * other store, codec or renderer failure.
+ */
+export const restError = Match.type<unknown>().pipe(
+  Match.withReturnType<WpRestError>(),
+  Match.when(Schema.is(WpRestError), (error) => error),
+  Match.orElse((error) => (Option.isSome(unsupportedOf(error)) ? notSupported() : internalError())),
+);
+
+/** A seam's read, failing as {@link restError} answers it. */
 export const internal = <A, R>(
   effect: Effect.Effect<A, unknown, R>,
-): Effect.Effect<A, WpRestError, R> => Effect.mapError(effect, () => internalError());
+): Effect.Effect<A, WpRestError, R> => Effect.mapError(effect, restError);
 
 /** One path id decoded, or `missing` (unknown to the codec, or no id at all: `SEC-AUTH-ENUM-001`). */
 export const decodeOne = <R>(

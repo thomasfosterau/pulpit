@@ -46,7 +46,7 @@ deepStrictEqual(Effect.runSync(ids.decode(["1", "7", "0", "1.5"])), [
 
 ## `./Api`
 
-`defineWordPress(config)` declares a `wp/v2` read API over the leaves an application binds to WordPress's post types, and returns `{ prefix, handle }`: `prefix` is the REST prefix with no trailing slash, and `handle` answers one request (its method, its path from the site root, and its query pairs in order) with a status, headers and a JSON body. `handle` never fails: a WordPress error is its envelope (`{ code, message, data: { status } }`), and a failure of a store, the codec or the renderer is `500 internal_server_error`. It is framework-free; [`./Http`](#http) mounts it on `effect/http`.
+`defineWordPress(config)` declares a `wp/v2` read API over the leaves an application binds to WordPress's post types, and returns `{ prefix, handle }`: `prefix` is the REST prefix with no trailing slash, and `handle` answers one request (its method, its path from the site root, and its query pairs in order) with a status, headers and a JSON body. `handle` never fails: a WordPress error is its envelope (`{ code, message, data: { status } }`), and a failure of a store, the codec or the renderer is `500 internal_server_error`, or `501 rest_not_supported` when the store [can't do what was asked](weaker-backends.md). It is framework-free; [`./Http`](#http) mounts it on `effect/http`.
 
 ```ts
 import { bind, bindTaxonomy, defineWordPress } from "@thomasfosterau/pulpit-wordpress/Api";

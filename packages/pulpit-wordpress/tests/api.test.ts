@@ -26,6 +26,7 @@ import { always } from "@thomasfosterau/pulpit/Filter";
 import { hybridSearch, searchHeadFor, searchScopeFilter } from "@thomasfosterau/pulpit/Search";
 import { ownedAccess } from "@thomasfosterau/pulpit/Access";
 import { defineLocaleLevel } from "@thomasfosterau/pulpit/Localisation";
+import { Unsupported } from "@thomasfosterau/pulpit/Stores";
 import { defineSubtype, type LeafRow } from "@thomasfosterau/pulpit/Subtype";
 import type { AccessPolicy, Viewer, ViewerAccount } from "@thomasfosterau/pulpit/Viewer";
 import { defineEdgeOps, type EdgeRow, type EdgeValues } from "@thomasfosterau/pulpit/Edges";
@@ -154,7 +155,7 @@ interface SiteOptions {
   readonly columns?: PostColumns;
   readonly caching?: WordPressCaching;
   readonly bound?: ReadonlyArray<PostType>;
-  readonly failing?: "render" | "list";
+  readonly failing?: "render" | "list" | "unsupported";
   /** Bind `category` and `post_tag` over two term leaves and their assignment families (phase 2). */
   readonly terms?: boolean;
   /** Make the `posts` leaf publish-gated over `makeInMemoryPublication`. */
@@ -340,8 +341,16 @@ const site = (options: SiteOptions = {}) => {
   /** Every batch the posts binding asked `scheduled` for. */
   const scheduledReads: Array<ReadonlyArray<string>> = [];
   const postOps =
-    options.failing === "list"
-      ? { ...ops.posts, list: () => Effect.fail("the store is down") }
+    options.failing === "list" || options.failing === "unsupported"
+      ? {
+          ...ops.posts,
+          list: () =>
+            Effect.fail(
+              options.failing === "unsupported"
+                ? new Unsupported({ store: "posts", operation: "list" })
+                : "the store is down",
+            ),
+        }
       : ops.posts;
   /** The posts' view rows, as the in-memory search branch reads them. */
   const postRows = Effect.map(
@@ -2034,6 +2043,13 @@ describe("the wp/v2 read API — item forms and failures", () => {
       const outsider: ViewerAccount = { id: "u-outsider", role: "user" };
       const theirs = yield* wp.create("posts", {}, outsider);
       expect(codeOf(yield* wp.get(`/wp/v2/posts/${theirs.wireId}`))).toBe("internal_server_error");
+    }),
+  );
+
+  it.effect("answers what a store can't do as 501 rest_not_supported", () =>
+    Effect.gen(function* () {
+      const listing = yield* site({ failing: "unsupported" }).get("/wp/v2/posts");
+      expect([listing.status, codeOf(listing)]).toEqual([501, "rest_not_supported"]);
     }),
   );
 

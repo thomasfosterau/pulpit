@@ -27,7 +27,6 @@ import type { Taxonomy, ShownTerm, BoundTaxonomy } from "../Api.ts";
 import {
   taxonomyBase,
   invalidTerm,
-  internalError,
   editRefused,
   invalidParams,
   WpRestError,
@@ -45,6 +44,7 @@ import {
   pagingHeaders,
   respond,
   type Context,
+  restError,
 } from "./context.ts";
 import { termBody } from "./bodies.ts";
 
@@ -159,7 +159,7 @@ const termPage = <R>(binding: BoundTaxonomy<R>, request: ListRequest) =>
     Effect.catchIf(Schema.is(InvalidListOrder), () =>
       Effect.fail(invalidParams({ orderby: "orderby is not sortable for this taxonomy." })),
     ),
-    Effect.mapError((error) => (Schema.is(WpRestError)(error) ? error : internalError())),
+    Effect.mapError(restError),
   );
 
 /**

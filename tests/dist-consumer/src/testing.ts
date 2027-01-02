@@ -29,6 +29,7 @@ import {
   jsonMentionExtractor,
   makeInMemoryVersionChain,
   versionChainConformance,
+  type ChainOperation,
   type ConformanceHarness,
   type ConformanceRunner,
   makeInMemoryDocumentStore,
@@ -86,6 +87,8 @@ export type _Conformance = Assert<
     [harness: ConformanceHarness<never, never>, runner: ConformanceRunner]
   >
 >;
+
+export type _ChainOperation = Assert<Equals<ChainOperation, keyof VersionChain<never, never>>>;
 
 // ── the leaf view ────────────────────────────────────────────────────────
 

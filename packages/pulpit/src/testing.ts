@@ -685,6 +685,20 @@ export interface ConformanceChain<E, R, RHarness = never> {
 }
 
 /**
+ * An operation of the version-chain port, as `ConformanceHarness.unsupported`
+ * lists it.
+ *
+ * @since 0.7.0
+ */
+export type ChainOperation = keyof VersionChain<never, never>;
+
+/** Ends a conformance case at an operation the harness says the backend lacks. */
+class LeftOut extends Schema.TaggedError<LeftOut, { readonly brand: unique symbol }>()(
+  "LeftOut",
+  {},
+) {}
+
+/**
  * How {@link versionChainConformance} reaches the implementation under test.
  * `R` is what the chain's operations need, and `RHarness` what is left for
  * the {@link ConformanceRunner} to provide.
@@ -696,6 +710,23 @@ export interface ConformanceHarness<E, R, RHarness = never> {
   readonly type: string;
   /** `false` for a leaf with no locale level, whose chain refuses `locales`. Default: `true`. */
   readonly localised?: boolean;
+  /**
+   * The operations the backend can't do. Each must fail with `./Stores`'
+   * `Unsupported`, naming itself, and change nothing. A case that reaches one
+   * stops there and passes on what it checked before it, so a chain that
+   * lists `history` is checked for less. Default: none, the full suite.
+   *
+   * @since 0.7.0
+   */
+  readonly unsupported?: ReadonlyArray<ChainOperation>;
+  /**
+   * `false` for a backend where the last of two saves at once wins, which
+   * leaves out the case that only one of them may land. An `expectedVersion`
+   * that is already stale must still be refused. Default: `true`.
+   *
+   * @since 0.7.0
+   */
+  readonly raceSafe?: boolean;
   /** A fresh, empty chain for one case (a new in-memory chain; a truncated table). */
   readonly make: Effect.Effect<ConformanceChain<E, R, RHarness>, never, RHarness>;
   /**
@@ -751,7 +782,13 @@ export const versionChainConformance = <E, R, RHarness = never>(
   runner: ConformanceRunner<RHarness>,
 ): void => {
   const { type, run } = harness;
-  const { describe, it } = runner;
+  const { describe } = runner;
+  const leftOut = harness.unsupported ?? [];
+  /** Register a case, which passes where it reaches an operation the harness leaves out. */
+  const it = (
+    name: string,
+    body: () => Effect.Effect<void, ConformanceFailure | LeftOut, RHarness>,
+  ) => runner.it(name, () => Effect.catchTag(body(), "LeftOut", () => Effect.void));
   const ACTOR = Option.some("u-author");
   const ID = "00000000-0000-4000-8000-00000000abcd";
   const OTHER = "00000000-0000-4000-8000-00000000beef";
@@ -785,19 +822,31 @@ export const versionChainConformance = <E, R, RHarness = never>(
       expected,
     );
 
+  /** Run an operation to its exit, ending the case when the harness leaves it out. */
+  const attempt = Effect.fnUntraced(function* <A, E2>(effect: Effect.Effect<A, E2, R>) {
+    const exit = yield* Effect.exit(run(effect));
+    const missing = Option.flatMap(Exit.findErrorOption(exit), Stores.unsupportedOf);
+    if (Option.exists(missing, ({ operation }) => Array.contains(leftOut, operation))) {
+      return yield* new LeftOut();
+    }
+
+    return exit;
+  });
   /** Run to the value, failing the case on a typed failure. */
   const value = <A, E2>(effect: Effect.Effect<A, E2, R>) =>
-    Effect.mapError(
-      run(effect),
-      (cause) =>
-        new ConformanceFailure({
-          message: `${type} conformance: unexpected failure ${format(cause)}`,
-          cause,
-        }),
+    Effect.flatMap(
+      attempt(effect),
+      Effect.mapError(
+        (cause) =>
+          new ConformanceFailure({
+            message: `${type} conformance: unexpected failure ${format(cause)}`,
+            cause,
+          }),
+      ),
     );
   /** The failure's `_tag`, `"success"`, or `"defect"` for a die. */
   const outcome = <A, E2>(effect: Effect.Effect<A, E2, R>) =>
-    Effect.map(Effect.exit(run(effect)), (exit) => {
+    Effect.map(attempt(effect), (exit) => {
       if (Exit.isSuccess(exit)) return "success";
       return Option.match(Exit.findErrorOption(exit), {
         onNone: () => "defect",
@@ -809,15 +858,18 @@ export const versionChainConformance = <E, R, RHarness = never>(
     });
   /** The typed failure itself, failing the case when there is none. */
   const failure = <A, E2>(effect: Effect.Effect<A, E2, R>) =>
-    Effect.matchEffect(run(effect), {
-      onFailure: Effect.succeed,
-      onSuccess: (success) =>
-        Effect.fail(
-          new ConformanceFailure({
-            message: `${type} conformance: expected a typed failure, got ${format(success)}`,
-          }),
-        ),
-    });
+    Effect.flatMap(
+      attempt(effect),
+      Effect.matchEffect({
+        onFailure: Effect.succeed,
+        onSuccess: (success) =>
+          Effect.fail(
+            new ConformanceFailure({
+              message: `${type} conformance: expected a typed failure, got ${format(success)}`,
+            }),
+          ),
+      }),
+    );
 
   /** A fresh chain holding node `ID` at version 0 with `initial`. */
   const created = Effect.fnUntraced(function* () {
@@ -869,6 +921,43 @@ export const versionChainConformance = <E, R, RHarness = never>(
     ["delete", (chain, precondition) => chain.delete(ID, ACTOR, precondition)],
     ["restoreVersion", (chain, precondition) => chain.restoreVersion(ID, 0n, ACTOR, precondition)],
   ];
+
+  const raceCases = () => {
+    it("is race-safe: two writers expecting the same head cannot both write", () =>
+      Effect.gen(function* () {
+        const { chain } = yield* created();
+        const results = yield* Effect.all(
+          [
+            outcome(
+              chain.update({
+                id: ID,
+                patch: { title: "A" },
+                actorId: ACTOR,
+                expectedVersion: 0n,
+              }),
+            ),
+            outcome(
+              chain.update({
+                id: ID,
+                patch: { title: "B" },
+                actorId: ACTOR,
+                expectedVersion: 0n,
+              }),
+            ),
+          ],
+          { concurrency: "unbounded" },
+        );
+        yield* expectEqual(Array.filter(results, (result) => result === "success").length, 1);
+        yield* expectEqual(
+          Array.filter(
+            results,
+            (result) => result === "StaleVersion" || result === "VersionConflict",
+          ).length,
+          1,
+        );
+        yield* expectEqual((yield* value(chain.history(ID))).length, 2);
+      }));
+  };
 
   describe(`VersionChain conformance: ${type}`, () => {
     describe("create — never an upsert", () => {
@@ -1218,7 +1307,11 @@ export const versionChainConformance = <E, R, RHarness = never>(
           yield* expectEqual(first.more, true);
           const walk = Effect.fnUntraced(function* (
             page: typeof first,
-          ): Effect.fn.Return<ReadonlyArray<VersionChange>, ConformanceFailure, RHarness> {
+          ): Effect.fn.Return<
+            ReadonlyArray<VersionChange>,
+            ConformanceFailure | LeftOut,
+            RHarness
+          > {
             if (!page.more) return page.rows;
             const last = Array.last(page.rows);
             if (Option.isNone(last)) {
@@ -1368,40 +1461,7 @@ export const versionChainConformance = <E, R, RHarness = never>(
             "VersionNotFound",
           );
         }));
-      it("is race-safe: two writers expecting the same head cannot both write", () =>
-        Effect.gen(function* () {
-          const { chain } = yield* created();
-          const results = yield* Effect.all(
-            [
-              outcome(
-                chain.update({
-                  id: ID,
-                  patch: { title: "A" },
-                  actorId: ACTOR,
-                  expectedVersion: 0n,
-                }),
-              ),
-              outcome(
-                chain.update({
-                  id: ID,
-                  patch: { title: "B" },
-                  actorId: ACTOR,
-                  expectedVersion: 0n,
-                }),
-              ),
-            ],
-            { concurrency: "unbounded" },
-          );
-          yield* expectEqual(Array.filter(results, (result) => result === "success").length, 1);
-          yield* expectEqual(
-            Array.filter(
-              results,
-              (result) => result === "StaleVersion" || result === "VersionConflict",
-            ).length,
-            1,
-          );
-          yield* expectEqual((yield* value(chain.history(ID))).length, 2);
-        }));
+      if (harness.raceSafe ?? true) raceCases();
     });
 
     const localeCases = () => {
@@ -1454,6 +1514,60 @@ export const versionChainConformance = <E, R, RHarness = never>(
           );
         }));
     });
+
+    const calls: Readonly<
+      Record<
+        ChainOperation,
+        (
+          chain: VersionChain<E, R>,
+        ) => Effect.Effect<
+          unknown,
+          E | NodeAlreadyExists | NodeNotFound | StaleVersion | VersionConflict | VersionNotFound,
+          R
+        >
+      >
+    > = {
+      create: (chain) => chain.create({ id: Option.some(OTHER), state: initial, actorId: ACTOR }),
+      update: (chain) => chain.update({ id: ID, patch: { title: "Next" }, actorId: ACTOR }),
+      restore: (chain) => chain.restore({ id: ID, patch: { title: "Next" }, actorId: ACTOR }),
+      delete: (chain) => chain.delete(ID, ACTOR),
+      restoreVersion: (chain) => chain.restoreVersion(ID, 0n, ACTOR),
+      getVersion: (chain) => chain.getVersion(ID, 0n),
+      history: (chain) => chain.history(ID),
+      head: (chain) => chain.head(ID),
+      versions: (chain) => chain.versions({ limit: 10 }),
+      purge: (chain) => chain.purge(ID),
+    };
+    const leftOutCases = () => {
+      Array.forEach(leftOut, (operation) => {
+        it(`${operation} fails Unsupported, and changes nothing`, () =>
+          Effect.gen(function* () {
+            const { chain } = yield* harness.make;
+            // A backend that can't create still answers for an id it never saw.
+            if (!Array.contains(leftOut, "create")) {
+              yield* value(chain.create({ id: Option.some(ID), state: initial, actorId: ACTOR }));
+            }
+            const before = yield* Effect.exit(run(chain.head(ID)));
+            yield* Effect.matchEffect(run(calls[operation](chain)), {
+              onFailure: (error) =>
+                expectEqual(
+                  Option.map(Stores.unsupportedOf(error), (unsupported) => unsupported.operation),
+                  Option.some(operation),
+                ),
+              onSuccess: (success) =>
+                Effect.fail(
+                  new ConformanceFailure({
+                    message: `${type} conformance: expected ${operation} to fail Unsupported, got ${format(success)}`,
+                  }),
+                ),
+            });
+            yield* expectEqual(yield* Effect.exit(run(chain.head(ID))), before);
+          }));
+      });
+    };
+    if (Array.isReadonlyArrayNonEmpty(leftOut)) {
+      describe("the operations the backend can't do", leftOutCases);
+    }
 
     describe("faults the harness can inject", () => {
       Array.forEach(extending, ([name, write]) => {
