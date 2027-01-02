@@ -1,5 +1,38 @@
 # @thomasfosterau/pulpit-pg
 
+## 0.7.0
+
+### Minor Changes
+
+- [#599](https://github.com/thomasfosterau/pulpit/pull/599) [`29a6609`](https://github.com/thomasfosterau/pulpit/commit/29a660940570e93fcafb69fc5162102b95976b65) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **An area's moderators can moderate it.** Give a leaf `areaModerators`, and someone who is a moderator of one forum category can read the unapproved posts there, approve or reject them, and edit or delete any post there that they can read. Nothing outside their area opens, and nor do private rows or drafts in it. `targetModerators` does the same for comments and member reports, by the area of the thing they name. Moving a post to another area sends it back for review. All of it is opt-in: `moderationHook`, `defineModeration`, `defineReports`, `defineComments`, `defineReplies` and `reviewQueueFilter` each take the moderators, and without them nothing changes.
+
+  In pulpit-pg, `makeReportStore` takes `relations`, which the report list needs for this.
+
+- [#597](https://github.com/thomasfosterau/pulpit/pull/597) [`157fd8d`](https://github.com/thomasfosterau/pulpit/commit/157fd8d80252791d8a6b8759e829ddb60ce4a4a0) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **Roles for one part of a site.** The new `./AreaRoles` module stores who holds which role in an area, such as a forum category's moderators, and gates who may change that. The role names are yours, an area's manager can change only roles below their own, and `holds` and `areasWhere` answer who holds what, for one area and for a list. pulpit-pg's `./AreaRoles` is the table and the store. Account erasure deletes the roles an account holds when you pass `areaRoles`.
+
+- [#575](https://github.com/thomasfosterau/pulpit/pull/575) [`153592e`](https://github.com/thomasfosterau/pulpit/commit/153592eb57278a20e032072d695cd7fe498484a3) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **Image search.** The new `./ImageSearch` finds images by what they show, with or without alt text. You supply a model that embeds images and text in one space (an `ImageEmbedder`); `sweepImageEmbeddings` embeds the library a batch at a time from small renditions, and `imageSearchBranch` joins `hybridSearch` as one more branch. Images have their own model and vectors, so text search and its embeddings don't change.
+
+  - `renditionImages` shows the model what your `RenditionTransform` already renders.
+  - `withImageEmbeddings` wraps a `PurgeStore` so a purge deletes an image's vector with its bytes. Use it wherever you embed images.
+
+  **On PostgreSQL**, `@thomasfosterau/pulpit-pg/ImageEmbeddings` has `makeImageEmbeddingTable`, `makeImageEmbeddingStore` and `makeImageRanking`, with pgvector or `double precision[]` vectors. The ranking is exact, over every image the viewer may see.
+
+  `./Search` also exports `matchEmbeddings`, the check `embedPending` runs on a model's answer.
+
+- [#601](https://github.com/thomasfosterau/pulpit/pull/601) [`1c3e462`](https://github.com/thomasfosterau/pulpit/commit/1c3e46234fbef5960620f7ab4ceb8ad1594ccaca) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - `./Stores`: `makeStores` builds a whole PostgreSQL backend from the tree and tables an application declares, and gives one layer that provides every store to the ready-made stores of `@thomasfosterau/pulpit/Stores`. The layer provides only the stores it has tables for, so a missing one is a type error.
+
+- [#581](https://github.com/thomasfosterau/pulpit/pull/581) [`4f61da7`](https://github.com/thomasfosterau/pulpit/commit/4f61da7f6ae72f04c25953dc1c321b0e84589372) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **The remaining non-tree-bound stores.** `./WorkingCopy` fills the kernel's `WorkingCopyStore` (the autosave buffer) over a `(node_id, user_id)` table: `makeWorkingCopyTable` / `makeWorkingCopyStore`, with the patch as `jsonb`, an upserting `put`, and a bounded `eraseAccount`. `./Notifications` fills the notification seams: `makeOutboxTable` / `makeOutboxStore` (one row per event, `enqueue` minting ids in the caller's transaction, `pending` oldest first, idempotent `markProcessed`), `makeInboxTable` / `makeInboxStore` (keyed by the event's id, `ON CONFLICT DO NOTHING` add, paged newest-first `list`, recipient-scoped `markRead` and `unreadCount`), and `makePreferenceTable` / `makePreferenceStore` (`text[]` channels and muted kinds, upserting `set`). Each database suite runs against the kernel's in-memory fakes on PGlite and on a PostgreSQL server.
+
+### Patch Changes
+
+- [#596](https://github.com/thomasfosterau/pulpit/pull/596) [`553ff3e`](https://github.com/thomasfosterau/pulpit/commit/553ff3e3338184ba1758854851e76d795096bfd8) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **Fixed: a feed's next page could skip posts.** PostgreSQL dates a row to the microsecond, but a page's cursor holds milliseconds. Posts that shared the millisecond of a page's last post, such as posts imported in one transaction, were left out of every later page. Lists now compare and sort timestamps to the millisecond, and order rows of one millisecond by id.
+
+  A list sorted by a timestamp now sorts on `date_trunc('milliseconds', …)`, so PostgreSQL can't read that order from a plain index on the column. Filters on a timestamp can still use one.
+
+- [#586](https://github.com/thomasfosterau/pulpit/pull/586) [`b7fd65a`](https://github.com/thomasfosterau/pulpit/commit/b7fd65a9d18f07f6bb6370b9a281172c44278c8b) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - Spell out the one-letter parameter names in the declarations and doc comments, so an editor shows what each argument is. Behaviour is unchanged.
+- Updated dependencies [[`29a6609`](https://github.com/thomasfosterau/pulpit/commit/29a660940570e93fcafb69fc5162102b95976b65), [`157fd8d`](https://github.com/thomasfosterau/pulpit/commit/157fd8d80252791d8a6b8759e829ddb60ce4a4a0), [`153592e`](https://github.com/thomasfosterau/pulpit/commit/153592eb57278a20e032072d695cd7fe498484a3), [`509cd3b`](https://github.com/thomasfosterau/pulpit/commit/509cd3b32b6e1e67940d781e9cabbe85e8120c47), [`63cb280`](https://github.com/thomasfosterau/pulpit/commit/63cb28091c33e3918c19abc441ba225ccf91024a), [`a3227f9`](https://github.com/thomasfosterau/pulpit/commit/a3227f9156e0f97ea76ebf3fbcc281fa3987aee6), [`b7fd65a`](https://github.com/thomasfosterau/pulpit/commit/b7fd65a9d18f07f6bb6370b9a281172c44278c8b), [`71c82be`](https://github.com/thomasfosterau/pulpit/commit/71c82be19c0357e4f8210062c6faba1e7cc1363d)]:
+  - @thomasfosterau/pulpit@0.7.0
+
 ## 0.6.0
 
 ### Minor Changes

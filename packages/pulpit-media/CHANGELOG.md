@@ -1,5 +1,15 @@
 # @thomasfosterau/pulpit-media
 
+## 0.7.0
+
+### Patch Changes
+
+- [#578](https://github.com/thomasfosterau/pulpit/pull/578) [`c5c056b`](https://github.com/thomasfosterau/pulpit/commit/c5c056bc391e13424494749c06565f2be2198323) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **Renditions render through a fused thumbnail.** `imageRenditions` now renders a rendition with no edits and no ratio through effect-media's `Image.thumbnail` (effect-media 0.4.0): upright, no wider than the policy's width, never enlarged, encoded once. On a backend that shrinks as it reads — sharp, Cloudflare Images — the full-size pixels never reach the process, so a 12-megapixel phone photo renders on a Worker at the documented ~8-megapixel limit. A rendition with edits or a ratio crop still needs the pixels and decodes the whole original, as does a plain rendition on a backend without the fused operation (such as effect-media-wasm), where `Limits` still applies. The catalog moves to `@thomasfosterau/effect-media` ^0.4.0.
+
+- [#586](https://github.com/thomasfosterau/pulpit/pull/586) [`b7fd65a`](https://github.com/thomasfosterau/pulpit/commit/b7fd65a9d18f07f6bb6370b9a281172c44278c8b) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - Spell out the one-letter parameter names in the declarations and doc comments, so an editor shows what each argument is. Behaviour is unchanged.
+- Updated dependencies [[`29a6609`](https://github.com/thomasfosterau/pulpit/commit/29a660940570e93fcafb69fc5162102b95976b65), [`157fd8d`](https://github.com/thomasfosterau/pulpit/commit/157fd8d80252791d8a6b8759e829ddb60ce4a4a0), [`153592e`](https://github.com/thomasfosterau/pulpit/commit/153592eb57278a20e032072d695cd7fe498484a3), [`509cd3b`](https://github.com/thomasfosterau/pulpit/commit/509cd3b32b6e1e67940d781e9cabbe85e8120c47), [`63cb280`](https://github.com/thomasfosterau/pulpit/commit/63cb28091c33e3918c19abc441ba225ccf91024a), [`a3227f9`](https://github.com/thomasfosterau/pulpit/commit/a3227f9156e0f97ea76ebf3fbcc281fa3987aee6), [`b7fd65a`](https://github.com/thomasfosterau/pulpit/commit/b7fd65a9d18f07f6bb6370b9a281172c44278c8b), [`71c82be`](https://github.com/thomasfosterau/pulpit/commit/71c82be19c0357e4f8210062c6faba1e7cc1363d)]:
+  - @thomasfosterau/pulpit@0.7.0
+
 ## 0.6.0
 
 ### Minor Changes
