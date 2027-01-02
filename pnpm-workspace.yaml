@@ -75,6 +75,10 @@ overrides:
   effect: "catalog:"
   # @effect/docgen's peer; `scripts/tsx` runs its examples with `vpx` instead.
   tsx: "-"
+  # Under @effect/docgen: these majors' advisories are fixed only in the next one. docgen calls
+  # `glob()` alone and ts-morph `minimatch()` alone, which both keep. Drop each once docgen moves.
+  glob@14: ^15.0.14
+  minimatch@10: ^11.0.25
   vite@*: "catalog:"
   vitest@*: "catalog:"
 nodeLinker: hoisted
