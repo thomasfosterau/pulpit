@@ -20,6 +20,8 @@
  * - An `Exists` is `col IN (<subquery>)` over a {@link FilterRelation}'s
  *   members, never a materialised array.
  * - A string orders and sorts by code point: `col::text COLLATE "C"`.
+ * - An instant compares with a `Date`, and sorts, to the millisecond, as the
+ *   kernel's `Date` holds it; the column may hold microseconds.
  * - The kernel's `now` is the database's `now()`.
  * - An order is `<key> ASC|DESC NULLS LAST, …, id ASC`.
  *
@@ -53,6 +55,7 @@ import { unbound } from "@thomasfosterau/effect-orm/Query";
 import * as Table from "@thomasfosterau/effect-orm/Table";
 import { columnOf } from "@thomasfosterau/effect-orm-domain/VersionTree";
 import * as Array from "effect/Array";
+import * as DateTime from "effect/DateTime";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -179,6 +182,23 @@ const never: FilterPredicate = condition(sql`false`);
 /** The predicate every row satisfies, inside a combinator. */
 const always: FilterPredicate = condition(sql`true`);
 
+const EPOCH = DateTime.toDate(DateTime.makeUnsafe(0));
+
+/** Whether a decoded type is an instant: a `Date`, the chain's own `DateTime.Utc`, or a union of them (`NULL` aside). */
+const isInstantAst = (ast: SchemaAST.AST): boolean => {
+  if (SchemaAST.isUnion(ast)) {
+    const present = Array.filter(ast.types, (member) => !SchemaAST.isNull(member));
+    return Array.isReadonlyArrayNonEmpty(present) && Array.every(present, isInstantAst);
+  }
+  if (!SchemaAST.isDeclaration(ast)) return false;
+  const accepts = Schema.is(Schema.make(ast));
+  return accepts(EPOCH) || accepts(DateTime.fromDateUnsafe(EPOCH));
+};
+
+/** Whether a column decodes to an instant, and so compares and sorts to the millisecond. */
+const isInstantColumn = (column: FilterColumn): boolean =>
+  isInstantAst(SchemaAST.toType(nonNull(column.schema).ast));
+
 const operators = { eq: "=", ne: "<>", gt: ">", gte: ">=", lt: "<", lte: "<=" } as const;
 type Comparison = keyof typeof operators;
 const opposites = { eq: "ne", ne: "eq", gt: "lte", gte: "lt", lt: "gte", lte: "gt" } as const;
@@ -186,6 +206,7 @@ const opposites = { eq: "ne", ne: "eq", gt: "lte", gte: "lt", lt: "gte", lte: "g
 /** A usable comparand, read as it binds; its kind says how the column reads against it. */
 interface Bound {
   readonly isText: boolean;
+  readonly isInstant?: boolean;
   readonly sql: AnyExpr;
 }
 
@@ -204,11 +225,28 @@ const bound = (
       const infinity = sql.raw(comparand > 0 ? "'Infinity'" : "'-Infinity'");
       return { isText: false, sql: sql`${infinity}::float8` };
     }
-    return { isText: Predicate.isString(comparand), sql: sql`${comparand}` };
+    return {
+      isText: Predicate.isString(comparand),
+      isInstant: comparand instanceof Date,
+      sql: sql`${comparand}`,
+    };
   });
+
+/**
+ * `col > $v` and `col <= $v` for a `Date`, which is whole to the millisecond
+ * where the column holds microseconds: the whole of `$v`'s millisecond is
+ * `$v`. Moving the bound, not truncating the column, keeps an index usable;
+ * `<` and `>=` read the same either way.
+ */
+const nextMillisecond = (value: Bound): AnyExpr =>
+  sql`${value.sql}::timestamptz + interval '1 millisecond'`;
 
 /** `col <op> $v`: an equality over {@link operand}, a string's order by code point. */
 const compare = (op: Comparison, column: FilterColumn, value: Bound): FilterPredicate => {
+  if (value.isInstant === true && isInstantColumn(column)) {
+    if (op === "gt") return condition(sql`${column} >= ${nextMillisecond(value)}`);
+    if (op === "lte") return condition(sql`${column} < ${nextMillisecond(value)}`);
+  }
   const isOrder = op !== "eq" && op !== "ne";
   const left = isOrder ? (value.isText ? codePoint(column) : column) : operand(column);
   return condition(sql`${left} ${sql.raw(operators[op])} ${value.sql}`);
@@ -381,10 +419,16 @@ const render = (filter: ListFilter, reading: Reading): FilterPredicate => {
 const opposite = (constant: FilterPredicate): FilterPredicate =>
   constant === never ? always : never;
 
+/** What a column sorts by: a string its code points, an instant its millisecond, all a keyset cursor's `Date` holds. */
+const orderKey = (column: FilterColumn): AnyExpr => {
+  if (isStringColumn(column)) return codePoint(column);
+  return isInstantColumn(column) ? sql`date_trunc('milliseconds', ${column})` : column;
+};
+
 /**
  * Render a checked list order over `columns` as `ORDER BY` terms: each key
  * `ASC|DESC NULLS LAST` (a string key by code point, `col::text COLLATE
- * "C"`), closed by `id ASC`. `orderBy` arrives checked by the kernel (every
+ * "C"`, a timestamp to the millisecond), closed by `id ASC`. `orderBy` arrives checked by the kernel (every
  * column sortable, no column twice); a key `columns` lacks is skipped, which
  * never changes which rows a list reads.
  *
@@ -398,7 +442,7 @@ export const renderListOrder = (
   ...Array.flatMap(orderBy, ({ column, direction }) =>
     Option.toArray(
       Option.map(Record.get(columns, column), (anyExpr) => {
-        const key = isStringColumn(anyExpr) ? codePoint(anyExpr) : anyExpr;
+        const key = orderKey(anyExpr);
         return direction === "asc" ? asc(key, { nulls: "last" }) : desc(key, { nulls: "last" });
       }),
     ),
