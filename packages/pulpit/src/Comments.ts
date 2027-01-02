@@ -1,6 +1,7 @@
 /**
  * **The comments family** — threaded comments on any node, as versioned
  * owned leaves, behind the target's own read gate and the moderation gate.
+ * It is the preset of `./Replies` for a leaf that always has a target.
  *
  * The behavioural spec is gardeneria's `apps/api/src/operations/comments.ts`
  * (`isCommentReadableBy`, `moderationVisibilityFilter`,
@@ -50,7 +51,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { always, and, eq, MAX_PAGE_LIMIT, or, type ListFilter, type Page } from "./Filter.ts";
+import { always, eq, or, type ListFilter, type Page } from "./Filter.ts";
 import type { ModerationDeclaration } from "./Moderation.ts";
 import type { WriteRejected } from "./Hooks.ts";
 import type { InvalidListOrder, LeafRow, LeafStore, ListOrder, SubtypeOps } from "./Subtype.ts";
@@ -63,6 +64,7 @@ import {
   type VersionConflict,
 } from "./VersionChain.ts";
 import { knownViewerOf } from "./internal/delegated-access.ts";
+import { depthOf, placed, replyGates } from "./internal/reply-gates.ts";
 
 // ── Errors ────────────────────────────────────────────────────────────
 
@@ -263,12 +265,6 @@ export interface CommentOps<Resource, E, R> {
   ) => Effect.Effect<Page<Resource>, NodeNotFound | InvalidListOrder | E, R>;
 }
 
-/** A row's stored depth: `0` for a top-level comment; a value that is no number reads as past every limit. */
-const depthOf = (row: LeafRow): number => {
-  const depth = row["depth"];
-  return Predicate.isNumber(depth) ? depth : Number.POSITIVE_INFINITY;
-};
-
 /**
  * Bind a comments family over its comment leaf. Edits, deletes and history
  * stay the comment leaf's own operations.
@@ -278,7 +274,7 @@ const depthOf = (row: LeafRow): number => {
 export const defineComments = <Resource, E, R>(
   definition: CommentsDefinition<Resource, E, R>,
 ): CommentOps<Resource, E, R> => {
-  const { comments, leaves, policy } = definition;
+  const { comments, policy } = definition;
   const type = comments.type;
   const maxDepth = definition.maxDepth ?? 1;
   if (!Number.isSafeInteger(maxDepth) || maxDepth < 0) {
@@ -291,91 +287,48 @@ export const defineComments = <Resource, E, R>(
     stateColumn: definition.moderation.column,
   };
 
-  /** The target gate: the target leaf's own read, as the viewer. */
-  const targetReadable = (targetType: string, targetId: string) =>
-    Option.match(Option.fromUndefinedOr(definition.targets[targetType]), {
-      onNone: () => Effect.fail(new NodeNotFound({ type: targetType, id: targetId })),
-      onSome: (target) => Effect.asVoid(target.get(targetId)),
-    });
-
-  /** The comment row a viewer may read, through all three gates, or `NodeNotFound`. */
-  const readableRow = Effect.fnUntraced(function* (viewer: Viewer, id: string) {
-    const resource = yield* comments.get(id);
-    const row = yield* leaves.get(id);
-    if (Option.isNone(row) || !canViewModerated(viewer, policy, columns, row.value)) {
-      return yield* new NodeNotFound({ type, id });
-    }
-    const targetType = row.value["targetType"];
-    const targetId = row.value["targetId"];
-    if (!Predicate.isString(targetType) || !Predicate.isString(targetId)) {
-      return yield* new NodeNotFound({ type, id });
-    }
-    // A comment on a target the viewer can't read is missing to them.
-    yield* Effect.mapError(
-      targetReadable(targetType, targetId),
-      () => new NodeNotFound({ type, id }),
-    );
-
-    return { resource, row: row.value };
+  const gates = replyGates({
+    type,
+    get: comments.get,
+    row: definition.leaves.get,
+    targets: definition.targets,
+    starters: false,
+    admits: (viewer, row) => canViewModerated(viewer, policy, columns, row),
+    admitted: (viewer) => moderationListFilter(viewer, policy, columns),
   });
 
   const create = Effect.fn(`${type}.comments.create`)(function* (input: CommentCreate) {
     const viewer = yield* knownViewerOf(definition.viewer);
-    yield* targetReadable(input.targetType, input.targetId);
+    const target = { type: input.targetType, id: input.targetId };
+    yield* gates.targetReadable(viewer, target);
     let depth = 0;
     if (Option.isSome(input.parentId)) {
       const parentId = input.parentId.value;
-      const parent = yield* readableRow(viewer, parentId);
-      if (
-        parent.row["targetId"] !== input.targetId ||
-        parent.row["targetType"] !== input.targetType
-      ) {
+      const { row } = yield* gates.readable(viewer, parentId);
+      if (row["targetId"] !== target.id || row["targetType"] !== target.type) {
         return yield* new NodeNotFound({ type, id: parentId });
       }
-      depth = depthOf(parent.row) + 1;
+      depth = depthOf(row) + 1;
       if (depth > maxDepth) return yield* new CommentDepthExceeded({ type, parentId, maxDepth });
     }
-    return yield* comments.create({
-      id: input.id,
-      state: {
-        ...input.state,
-        targetType: input.targetType,
-        targetId: input.targetId,
-        parentId: Option.getOrNull(input.parentId),
+    return yield* comments.create(
+      placed(input, {
+        target: Option.some(target),
+        parentId: input.parentId,
         depth,
-      },
-    });
+      }),
+    );
   });
 
   const get = Effect.fn(`${type}.comments.get`)(function* (id: string) {
-    return (yield* readableRow(yield* knownViewerOf(definition.viewer), id)).resource;
+    return (yield* gates.readable(yield* knownViewerOf(definition.viewer), id)).resource;
   });
 
   const listByTarget = Effect.fn(`${type}.comments.listByTarget`)(function* (
     request: CommentListRequest,
   ) {
     const viewer = yield* knownViewerOf(definition.viewer);
-    yield* targetReadable(request.targetType, request.targetId);
-    const parent = Option.match(request.parentId, {
-      onNone: (): ListFilter => always,
-      onSome: (parentId) =>
-        Option.match(parentId, {
-          onNone: (): ListFilter => eq("depth", 0),
-          onSome: (id) => eq("parentId", id),
-        }),
-    });
-    return yield* comments.list({
-      where: and(
-        eq("targetType", request.targetType),
-        eq("targetId", request.targetId),
-        moderationListFilter(viewer, policy, columns),
-        parent,
-      ),
-      includeDeleted: request.includeDeleted,
-      limit: Math.min(request.limit, MAX_PAGE_LIMIT),
-      offset: request.offset,
-      orderBy: request.orderBy ?? [],
-    });
+    return yield* comments.list(yield* gates.threadPage(viewer, request));
   });
 
   return { create, get, listByTarget };

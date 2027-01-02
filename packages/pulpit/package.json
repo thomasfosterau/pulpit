@@ -63,6 +63,7 @@
     "./Moderation": "./src/Moderation.ts",
     "./WorkingCopy": "./src/WorkingCopy.ts",
     "./Comments": "./src/Comments.ts",
+    "./Replies": "./src/Replies.ts",
     "./Purge": "./src/Purge.ts",
     "./Erasure": "./src/Erasure.ts",
     "./Export": "./src/Export.ts",
@@ -199,6 +200,10 @@
       "./Comments": {
         "types": "./dist/Comments.d.ts",
         "default": "./dist/Comments.js"
+      },
+      "./Replies": {
+        "types": "./dist/Replies.d.ts",
+        "default": "./dist/Replies.js"
       },
       "./Purge": {
         "types": "./dist/Purge.d.ts",

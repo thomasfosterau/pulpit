@@ -20,6 +20,7 @@ import {
   Blobs,
   Budgets,
   Comments,
+  Replies,
   Content,
   Documents,
   Edges,
@@ -272,6 +273,7 @@ import {
   type CommentListRequest,
   type CommentsDefinition,
 } from "@thomasfosterau/pulpit/Comments";
+import { defineReplies } from "@thomasfosterau/pulpit/Replies";
 import {
   definePurge,
   type PurgeDefinition,
@@ -1442,6 +1444,7 @@ export type _PublicResource = Assert<
 // ── comments ─────────────────────────────────────────────────────────────
 
 export type _CommentsBarrel = Assert<Equals<typeof Comments.defineComments, typeof defineComments>>;
+export type _RepliesBarrel = Assert<Equals<typeof Replies.defineReplies, typeof defineReplies>>;
 export type _DepthError = Assert<Equals<CommentDepthExceeded["maxDepth"], number>>;
 
 // ── purge ────────────────────────────────────────────────────────────────

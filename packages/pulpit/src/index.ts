@@ -157,6 +157,12 @@ export * as WorkingCopy from "./WorkingCopy.ts";
 export * as Comments from "./Comments.ts";
 
 /**
+ * Replies: the capability that lets any leaf be a reply (`defineReplies`), for
+ * forum replies, social posts and threads of a leaf's own.
+ */
+export * as Replies from "./Replies.ts";
+
+/**
  * Purge: erasure, the one destructive path through a node's history. It
  * hard-deletes a node's chain and the rows kept for it, then the documents
  * and bytes nothing else references (`definePurge` over a `PurgeStore`).
