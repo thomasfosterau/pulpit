@@ -41,6 +41,7 @@ import {
   Links,
   Social,
   AreaRoles,
+  Sites,
   Stores,
   Audience,
   Discovery,
@@ -378,6 +379,7 @@ import {
   type SocialStore,
 } from "@thomasfosterau/pulpit/Social";
 import { defineAreaRoles } from "@thomasfosterau/pulpit/AreaRoles";
+import { CurrentSite, siteChain, siteLeaves } from "@thomasfosterau/pulpit/Sites";
 import { chain as chainService, type Store } from "@thomasfosterau/pulpit/Stores";
 import {
   audienceSeam,
@@ -1732,6 +1734,14 @@ export const socialSeam = socialFollowers(socialStore);
 
 export type _AreaRolesBarrel = Assert<
   Equals<typeof AreaRoles.defineAreaRoles, typeof defineAreaRoles>
+>;
+export type _SitesBarrel = Assert<Equals<typeof Sites.siteChain, typeof siteChain>>;
+// The site is required by every wrapped store, whatever the store itself needs.
+export type _SiteLeaves = Assert<
+  Equals<
+    ReturnType<typeof siteLeaves<LeafRow, StoreFailure, Transaction>>,
+    LeafStore<LeafRow, StoreFailure, Transaction | CurrentSite>
+  >
 >;
 export type _AudienceBarrel = Assert<Equals<typeof Audience.defineAudience, typeof defineAudience>>;
 export type _Members = Assert<
