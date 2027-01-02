@@ -267,6 +267,12 @@ export * as Audience from "./Audience.ts";
 export * as AreaRoles from "./AreaRoles.ts";
 
 /**
+ * Many sites on one install: a type's stores kept inside the site a request
+ * names (`siteChain`, `siteLeaves`, `siteLiveView`, over `CurrentSite`).
+ */
+export * as Sites from "./Sites.ts";
+
+/**
  * Discovery: the keyset-paged enumeration of what a leaf's feeds and
  * sitemap list (anonymously readable, publicly serveable, live, routable),
  * the per-family metadata projection, and the purge-hint after hook

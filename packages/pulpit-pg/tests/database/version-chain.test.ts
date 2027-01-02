@@ -13,7 +13,8 @@
  */
 
 import { Expr } from "@thomasfosterau/effect-orm";
-import { eq } from "@thomasfosterau/pulpit/Filter";
+import { always, eq } from "@thomasfosterau/pulpit/Filter";
+import { CurrentSite, siteChain, siteLeaves } from "@thomasfosterau/pulpit/Sites";
 import { versionChainConformance } from "@thomasfosterau/pulpit/testing";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -54,6 +55,9 @@ versionChainConformance(
   },
   { describe, it: it.live },
 );
+
+const onBlog = Effect.provideService(CurrentSite, "blog");
+const onShop = Effect.provideService(CurrentSite, "shop");
 
 describe("makeVersionChains over the database — beyond the conformance suite", () => {
   const ID = "00000000-0000-4000-8000-0000000000a1";
@@ -159,6 +163,33 @@ describe("makeVersionChains over the database — beyond the conformance suite",
         stores.links.list({ where: eq("listId", "l-1"), orderBy: [], limit: 10, offset: 0 }),
       );
       expect(listed.rows.map((found) => found.id)).toEqual([ID]);
+    }),
+  );
+
+  it.live("keeps each site to its own rows (SITE-001)", () =>
+    Effect.gen(function* () {
+      yield* exec(truncate);
+      const column = "listId";
+      const links = siteChain({
+        type: "links",
+        chain: chains.links,
+        leaves: stores.links,
+        column,
+      });
+      const rows = siteLeaves(stores.links, { column });
+      const draft = (href: string) => ({ id: Option.none(), state: { href }, actorId });
+      const mine = yield* transact(onBlog(links.create(draft("/a"))));
+      const theirs = yield* transact(onShop(links.create(draft("/b"))));
+
+      const all = { where: always, orderBy: [], limit: 10, offset: 0 };
+      const page = yield* transact(onBlog(rows.list(all)));
+      expect([page.total, page.rows.map((row) => row.id)]).toEqual([1, [mine.id]]);
+      const hrefs = yield* transact(onBlog(rows.distinct({ ...all, column: "href" })));
+      expect(hrefs.rows).toEqual(["/a"]);
+      const taken = { id: theirs.id, patch: { href: "/c" }, actorId };
+      expect((yield* Effect.flip(transact(onBlog(links.update(taken)))))._tag).toBe("NodeNotFound");
+      const changes = yield* transact(onBlog(links.versions({ limit: 1 })));
+      expect([changes.more, changes.rows.map((row) => row.id)]).toEqual([false, [mine.id]]);
     }),
   );
 });
