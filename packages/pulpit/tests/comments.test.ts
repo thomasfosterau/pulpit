@@ -524,3 +524,12 @@ describe("defineComments — reply depth", () => {
     expect(() => world(1.5)).toThrow(CommentDeclarationError);
   });
 });
+
+describe("an undeclared target type", () => {
+  it.effect.each(["nothing", "constructor"])("%s is missing", (targetType) =>
+    Effect.gen(function* () {
+      const { comment } = world();
+      expect(yield* tagOf(comment("x", { targetType }))).toEqual(Option.some("NodeNotFound"));
+    }),
+  );
+});

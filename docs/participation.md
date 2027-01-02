@@ -40,6 +40,53 @@ const comments = defineComments({
 
 **Entry points:** `defineComments`, `CommentsDefinition`, `CommentOps`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
 
+## `./Replies`
+
+Any leaf can be a reply. `defineReplies` adds a place in a thread, and the gates that go with it, to a leaf you already have. `defineComments` is its preset for moderated comments with a depth limit.
+
+```ts
+import { defineReplies } from "@thomasfosterau/pulpit/Replies";
+
+// A forum reply always belongs to a topic, which is a leaf of its own.
+const forumReplies = defineReplies({
+  replies: replyOps,
+  leaves: replyLeaves,
+  targets: { topics: topicOps },
+  viewer,
+  policy,
+  moderation: { authorColumn: "ownerId", stateColumn: "moderationState" },
+});
+
+// A social post may answer nothing, another post, or an article.
+const posts = defineReplies({
+  replies: postOps,
+  leaves: postLeaves,
+  targets: { articles: articleOps },
+  startsThreads: true,
+  viewer,
+  policy,
+});
+
+posts.create({ id, replyTo: Option.none(), state }); // starts a thread
+posts.create({ id, replyTo: Option.some({ type: "posts", id: postId }), state }); // answers a post
+```
+
+- **The leaf needs four columns**, which `create` alone writes. Leave them out of the leaf's update input, because a reply never moves.
+
+  | Column                   | A thread's start | An answer to the root | An answer to a reply   |
+  | ------------------------ | ---------------- | --------------------- | ---------------------- |
+  | `targetType`, `targetId` | `null`           | the root              | the root               |
+  | `parentId`               | `null`           | `null`                | the reply it answers   |
+  | `depth`                  | `0`              | `0`                   | the parent's, plus one |
+
+- **You pass only the node being answered** (`replyTo`). The root and the depth come from that node, so they can't disagree with it.
+- **The root is another leaf's node, or a thread's start.** `startsThreads` lets a node answer nothing. Without it, such a create fails `ReplyTargetRequired` (422).
+- **Every gate must admit the viewer** (`SEC-AUTH-ENUM-001`): the leaf's own `get`, the moderation state if you pass `moderation`, and the root's own read. Anything else is `NodeNotFound`. So when a thread's start is deleted or made private, this family stops showing its replies. The leaf's own `get` and `list` don't apply the root or moderation gate.
+- **Depth is unlimited** unless you pass `maxDepth`. A reply past it fails `ReplyDepthExceeded` (422).
+- **Reposts and quotes** are an edge family, not replies: see [reshares](structure.md#relations).
+
+**Entry points:** `defineReplies`, `RepliesDefinition`, `ReplyOps`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
+
 ## `./Reactions`
 
 Reactions, after gardeneria's `social.reactions`: likes and their kin on any node.
@@ -63,7 +110,7 @@ reactions.tally(pageOfPostIds); // HashMap<postId, { counts, total }>
 - **The kinds are the family's.** `reactionKinds(kinds)` throws `ReactionDeclarationError` at import for no kind, an empty one or a repeated one; `react` with an undeclared kind fails `InvalidReactionKind` (422). The kernel holds no list of kinds.
 - **The target's read gate on every operation** (`SEC-AUTH-ENUM-001`). `react` and `unreact` on a node the viewer can't read fail `NodeNotFound`, never `Forbidden`. `tally(nodeIds)` answers only for the nodes the viewer can read (a hidden or missing one has no key; a readable one with no reaction has a zero tally), in one `getMany` and one grouped store read (`PERF-DB-001`); more than `MAX_SET_VALUES` ids reads nothing (`SEC-INPUT-003`). `mine({ limit, offset })` is the viewer's own reactions, newest first, omitting one whose node is now hidden from them.
 - **Account erasure** deletes a member's reactions through the store's `eraseAccount`; no reaction operation exposes it.
-- **Block and mute** suppress interaction only: a family gates `react` on the social graph once it lands; a tally counts every account's reaction.
+- **Block and mute** suppress interaction only: a family that wants a block to stop reactions checks [`./Social`](#social)'s `interactionAllowed` before it calls `react`; a tally counts every account's reaction.
 
 **Entry points:** `defineReactions`, `ReactionsDefinition`, `ReactionOps`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
 

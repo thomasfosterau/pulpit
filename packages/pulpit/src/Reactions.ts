@@ -27,9 +27,9 @@
  *   {@link ReactionStore.eraseAccount}, which the erasure operation calls;
  *   no reaction operation exposes it.
  *
- * Mute and block suppress interaction only, which a family
- * enforces with its own gate around `react` once the social graph lands;
- * a tally counts every account's reactions.
+ * Mute and block suppress interaction only: a family that wants a block to
+ * stop reactions checks `./Social`'s `interactionAllowed` before it calls
+ * `react`. A tally counts every account's reactions.
  *
  * The module guide: https://github.com/thomasfosterau/pulpit/blob/trunk/docs/participation.md#reactions.
  *
