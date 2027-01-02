@@ -272,9 +272,56 @@ isIn("categoryId", areaRoles.areasWhere(viewer, "category", "moderator")); // th
 - **Deleting an area:** call `removeArea` in the same transaction, or an area made later with the same id starts with the old one's roles.
 - **Account erasure** deletes the roles the account holds, in bounded batches, through the erasure definition's `areaRoles`. An area left with no owner is an administrator's to staff.
 
-**This module only answers who holds what.** The kernel's own write and moderation gates still ask the site-wide `AccessPolicy`; use `holds` and `areasWhere` in your operations to act on an area's roles.
+### Moderating an area
 
-**Entry points:** `defineAreaRoles`, `AreaRolesDefinition`, `AreaRolesOps`, and the `AreaRoleStore` seam ([seams.md](seams.md#arearolestoree-r-the-area-role-table)). Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
+By itself the module only answers who holds what: the write and moderation gates ask the site-wide `AccessPolicy`. To let an area's moderators moderate it, give the gates an `AreaModerators`:
+
+```ts
+import { areaModerators, targetModerators } from "@thomasfosterau/pulpit/AreaRoles";
+
+// A topic names its category in a column.
+const byCategory = areaModerators({
+  roles: areaRoles,
+  areaType: "category",
+  column: "categoryId",
+  min: "moderator",
+});
+const topicArea = { leaves: topicLeaves, moderators: byCategory };
+
+const topics = defineSubtype({
+  // …the leaf's declaration, with access: ownedAccess({ moderation: true })…
+  areaModerators: byCategory,
+  hooks: Effect.succeed({ before: [moderationHook(declaration, policy, topicArea)], after: [] }),
+});
+const moderation = defineModeration({
+  target: topics,
+  declaration,
+  viewer,
+  policy,
+  area: topicArea,
+});
+reviewQueueFilter(viewer, policy, "moderationState", byCategory); // the pending topics in their categories
+
+// A comment or a report is in the area of the topic it names.
+const byTopic = targetModerators({ topics: { ...topicArea, relation: "topicRows" } });
+const reports = defineReports({
+  target: topics,
+  reports: reportStore,
+  viewer,
+  policy,
+  moderation,
+  areaModerators: byTopic,
+});
+```
+
+- **What it opens.** In their area, and only there, a moderator reads unapproved rows, decides on them, and passes the leaf's write gate: edit, delete, restore and history, earlier versions included. They read and resolve the reports against rows there.
+- **What stays closed.** A private row, a draft, and a `followers` or `group` row they aren't in the audience of, even in their area. So does a row in no area, and on a publish-gated leaf a head that isn't live. The site-wide rungs are unchanged.
+- **Moving a row to another area is a re-review.** An approved row goes back to `pending`, whoever moves it. Deciding in the same write needs the role in both areas, so nobody can approve a row into an area they don't moderate.
+- **Comments and replies:** give `targetModerators` to the comment leaf, its `moderationHook`, and `defineComments` or `defineReplies` as `areaModerators`. The target is read as it is now, so a topic that changes category takes its comments and reports with it. On a leaf whose thread starts name their area and whose replies don't, combine the two with `anyModerators`.
+- **The relation** is the target leaf's view by id. In pulpit-pg it is `tableRelation(views.leaves.topics, "id")`, among the `relations` of each store that lists comments or reports, with the area role store's own. A missing relation lists nothing. Both sides of each comparison must have one column type: an area's id is `text`, a node's is `uuid`.
+- **Every part is opt-in, and a part left out stays closed.** Edges, proposals and write budgets still ask the site-wide policy. Pass `areaModerators` to `searchScopeFilter` and `defineTags` too if an area's moderators should find unapproved rows there.
+
+**Entry points:** `defineAreaRoles`, `AreaRolesDefinition`, `AreaRolesOps`, `areaModerators`, `targetModerators`, `anyModerators`, and the `AreaRoleStore` seam ([seams.md](seams.md#arearolestoree-r-the-area-role-table)). Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
 
 ## `./ShareLinks`
 

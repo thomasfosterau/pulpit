@@ -332,7 +332,7 @@ The kernel's `ReportStore` ([seams.md → `ReportStore`](seams.md#reportstoree-r
   - `target_node_id` references the identity row and cascades, so `purge` takes a node's reports with it.
   - `status` is CHECKed to `open`, `resolved` and `dismissed`, and a second CHECK holds `resolved_at` and `resolved_by` `NULL` exactly on an open row. `filed_at` defaults to `now()`.
   - `reporter_id`, `target_node_id` and the open rows (`filed_at DESC, id DESC WHERE status = 'open'`, the queue's order) are indexed.
-- **`makeReportStore({ table, identity, client })`** binds the store, every call in the caller's transaction.
+- **`makeReportStore({ table, identity, client, relations? })`** binds the store, every call in the caller's transaction. `relations` are the sets `list`'s filter may read, for [an area's moderators](participation.md#moderating-an-area).
   - **`get`, `lock` and `list`** join the identity table for `targetType`.
   - **`list`** renders its filter over `id`, `reporterId`, `targetId`, `targetType` and `status` through [`./Filter`](#filter), orders `filed_at DESC, id DESC`, and reads the unpaged total off `count(*) OVER ()` by default, or one extra row and `more` with `total: false`. A default page past the end has no row to carry the total, so it counts the matching rows again.
   - **`lock`** is the row `FOR UPDATE OF` the report alone, so two resolutions of one report serialise.

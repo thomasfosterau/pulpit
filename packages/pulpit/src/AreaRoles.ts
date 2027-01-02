@@ -21,7 +21,9 @@
  * - **Erasing an account** (`./Erasure`'s `areaRoles`) deletes the roles it
  *   holds. An area left without a manager is an administrator's to staff.
  *
- * This module answers who holds what; it opens no write gate by itself.
+ * This module answers who holds what. It opens a gate only where an
+ * application asks: {@link areaModerators} and {@link targetModerators} give a
+ * leaf, its moderation and its reports the moderators of each area.
  *
  * The module guide: https://github.com/thomasfosterau/pulpit/blob/trunk/docs/participation.md#arearoles.
  *
@@ -30,11 +32,26 @@
  * @since 0.7.0
  */
 
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { Ladder } from "@thomasfosterau/effect-auth";
-import { noMembers, pageWindow, type MemberSet, type Page } from "./Filter.ts";
+import type { AreaModeratedLeaf, AreaModerators } from "./Access.ts";
+import {
+  and,
+  eq,
+  isIn,
+  membersWhere,
+  never,
+  noMembers,
+  or,
+  pageWindow,
+  type MemberSet,
+  type Page,
+} from "./Filter.ts";
 import { knownViewer, knownViewerOf } from "./internal/delegated-access.ts";
 import { nowDate, signedIn as signedInAs } from "./internal/plain-rows.ts";
 import { Forbidden, type Unauthorized, type Viewer, type ViewerAccount } from "./Viewer.ts";
@@ -444,3 +461,142 @@ export const defineAreaRoles = <Rung extends string, E, R>(
       }),
   };
 };
+
+// ── Moderating an area ────────────────────────────────────────────────
+
+/**
+ * The moderators of the area a row names in one of its columns: an
+ * {@link AreaModerators} for `defineSubtype`, `moderationHook`,
+ * `defineModeration` and `reviewQueueFilter`. A row whose column holds no
+ * string is in no area, and the moderate rung alone moderates it.
+ *
+ * @example
+ * ```ts
+ * import { deepStrictEqual, strictEqual } from "node:assert";
+ * import { Ladder } from "@thomasfosterau/effect-auth";
+ * import * as Effect from "effect/Effect";
+ * import * as Option from "effect/Option";
+ * import { areaModerators, defineAreaRoles } from "@thomasfosterau/pulpit/AreaRoles";
+ * import { makeInMemoryAreaRoleStore } from "@thomasfosterau/pulpit/testing";
+ *
+ * const roles = defineAreaRoles({
+ *   store: makeInMemoryAreaRoleStore(),
+ *   ladder: Ladder.make(["moderator", "owner"]),
+ *   manage: "owner",
+ *   administers: (account) => account.role === "admin",
+ *   exists: () => Effect.succeed(true),
+ *   viewer: Effect.succeedSome({ id: "u-1", role: "admin" }),
+ * });
+ * const moderators = areaModerators({
+ *   roles,
+ *   areaType: "category",
+ *   column: "categoryId",
+ *   min: "moderator",
+ * });
+ * const ben = Option.some({ id: "u-2", role: "user" });
+ * const program = Effect.gen(function* () {
+ *   yield* roles.assign({ type: "category", id: "general" }, "u-2", "moderator");
+ *
+ *   return yield* moderators.admits(ben, { categoryId: "general" });
+ * });
+ * strictEqual(Effect.runSync(program), true);
+ * deepStrictEqual(moderators.columns, ["categoryId"]);
+ * ```
+ *
+ * @since 0.7.0
+ */
+export const areaModerators = <Rung extends string, E, R>(definition: {
+  readonly roles: Pick<AreaRolesOps<Rung, E, R>, "holds" | "areasWhere">;
+  /** The type of area the column names. */
+  readonly areaType: string;
+  /** The view column holding the area's id. */
+  readonly column: string;
+  /** The least role that moderates there. */
+  readonly min: Rung | Ladder.Axis<Rung>;
+}): AreaModerators<E, R> => {
+  const { roles, areaType, column, min } = definition;
+  return {
+    columns: [column],
+    admits: (viewer, row) => {
+      const id = row[column];
+      return Predicate.isString(id)
+        ? roles.holds(viewer, { type: areaType, id }, min)
+        : Effect.succeed(false);
+    },
+    filter: (viewer) => isIn(column, roles.areasWhere(viewer, areaType, min)),
+  };
+};
+
+/**
+ * A leaf that rows hang off, for {@link targetModerators}.
+ *
+ * @since 0.7.0
+ */
+export interface ModeratedTarget<E, R> extends AreaModeratedLeaf<E, R> {
+  /**
+   * The name of a filter relation over the leaf's view, whose members are
+   * its ids: in pulpit-pg, `tableRelation(view, "id")` among the `relations`
+   * of the store that lists the rows.
+   */
+  readonly relation: string;
+}
+
+/**
+ * The moderators of the area a row's target is in, read through its
+ * `targetType` and `targetId` columns: for a comment or reply leaf, and for
+ * `defineReports`. A target of a type not named here is in no area.
+ *
+ * The target is read as it is now, so a thread that changes category takes
+ * its comments and reports with it. Whether the moderator can read the target
+ * is not asked: `defineComments` and `defineReplies` ask that.
+ *
+ * @since 0.7.0
+ */
+export const targetModerators = <E, R>(targets: {
+  readonly [type: string]: ModeratedTarget<E, R>;
+}): AreaModerators<E, R> => ({
+  columns: ["targetType", "targetId"],
+  admits: (viewer, row) => {
+    const { targetType: type, targetId: id } = row;
+    // `Record.get` reads own keys only: the type may come off the wire.
+    const target = Predicate.isString(type) ? Record.get(targets, type) : Option.none();
+    if (Option.isNone(target) || !Predicate.isString(id)) return Effect.succeed(false);
+    const { leaves, moderators } = target.value;
+    return Effect.flatMap(
+      leaves.get(id),
+      Option.match({
+        onNone: () => Effect.succeed(false),
+        onSome: (found) => moderators.admits(viewer, found),
+      }),
+    );
+  },
+  filter: (viewer) =>
+    or(
+      ...Array.map(Record.toEntries(targets), ([type, { relation, moderators }]) =>
+        and(
+          eq("targetType", type),
+          isIn("targetId", membersWhere(relation, moderators.filter(viewer))),
+        ),
+      ),
+    ),
+});
+
+/**
+ * Moderators of a row by any of several rules: for a leaf whose thread starts
+ * name their area ({@link areaModerators}) and whose replies take it from the
+ * thread ({@link targetModerators}).
+ *
+ * @since 0.7.0
+ */
+export const anyModerators = <E, R>(
+  ...rules: ReadonlyArray<AreaModerators<E, R>>
+): AreaModerators<E, R> => ({
+  columns: Array.dedupe(Array.flatMap(rules, (rule) => rule.columns)),
+  admits: (viewer, row) =>
+    Effect.reduce(
+      rules,
+      () => false,
+      (found, rule) => (found ? Effect.succeed(true) : rule.admits(viewer, row)),
+    ),
+  filter: (viewer) => or(never, ...Array.map(rules, (rule) => rule.filter(viewer))),
+});

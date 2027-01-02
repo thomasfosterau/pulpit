@@ -2126,6 +2126,7 @@ const plainRowTable = <Row extends PlainRow>(options: {
   readonly prefix: string;
   readonly open: Row["status"];
   readonly at: (row: Row) => Date;
+  readonly relations?: EvaluationContext["relations"];
   readonly filterRow: (row: Row) => FilterRow;
 }) => {
   let rows: ReadonlyArray<Row> = [];
@@ -2135,7 +2136,8 @@ const plainRowTable = <Row extends PlainRow>(options: {
     Order.flip(Order.mapInput(Order.String, (row: Row) => row.id)),
   );
   // No plain-row column is a publication stamp, so `now` is never read.
-  const context: EvaluationContext = { now: dateAt(0) };
+  const { relations = {} } = options;
+  const context: EvaluationContext = { now: dateAt(0), relations };
   const find = (id: string) => Array.findFirst(rows, (row) => row.id === id);
   return {
     rows: () => rows,
@@ -2313,12 +2315,16 @@ const resolved =
  * `ReportStore`). `list` evaluates the filter in memory, newest first with
  * `id` descending on a tie; `lock` locks nothing (one JavaScript thread has
  * no concurrent resolution to serialise); `mintId` mints sequential
- * UUID-shaped ids. In memory only; not for production.
+ * UUID-shaped ids. `relations` are what its filter's `membersWhere` sets are
+ * read over, by name. In memory only; not for production.
  *
  * @since 0.1.0
  */
-export const makeInMemoryReportStore = (): InMemoryReportStore => {
+export const makeInMemoryReportStore = (
+  options: { readonly relations?: EvaluationContext["relations"] } = {},
+): InMemoryReportStore => {
   const table = plainRowTable<ReportRow>({
+    ...options,
     prefix: "a000",
     open: "open",
     at: (row) => row.filedAt,

@@ -6,11 +6,13 @@
  *
  * @internal
  */
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
-import { always, and, eq, MAX_PAGE_LIMIT, type ListFilter } from "../Filter.ts";
+import type { AreaModerators } from "../Access.ts";
+import { always, and, eq, or, MAX_PAGE_LIMIT, type ListFilter } from "../Filter.ts";
 import { NodeNotFound, type ChainState, type ColumnValue } from "../VersionChain.ts";
 import type { Viewer } from "../Viewer.ts";
 
@@ -43,6 +45,8 @@ export interface ReplyGates<Resource, Row extends ReplyColumns, E, R> {
   /** The family's own rule on a row, and the same rule as a list filter. */
   readonly admits: (viewer: Viewer, row: Row) => boolean;
   readonly admitted: (viewer: Viewer) => ListFilter;
+  /** Who else the rule admits: the moderators of a row's area. */
+  readonly areaModerators: Option.Option<AreaModerators<E, R>>;
 }
 
 /** @internal */
@@ -83,8 +87,15 @@ export const replyGates = <Resource, Row extends ReplyColumns, E, R>(
   /** A node through the leaf's own read and the family's rule, with what it hangs off. */
   const admittedRow = Effect.fnUntraced(function* (viewer: Viewer, id: string) {
     const resource = yield* family.get(id);
-    const found = Option.filter(yield* family.row(id), (row) => family.admits(viewer, row));
-    const read = Option.flatMap(found, (row) =>
+    const found = yield* Effect.filter(Option.toArray(yield* family.row(id)), (row) =>
+      family.admits(viewer, row)
+        ? Effect.succeed(true)
+        : Option.match(family.areaModerators, {
+            onNone: () => Effect.succeed(false),
+            onSome: (moderators) => moderators.admits(viewer, row),
+          }),
+    );
+    const read = Option.flatMap(Array.head(found), (row) =>
       Option.map(targetOf(row), (target) => ({ resource, row, target })),
     );
     if (Option.isNone(read)) return yield* new NodeNotFound({ type, id });
@@ -139,7 +150,12 @@ export const replyGates = <Resource, Row extends ReplyColumns, E, R>(
       where: and(
         eq("targetType", request.targetType),
         eq("targetId", request.targetId),
-        family.admitted(viewer),
+        or(
+          family.admitted(viewer),
+          ...Array.map(Option.toArray(family.areaModerators), (moderators) =>
+            moderators.filter(viewer),
+          ),
+        ),
         parent,
       ),
       includeDeleted: request.includeDeleted,

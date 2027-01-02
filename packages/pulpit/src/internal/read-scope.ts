@@ -13,6 +13,7 @@ import {
   readScopeFor,
   referencePrivacyFilter,
   softDeleteFilter,
+  type AreaModerators,
   type LeafAccess,
   type ReadableRule,
 } from "../Access.ts";
@@ -64,6 +65,8 @@ interface ScopedLeaf {
   readonly followers: FollowerSeam<unknown, unknown>;
   /** The leaf's `SubtypeDefinition.readable`, when it declares one. */
   readonly readable?: ReadableRule;
+  /** The leaf's `SubtypeDefinition.areaModerators`, when it declares any. */
+  readonly areaModerators?: Pick<AreaModerators<unknown, unknown>, "filter">;
 }
 
 /** The whole filter a leaf's `list` reads under: `./Search`'s `searchScopeFilter`. */
@@ -75,7 +78,12 @@ export const listScope = (
   const { access, columns, policy, followers } = leaf;
   const privacy =
     access.kind === "owned"
-      ? ownedListFilter(access, columns, readScopeFor(viewer, policy, followers))
+      ? ownedListFilter(
+          access,
+          columns,
+          readScopeFor(viewer, policy, followers),
+          leaf.areaModerators?.filter(viewer),
+        )
       : referencePrivacyFilter(viewer, policy, columns, Option.some({ access, followers }));
   return and(
     softDeleteFilter(viewer, policy, request.includeDeleted),
