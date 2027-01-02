@@ -61,8 +61,9 @@ import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import type { AreaModeratedLeaf, AreaModerators } from "./Access.ts";
 import type { BoundBudget } from "./Budgets.ts";
-import { always, eq, never, type ListFilter, type Page } from "./Filter.ts";
+import { always, and, eq, never, or, type ListFilter, type Page } from "./Filter.ts";
 import { changesAny, isTransition } from "./internal/moderation-rules.ts";
 import { nowDate, plainRowQuery, signedIn as signedInAs } from "./internal/plain-rows.ts";
 import { ModerationState } from "./Publication.ts";
@@ -290,29 +291,77 @@ const reReviewed = (
     : event.patch;
 
 /**
+ * Whether the write's viewer moderates, by area, both the row as it stands
+ * and the row the write would leave: a decision never reaches an area the
+ * viewer doesn't moderate, by moving the row there either. The view's row
+ * fills in the columns a version doesn't repeat.
+ */
+const decidesInArea = <E, R>(
+  event: BeforeWriteEvent,
+  declaration: ModerationDeclaration,
+  { leaves, moderators }: AreaModeratedLeaf<E, R>,
+): Effect.Effect<boolean, E, R> => {
+  const isRestore = event.action === "restoreVersion";
+  const isDecision = isRestore || Option.isSome(valueOf(event.patch, declaration.column));
+  if (event.action === "delete" || Option.isNone(event.prior) || !isDecision) {
+    return Effect.succeed(false);
+  }
+  const { state } = event.prior.value;
+  const written = Record.filter(event.patch, Predicate.isNotUndefined);
+  return Effect.flatMap(leaves.get(event.id), (found) => {
+    const row = Option.getOrElse(found, () => ({}));
+    const permanent = Record.filter(row, (_, column) => !Record.has(state, column));
+    const after = isRestore ? { ...permanent, ...written } : { ...row, ...state, ...written };
+    return Effect.zipWith(
+      moderators.admits(event.viewer, { ...row, ...state }),
+      moderators.admits(event.viewer, after),
+      (before, next) => before && next,
+    );
+  });
+};
+
+/**
  * The moderation rules ({@link moderatePatch}) as a before hook for the
  * leaf's `LifecycleHooks`: every write applies them, and a refusal
  * fails the write with `WriteRejected`, appending nothing. Compose it first,
  * so later hooks see the state it settled.
+ *
+ * `area` names the leaf's area moderators, who then decide in their own area
+ * as the moderate rung does everywhere. With it, moving a row to another
+ * area (a change to one of {@link AreaModerators.columns}) is a re-review:
+ * an approved row goes back to `pending`, whoever moves it.
  *
  * @since 0.1.0
  */
 export const moderationHook = <E = never, R = never>(
   declaration: ModerationDeclaration,
   policy: AccessPolicy,
-): BeforeWriteHook<E, R> => ({
-  name: "moderation",
-  run: (event) =>
-    Effect.flatMap(nowDate, (now) =>
-      Effect.fromResult(
-        Result.mapError(
-          moderatePatch(event, declaration, policy, now),
-          (reason) =>
-            new WriteRejected({ type: event.type, id: event.id, action: event.action, reason }),
-        ),
-      ),
-    ),
-});
+  area?: AreaModeratedLeaf<E, R>,
+): BeforeWriteHook<E, R> => {
+  const rules: ModerationDeclaration = {
+    ...declaration,
+    reReviewOn: [...declaration.reReviewOn, ...(area?.moderators.columns ?? [])],
+  };
+  return {
+    name: "moderation",
+    run: (event) =>
+      Effect.gen(function* () {
+        const byArea =
+          area !== undefined &&
+          !Option.exists(event.viewer, policy.canModerate) &&
+          (yield* decidesInArea(event, declaration, area));
+        const rungs = byArea ? { ...policy, canModerate: () => true } : policy;
+
+        return yield* Effect.fromResult(
+          Result.mapError(
+            moderatePatch(event, rules, rungs, yield* nowDate),
+            (reason) =>
+              new WriteRejected({ type: event.type, id: event.id, action: event.action, reason }),
+          ),
+        );
+      }),
+  };
+};
 
 // ── The decision ──────────────────────────────────────────────────────
 
@@ -326,7 +375,7 @@ export interface ModerationOps<E, R> {
    * Record a decision: append the state through the target's own `update`,
    * which runs the {@link moderationHook} (stamping it). Fails
    * `Unauthorized` when anonymous and `Forbidden` below the moderate rung,
-   * before anything is read, then as the target's `update` does
+   * before anything is read unless the row's area has moderators, then as the target's `update` does
    * (`NodeNotFound` for a missing or tombstoned row, `StaleVersion`, and
    * `WriteRejected` from its hooks).
    */
@@ -341,10 +390,29 @@ export interface ModerationOps<E, R> {
   >;
 }
 
+/** Whether the viewer moderates the area the row at `id` is in; false for no such row. */
+const moderatesRow = <E, R>(
+  area: Option.Option<AreaModeratedLeaf<E, R>>,
+  viewer: Viewer,
+  id: string,
+): Effect.Effect<boolean, E, R> =>
+  Option.match(area, {
+    onNone: () => Effect.succeed(false),
+    onSome: ({ leaves, moderators }) =>
+      Effect.flatMap(
+        leaves.get(id),
+        Option.match({
+          onNone: () => Effect.succeed(false),
+          onSome: (row) => moderators.admits(viewer, row),
+        }),
+      ),
+  });
+
 /**
  * Bind a leaf's moderation decision. The leaf's hooks must include
  * {@link moderationHook} with the same declaration: it is what admits the
- * decision and stamps it.
+ * decision and stamps it. Given `area`, the moderators of a row's area decide
+ * on it too; anyone else is `Forbidden`, whether or not there is such a row.
  *
  * @since 0.1.0
  */
@@ -353,6 +421,8 @@ export const defineModeration = <Resource, E, R>(definition: {
   readonly declaration: ModerationDeclaration;
   readonly viewer: Effect.Effect<Viewer, never, R>;
   readonly policy: AccessPolicy;
+  /** The leaf's area moderators, as its `moderationHook` has them. */
+  readonly area?: AreaModeratedLeaf<E, R>;
 }): ModerationOps<E, R> => ({
   moderate: Effect.fn(`${definition.target.type}.moderate`)(function* (
     id: string,
@@ -362,7 +432,10 @@ export const defineModeration = <Resource, E, R>(definition: {
     const viewer = yield* knownViewerOf(definition.viewer);
     if (Option.isNone(viewer))
       return yield* new Unauthorized({ message: "This operation needs a signed-in viewer." });
-    if (!definition.policy.canModerate(viewer.value)) {
+    if (
+      !definition.policy.canModerate(viewer.value) &&
+      !(yield* moderatesRow(Option.fromUndefinedOr(definition.area), viewer, id))
+    ) {
       return yield* new Forbidden({ message: "Only a moderator may do this." });
     }
     return yield* definition.target.update({
@@ -375,8 +448,9 @@ export const defineModeration = <Resource, E, R>(definition: {
 
 /**
  * The review queue's leaf half as a list filter: the `pending` rows, for
- * the moderate rung only (`never` for anyone else). Pass it as a list
- * request's `where`; the leaf's own read arms still apply.
+ * the moderate rung, and those in their own areas for the moderators `area`
+ * names (`never` for anyone else). Pass it as a list request's `where`; the
+ * leaf's own read arms still apply.
  *
  * @since 0.1.0
  */
@@ -384,7 +458,11 @@ export const reviewQueueFilter = (
   viewer: Viewer,
   policy: AccessPolicy,
   column: string = "moderationState",
-): ListFilter => (Option.exists(viewer, policy.canModerate) ? eq(column, "pending") : never);
+  area?: Pick<AreaModerators<unknown, unknown>, "filter">,
+): ListFilter =>
+  Option.exists(viewer, policy.canModerate)
+    ? eq(column, "pending")
+    : and(eq(column, "pending"), area?.filter(viewer) ?? never);
 
 // ── Threshold grading ─────────────────────────────────────────────────
 
@@ -678,11 +756,12 @@ export interface ReportOps<E, R> {
     readonly reason: string;
     readonly details: Option.Option<string>;
   }) => Effect.Effect<{ readonly id: string }, Unauthorized | NodeNotFound | WriteRejected | E, R>;
-  /** One report, for its reporter or the moderate rung; `ReportNotFound` otherwise. */
+  /** One report, for its reporter, the moderate rung or its area's moderators; `ReportNotFound` otherwise. */
   readonly get: (id: string) => Effect.Effect<ReportRow, ReportNotFound | E, R>;
   /**
    * One page, newest first: every report for the moderate rung (the queue's
-   * report half, by `status: open`), the viewer's own for anyone else.
+   * report half, by `status: open`), the viewer's own for anyone else, and
+   * with them those in the areas the viewer moderates.
    */
   readonly list: (request: {
     readonly targetId: Option.Option<string>;
@@ -694,7 +773,8 @@ export interface ReportOps<E, R> {
   /**
    * Close an open report as `resolved` (upheld) or `dismissed`
    * ({@link isReportTransition}). Fails `Unauthorized` / `Forbidden` below
-   * the moderate rung, before the report is read, then `ReportNotFound` and
+   * the moderate rung, before the report is read, or with area moderators
+   * the same way whether or not there is such a report, then `ReportNotFound` and
    * `ReportClosed`.
    *
    * With the leaf's `moderation` declared, upholding a report is a content
@@ -729,7 +809,8 @@ export interface ReportOps<E, R> {
 /**
  * Bind member reports against one leaf: filed by a signed-in account that
  * can read the target, read by their reporter and the moderate rung, and
- * resolved by the moderate rung.
+ * resolved by the moderate rung. Given `areaModerators`, the moderators of the
+ * area a report's target is in read and resolve it too.
  *
  * @since 0.1.0
  */
@@ -751,8 +832,17 @@ export const defineReports = <Resource, E, R>(definition: {
    * and moderation decisions are independent.
    */
   readonly moderation?: ModerationOps<E, R>;
+  /**
+   * Who moderates a report through its target's area: `./AreaRoles`'
+   * `targetModerators`, which reads the report's `targetType` and `targetId`.
+   * Give the same area to `moderation`, or upholding a report fails
+   * `Forbidden` for them.
+   *
+   * @since 0.7.0
+   */
+  readonly areaModerators?: AreaModerators<E, R>;
 }): ReportOps<E, R> => {
-  const { target, reports, policy } = definition;
+  const { target, reports, policy, areaModerators } = definition;
   const type = target.type;
 
   const signedIn = signedInAs(knownViewerOf(definition.viewer));
@@ -786,17 +876,28 @@ export const defineReports = <Resource, E, R>(definition: {
     return { id };
   });
 
-  const readable = (viewer: Viewer, row: ReportRow) =>
+  /** Whether the viewer moderates the area of a report against this leaf. */
+  const inTheirArea = (viewer: Viewer, row: ReportRow): Effect.Effect<boolean, E, R> =>
+    areaModerators === undefined || row.targetType !== type
+      ? Effect.succeed(false)
+      : areaModerators.admits(viewer, {
+          id: row.id,
+          reporterId: row.reporterId,
+          targetId: row.targetId,
+          targetType: row.targetType,
+          status: row.status,
+        });
+
+  const readable = (viewer: Viewer, row: ReportRow): Effect.Effect<boolean, E, R> =>
     row.targetType === type &&
-    Option.exists(
-      viewer,
-      (account) => policy.canModerate(account) || account.id === row.reporterId,
-    );
+    Option.exists(viewer, (account) => policy.canModerate(account) || account.id === row.reporterId)
+      ? Effect.succeed(true)
+      : inTheirArea(viewer, row);
 
   const get = Effect.fn(`${type}.reports.get`)(function* (id: string) {
     const viewer = yield* knownViewerOf(definition.viewer);
     const row = yield* reports.get(id);
-    if (Option.isNone(row) || !readable(viewer, row.value)) {
+    if (Option.isNone(row) || !(yield* readable(viewer, row.value))) {
       return yield* new ReportNotFound({ id });
     }
 
@@ -814,7 +915,9 @@ export const defineReports = <Resource, E, R>(definition: {
     const scope = Option.match(viewer, {
       onNone: (): ListFilter => never,
       onSome: (account): ListFilter =>
-        policy.canModerate(account) ? always : eq("reporterId", account.id),
+        policy.canModerate(account)
+          ? always
+          : or(eq("reporterId", account.id), areaModerators?.filter(viewer) ?? never),
     });
     return yield* reports.list(plainRowQuery(type, scope, request));
   });
@@ -826,7 +929,10 @@ export const defineReports = <Resource, E, R>(definition: {
   ) {
     const account = yield* signedIn;
     if (!policy.canModerate(account)) {
-      return yield* new Forbidden({ message: "Only a moderator may resolve a report." });
+      const asked = areaModerators === undefined ? Option.none() : yield* reports.get(id);
+      if (Option.isNone(asked) || !(yield* inTheirArea(Option.some(account), asked.value))) {
+        return yield* new Forbidden({ message: "Only a moderator may resolve a report." });
+      }
     }
     const row = yield* reports.lock(id);
     if (Option.isNone(row) || row.value.targetType !== type) {

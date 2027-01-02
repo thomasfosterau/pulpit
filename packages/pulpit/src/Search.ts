@@ -41,7 +41,7 @@
  * @since 0.1.0
  */
 
-import type { LeafAccess, ReadableRule } from "./Access.ts";
+import type { AreaModerators, LeafAccess, ReadableRule } from "./Access.ts";
 import { always, MAX_PAGE_LIMIT, pageWindow, type ListFilter } from "./Filter.ts";
 import type { SubtypeOps } from "./Subtype.ts";
 import type { AccessPolicy, FollowerSeam, Viewer } from "./Viewer.ts";
@@ -783,6 +783,8 @@ export const searchScopeFilter = (
     readonly followers: FollowerSeam<unknown, unknown>;
     /** The leaf's `SubtypeDefinition.readable`, when it declares one. */
     readonly readable?: ReadableRule;
+    /** The leaf's `SubtypeDefinition.areaModerators`; without them, a search leaves out the unapproved rows `list` shows an area's moderator. */
+    readonly areaModerators?: Pick<AreaModerators<unknown, unknown>, "filter">;
   },
   viewer: Viewer,
   request: { readonly includeDeleted: boolean; readonly where: ListFilter },

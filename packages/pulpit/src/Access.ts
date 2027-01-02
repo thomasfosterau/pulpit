@@ -20,7 +20,18 @@ import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as String from "effect/String";
 import type { Visibility } from "./Content.ts";
-import { always, and, eq, isIn, ne, never, or, type ListFilter, type MemberSet } from "./Filter.ts";
+import {
+  always,
+  and,
+  eq,
+  isIn,
+  ne,
+  never,
+  or,
+  type FilterRow,
+  type ListFilter,
+  type MemberSet,
+} from "./Filter.ts";
 import { NodeNotFound } from "./VersionChain.ts";
 import {
   Forbidden,
@@ -254,7 +265,8 @@ export const ownedAccess = (
  * moderation column, `moderation = 'approved'`; a `group` row lists for the
  * members of the group its declared `groupColumn` names; the owner's own arm never
  * does, so a member lists their own drafts and unapproved rows. Columns the view lacks
- * fail closed.
+ * fail closed. `moderated` is the rows the viewer moderates
+ * ({@link AreaModerators.filter}): an unapproved one lists as if approved.
  *
  * @since 0.1.0
  */
@@ -262,6 +274,7 @@ export const ownedListFilter = (
   access: Extract<LeafAccess, { kind: "owned" }>,
   viewColumns: HashSet.HashSet<string>,
   scope: ReadScope,
+  moderated: ListFilter = never,
 ): ListFilter => {
   if (!declaresColumns(access, viewColumns)) return never;
   const published = (filter: ListFilter): ListFilter =>
@@ -269,7 +282,9 @@ export const ownedListFilter = (
       filter,
       ...Option.toArray(Option.map(access.draftColumn, (draft) => eq(draft, false))),
       ...Option.toArray(
-        Option.map(access.moderationColumn, (moderation) => eq(moderation, "approved")),
+        Option.map(access.moderationColumn, (moderation) =>
+          or(eq(moderation, "approved"), moderated),
+        ),
       ),
     );
   return Match.value(scope).pipe(
@@ -392,6 +407,10 @@ export const requireCreator = (
  * (`PUB-009`, `SEC-AUTH-ENUM-001`). A caller using this gate directly on a
  * reference row must apply that check too.
  *
+ * `moderatesHere` lets through an account that moderates this row's area
+ * ({@link AreaModerators}). It is asked only of a signed-in caller the gate
+ * would otherwise refuse, and never on a reference leaf.
+ *
  * @since 0.1.0
  */
 export const requireWriter = <E, R>(
@@ -400,6 +419,7 @@ export const requireWriter = <E, R>(
   policy: AccessPolicy,
   row: { readonly type: string; readonly id: string },
   ownerOf: Effect.Effect<Option.Option<string>, E, R>,
+  moderatesHere: Effect.Effect<boolean, E, R> = Effect.succeed(false),
 ): Effect.Effect<ViewerAccount, Unauthorized | Forbidden | NodeNotFound | E, R> =>
   access.kind === "reference"
     ? atRung(viewer, policy.canWriteCorpus)
@@ -408,10 +428,43 @@ export const requireWriter = <E, R>(
         const owner = yield* ownerOf;
         if (Option.isNone(owner)) return yield* new NodeNotFound(row);
         if (account.id === owner.value || policy.canModerate(account)) return account;
+        if (yield* moderatesHere) return account;
         return yield* new Forbidden({
           message: "Only the owner or a moderator may write this node.",
         });
       });
+
+/**
+ * Who moderates a row through the area it belongs to, beside the site-wide
+ * moderate rung: `./AreaRoles`' `areaModerators` for a row that names its
+ * area, and `targetModerators` for one that hangs off such a row (a comment,
+ * a report). `admits` and `filter` are one rule in two readings and must
+ * agree on every row; both refuse an anonymous viewer.
+ *
+ * @since 0.7.0
+ */
+export interface AreaModerators<E, R> {
+  /** The columns that place a row in its area. Changing one sends an approved row back for review. */
+  readonly columns: ReadonlyArray<string>;
+  /** Whether the viewer moderates the area the row is in. */
+  readonly admits: (viewer: Viewer, row: FilterRow) => Effect.Effect<boolean, E, R>;
+  /** The rows `admits` is true of. */
+  readonly filter: (viewer: Viewer) => ListFilter;
+}
+
+/**
+ * A leaf's rows with their area moderators, for a rule that is given only a
+ * row's id.
+ *
+ * @since 0.7.0
+ */
+export interface AreaModeratedLeaf<E, R> {
+  /** The leaf's current-version view. */
+  readonly leaves: {
+    readonly get: (id: string) => Effect.Effect<Option.Option<FilterRow>, E, R>;
+  };
+  readonly moderators: AreaModerators<E, R>;
+}
 
 /**
  * A leaf's own read rule: the filter its rows must also match for `viewer`.

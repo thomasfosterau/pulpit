@@ -37,6 +37,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
+import type { AreaModerators } from "./Access.ts";
 import { canViewModerated, moderationListFilter, type ModeratedColumns } from "./Comments.ts";
 import { always, type Page } from "./Filter.ts";
 import type { WriteRejected } from "./Hooks.ts";
@@ -125,6 +126,12 @@ export interface RepliesDefinition<Resource, E, R> {
    * the moderate rung. Absent, the family applies no moderation gate.
    */
   readonly moderation?: ModeratedColumns;
+  /**
+   * With `moderation`: who moderates a reply through its area, as the
+   * replying leaf's own `areaModerators` has them. They read its unapproved
+   * replies here too.
+   */
+  readonly areaModerators?: AreaModerators<E, R>;
   /**
    * How deep replies nest under an answer to the root: `0` is flat. A
    * non-negative safe integer; absent, there is no limit.
@@ -255,6 +262,7 @@ export const defineReplies = <Resource, E, R>(
       moderation === undefined || canViewModerated(viewer, policy, moderation, row),
     admitted: (viewer) =>
       moderation === undefined ? always : moderationListFilter(viewer, policy, moderation),
+    areaModerators: Option.fromUndefinedOr(definition.areaModerators),
   });
 
   /** Where an answer to `ref` sits, once the viewer may read it. */

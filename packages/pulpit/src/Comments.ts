@@ -28,7 +28,8 @@
  *
  * 1. the comment leaf's own `get` serves it (its owned visibility, and a
  *    tombstone only to the view-deleted rung);
- * 2. it is `approved`, or the viewer wrote it, or holds the moderate rung
+ * 2. it is `approved`, or the viewer wrote it, or holds the moderate rung,
+ *    or moderates its area ({@link CommentsDefinition.areaModerators})
  *    ({@link canViewModerated} / {@link moderationListFilter}, one rule in
  *    two readings): moderation is not ownership, so the target's owner
  *    does not see a pending comment on their own row;
@@ -51,6 +52,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import type { AreaModerators } from "./Access.ts";
 import { always, eq, or, type ListFilter, type Page } from "./Filter.ts";
 import type { ModerationDeclaration } from "./Moderation.ts";
 import type { WriteRejected } from "./Hooks.ts";
@@ -189,6 +191,14 @@ export interface CommentsDefinition<Resource, E, R> {
    * {@link defineComments} throws {@link CommentDeclarationError}.
    */
   readonly maxDepth?: number;
+  /**
+   * Who moderates a comment through its target's area, as the comment leaf's
+   * own `areaModerators` has them (`./AreaRoles`' `targetModerators`): they
+   * read its unapproved comments here too.
+   *
+   * @since 0.7.0
+   */
+  readonly areaModerators?: AreaModerators<E, R>;
 }
 
 /**
@@ -295,6 +305,7 @@ export const defineComments = <Resource, E, R>(
     starters: false,
     admits: (viewer, row) => canViewModerated(viewer, policy, columns, row),
     admitted: (viewer) => moderationListFilter(viewer, policy, columns),
+    areaModerators: Option.fromUndefinedOr(definition.areaModerators),
   });
 
   const create = Effect.fn(`${type}.comments.create`)(function* (input: CommentCreate) {

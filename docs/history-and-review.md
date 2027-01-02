@@ -217,6 +217,7 @@ const moderation = defineModeration({ target: comments, declaration, viewer, pol
 - **The decision**, `defineModeration(...).moderate(id, decision, precondition?)`, is the moderate rung's: it fails `Unauthorized` / `Forbidden` before anything is read, then appends through the target's own `update`.
 - **The read gate** is opt-in, on owned leaves only: declare the state column as the leaf's `moderationColumn` (`ownedAccess({ moderation: true })`), and `get` / `getMany` / `list` show a `pending` or `rejected` row only to its author and the view-private rung, as they do a draft. Without it, readers see every state the visibility axes admit, and the rule is the application's.
 - **The review queue** is the leaf's pending rows, `reviewQueueFilter(viewer, policy, column?)` (pass it as a list request's `where`; `never` below the moderate rung), plus the open member reports.
+- **Moderators of one area** (a forum category's) decide only there, when the leaf, its hook and its decision are given them: [participation.md → Moderating an area](participation.md#moderating-an-area).
 - **Threshold grading**, `gradeScores(scores, thresholds, defaultThreshold?)`, is pure. It takes a classifier's report shaped like effect-ai-ext's `ModerationModel` output (`{ flagged, categoryScores }`; pulpit doesn't import it) and the leaf's per-category bars.
   - A category with no bar is graded against `DEFAULT_MODERATION_THRESHOLD` (0.5).
   - A score breaches only strictly above its bar, and an unassessed category (absent, never `0`) can't breach.
@@ -236,7 +237,7 @@ const moderation = defineModeration({ target: comments, declaration, viewer, pol
 - **Reports never change content on their own.** `file` writes only the report: a reporter can't write the target, so the kernel has no path that hides content because members reported it. An application that wants approved content re-reviewed after N open reports adds that write itself, after `file`, under an account it names. The re-review goes through the leaf's own `moderate` with the viewer seam answering that account for the one call, because `moderate` and the target's `update` both read the viewer, so the moderation hook admits and stamps it and the version chain records who made it:
 
   ```ts
-  import { and, eq } from "@thomasfosterau/pulpit/filter";
+  import { and, eq } from "@thomasfosterau/pulpit/Filter";
   import * as Effect from "effect/Effect";
 
   // `moderation` is the leaf's `defineModeration`. `asSystem` is the application's: it runs an

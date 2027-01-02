@@ -31,7 +31,7 @@ import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { renderWhere, type FilterColumns } from "./Filter.ts";
+import { renderWhere, type FilterColumns, type FilterRelations } from "./Filter.ts";
 import { loose, type ClientKey, type StoreError } from "./internal/client.ts";
 import { countOf } from "./internal/count.ts";
 import { storeTable } from "./internal/family.ts";
@@ -183,9 +183,11 @@ const toRows = (rows: ReadonlyArray<object>): Effect.Effect<ReadonlyArray<Report
 export const makeReportStore = <I>(config: {
   readonly table: ReportTable;
   readonly identity: Table.AnyTable;
+  /** The relations `list`'s filter may read by name: for `areaModerators`, the target views' and the area role store's. */
+  readonly relations?: FilterRelations;
   readonly client: ClientKey<I>;
 }): ReportStore<StoreError, I> => {
-  const { table, identity, client } = config;
+  const { table, identity, relations, client } = config;
   const identityKey = columnOf(identity, "id");
   const identityType = columnOf(identity, "type");
 
@@ -298,7 +300,7 @@ export const makeReportStore = <I>(config: {
         const db = yield* client;
         const take = Math.max(0, Math.trunc(limit));
         const skip = Math.max(0, Math.trunc(offset));
-        const rendered = renderWhere(where, filterColumns);
+        const rendered = renderWhere(where, filterColumns, relations);
         if (total === false) {
           const rows = yield* loose(db)
             .select(fields)

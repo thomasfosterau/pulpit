@@ -33,7 +33,7 @@ import * as Order from "effect/Order";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as String from "effect/String";
-import type { LeafAccess, ReadableRule } from "./Access.ts";
+import type { AreaModerators, LeafAccess, ReadableRule } from "./Access.ts";
 import type * as HashSet from "effect/HashSet";
 import { always, MAX_SET_VALUES, pageWindow, type ListFilter, type Page } from "./Filter.ts";
 import { knownViewerOf } from "./internal/delegated-access.ts";
@@ -246,6 +246,7 @@ export interface TaggedLeaf<E, R> {
     readonly policy: AccessPolicy;
     readonly followers: FollowerSeam<unknown, unknown>;
     readonly readable?: ReadableRule;
+    readonly areaModerators?: Pick<AreaModerators<unknown, unknown>, "filter">;
   };
   /** A filter every counted row must pass, beside the read scope. */
   readonly where?: ListFilter;

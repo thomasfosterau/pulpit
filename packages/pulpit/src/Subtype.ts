@@ -101,7 +101,13 @@ import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Declaration from "./internal/declaration-error.ts";
-import { requireCreator, requireWriter, type LeafAccess, type ReadableRule } from "./Access.ts";
+import {
+  requireCreator,
+  requireWriter,
+  type AreaModerators,
+  type LeafAccess,
+  type ReadableRule,
+} from "./Access.ts";
 import { EDITORIAL_COLUMNS, editorialViolation, type EditorialFacet } from "./Editorial.ts";
 import {
   always,
@@ -812,6 +818,21 @@ export interface SubtypeDefinition<Row extends LeafRow, Resource, E, R> {
    */
   readonly readable?: ReadableRule;
   /**
+   * Who moderates a row through its area (`./AreaRoles`' `areaModerators`):
+   * an account that is a moderator of one forum category, say. In their
+   * area they read unapproved rows as if approved, and pass the write gate,
+   * so they may decide on, edit, delete and read the history of any row
+   * there whose visibility shows it to them. A private row or a draft stays
+   * closed to them, and so does a head that is not live on a publish-gated
+   * leaf. Owned leaves only.
+   *
+   * Give the same moderators to the leaf's `moderationHook` and
+   * `defineModeration`, or they can read an unapproved row and not decide.
+   *
+   * @since 0.7.0
+   */
+  readonly areaModerators?: AreaModerators<E, R>;
+  /**
    * Run in the caller's transaction once a write to an existing node has
    * passed its gate, before its head is read: a row lock, so two writers
    * queue instead of one failing `VersionConflict`. `update`, `restore`,
@@ -1324,9 +1345,20 @@ const boundReads = <Row extends LeafRow, Resource, E, R>(
     if (access.kind === "reference") {
       return canViewReferenceRow(access, leaves.columns, viewer, policy, audience, row);
     }
-    return ownedColumnsDeclared
-      ? canViewOwnedRow(viewer, policy, audience, ownedFacts(access, row))
-      : Effect.succeed(false);
+    if (!ownedColumnsDeclared) return Effect.succeed(false);
+    const facts = ownedFacts(access, row);
+    const moderators = definition.areaModerators;
+    const shown = canViewOwnedRow(viewer, policy, audience, facts);
+    if (!facts.unapproved || moderators === undefined) return shown;
+    // An unapproved row reads as an approved one to its area's moderators.
+    return Effect.flatMap(shown, (already) =>
+      already
+        ? Effect.succeed(true)
+        : Effect.flatMap(
+            canViewOwnedRow(viewer, policy, audience, { ...facts, unapproved: false }),
+            (otherwise) => (otherwise ? moderators.admits(viewer, row) : Effect.succeed(false)),
+          ),
+    );
   };
 
   const visible = (
@@ -1433,6 +1465,21 @@ const boundReads = <Row extends LeafRow, Resource, E, R>(
     return Option.isSome(shown) ? shown.value : yield* new NodeNotFound({ type, id });
   });
 
+  /**
+   * Whether the viewer moderates the node's area and may read it there: the
+   * area its head is in, and the row they would read, deleted or not.
+   */
+  const moderatesArea = Effect.fnUntraced(function* (viewer: Viewer, id: string) {
+    const moderators = definition.areaModerators;
+    if (moderators === undefined) return false;
+    const head = yield* leaves.get(id);
+    if (Option.isNone(head) || !(yield* moderators.admits(viewer, head.value))) return false;
+    const row = yield* chosenRow(viewer, head.value);
+    const shown = yield* Effect.filter(Option.toArray(row), (found) => rowVisible(viewer, found));
+
+    return Array.isReadonlyArrayNonEmpty(yield* admitted(viewer, shown));
+  });
+
   /** Whether this request holds a preview grant for `id` (a publish-gated leaf's alone). */
   const previewing = (id: string): Effect.Effect<boolean, never, R> =>
     Option.match(
@@ -1476,6 +1523,7 @@ const boundReads = <Row extends LeafRow, Resource, E, R>(
   return {
     chosenRows,
     distinctFor,
+    moderatesArea,
     ownHeads,
     ownRule,
     previewing,
@@ -1491,7 +1539,10 @@ const boundReads = <Row extends LeafRow, Resource, E, R>(
 /** The gates a write or history read of an existing node passes, and the leaf's `appended` seam. */
 const boundGates = <Row extends LeafRow, Resource, E, R>(
   definition: SubtypeDefinition<Row, Resource, E, R>,
-  { visibleRow }: Pick<ReturnType<typeof boundReads<Row, Resource, E, R>>, "visibleRow">,
+  {
+    moderatesArea,
+    visibleRow,
+  }: Pick<ReturnType<typeof boundReads<Row, Resource, E, R>>, "moderatesArea" | "visibleRow">,
 ) => {
   const { type, access, leaves, policy } = definition;
   /**
@@ -1500,11 +1551,19 @@ const boundGates = <Row extends LeafRow, Resource, E, R>(
    * corpus writer who can't `get` the row learns `NodeNotFound`, exactly as
    * from `get`, before any content is read or written (`PUB-009`). The rung check runs first and reads no row, so a caller below
    * it gets `Unauthorized` / `Forbidden` for every id alike. An owned leaf's
-   * gate is unchanged.
+   * gate also admits the moderators of the row's area.
    */
   const writer = (viewer: Viewer, id: string) =>
-    Effect.tap(requireWriter(access, viewer, policy, { type, id }, leaves.ownerOf(id)), () =>
-      access.kind === "reference" ? Effect.asVoid(visibleRow(viewer, id)) : Effect.void,
+    Effect.tap(
+      requireWriter(
+        access,
+        viewer,
+        policy,
+        { type, id },
+        leaves.ownerOf(id),
+        moderatesArea(viewer, id),
+      ),
+      () => (access.kind === "reference" ? Effect.asVoid(visibleRow(viewer, id)) : Effect.void),
     );
 
   /** {@link writer} for a write to an existing node: the gate, then the leaf's lock on it. */
@@ -1708,6 +1767,7 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     policy,
     followers,
     ...(definition.readable !== undefined && { readable: definition.readable }),
+    ...(definition.areaModerators !== undefined && { areaModerators: definition.areaModerators }),
   };
   const hooks = definition.hooks ?? Effect.succeed(noHooks<Resource, E, R>());
   const editorial = Option.fromUndefinedOr(definition.editorial);
