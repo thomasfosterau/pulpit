@@ -137,6 +137,35 @@ export default defineConfig({
           "effecttsgo/schema-number": "off",
         },
       },
+      // `./Stores`' one machine for every store seam: it calls a seam's
+      // operations by name, so it holds a store as an `object` and its answers
+      // as `unknown`, and asserts the seam's own types back at the end, each
+      // under a `// SAFETY:` comment. The operation lists it takes are typed by
+      // the seam, and nothing else in the kernel is erased this way.
+      {
+        files: ["packages/pulpit/src/internal/store-service.ts"],
+        rules: {
+          "effect/avoid-any": "off",
+          "effect/casting-awareness": "off",
+          "effect/no-chained-type-assertions": "off",
+          "effect/no-object-parameters": "off",
+          "effect/no-unknown-parameters": "off",
+          "effect/no-unknown-returns": "off",
+          "effecttsgo/any-unknown-in-error-context": "off",
+          "typescript/no-unsafe-type-assertion": "off",
+        },
+      },
+      // The store services' layers are what these suites test, each built and
+      // provided where its case needs it.
+      {
+        files: [
+          "packages/pulpit/tests/stores.test.ts",
+          "packages/pulpit-pg/tests/database/stores.test.ts",
+        ],
+        rules: {
+          "effecttsgo/strict-effect-provide": "off",
+        },
+      },
       // pulpit-pg's stores are generic over the application's tree, so the
       // client they yield is the application's database client with its
       // database erased (`Client.DatabaseClient<any>`): effect-orm checks

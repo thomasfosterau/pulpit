@@ -76,19 +76,20 @@ import * as Schema from "effect/Schema";
 import { columnLeaf } from "./internal/column-leaf.ts";
 import * as Leaf from "./Leaf.ts";
 import {
+  ContentHash,
   sha256Hex,
   type BlobHead,
   type BlobStaging,
   type BlobStore,
   type ListableBlobStore,
-  type ContentHash,
 } from "./Blobs.ts";
 import type { Contribution, ContributionReview, ContributionStore } from "./Contributions.ts";
 import type { BudgetCounter, BudgetRequest, WriteCountStore } from "./Budgets.ts";
 import { canonicalText, type DocumentHash, type DocumentStore } from "./Documents.ts";
 import {
   endpointColumn,
-  type EdgeEnds,
+  type CloseValidity,
+  type EdgeEnd,
   type EdgeRow,
   type EdgeStore,
   type EdgeValues,
@@ -108,6 +109,7 @@ import {
 } from "./Filter.ts";
 import { byCodePoint, rowOrder } from "./internal/list-order.ts";
 import { dateAt, nowDate } from "./internal/plain-rows.ts";
+import { mergeAs, recordOf } from "./internal/store-service.ts";
 import type { AccountErasureStore } from "./Erasure.ts";
 import type { ErasedReferences, PurgeStore } from "./Purge.ts";
 import {
@@ -121,6 +123,7 @@ import {
 import type { ImageEmbeddingStore, ImageRanking } from "./ImageSearch.ts";
 import type { ReactionRow, ReactionStore } from "./Reactions.ts";
 import type { ShareLink, ShareLinkStore } from "./ShareLinks.ts";
+import * as Stores from "./Stores.ts";
 import type { Tag, TagBranch, TagStore } from "./Tags.ts";
 import type { KvEntry, ResourceCacheSeam, VersionedKv } from "./Cache.ts";
 import type { CollectionEntry, CollectionStore } from "./Collections.ts";
@@ -138,6 +141,7 @@ import type {
   DocumentReferencesExtractor,
   InboxEntry,
   InboxStore,
+  KernelNotificationKind,
   MentionExtractor,
   NotificationEvent,
   NotificationPreferences,
@@ -1921,6 +1925,7 @@ export const makeInMemoryNodes = (columns: ReadonlyArray<string>): InMemoryNodes
  * @since 0.1.0
  */
 export interface InMemoryEdgeStore extends EdgeStore<EdgeRow, never, never> {
+  readonly closeValidity: CloseValidity<never, never>;
   /** Every stored edge, hidden ones included, in insertion order. */
   readonly rows: () => ReadonlyArray<EdgeRow>;
   /**
@@ -1940,7 +1945,10 @@ export interface InMemoryEdgeStore extends EdgeStore<EdgeRow, never, never> {
  */
 export interface InMemoryEdgeStoreOptions {
   /** The ends the list joins, by alias (the family declaration's `ends`). */
-  readonly ends: EdgeEnds<never, never>;
+  readonly ends: {
+    readonly [alias: string]: Pick<EdgeEnd<never, never>, "column" | "nodes"> &
+      Partial<EdgeEnd<never, never>>;
+  };
   /** The unique key's columns; empty for a family with none. */
   readonly uniqueKey: ReadonlyArray<string>;
   /**
@@ -2217,8 +2225,8 @@ export interface InMemoryProposalStore extends ProposalStore<never, never> {
  * @since 0.1.0
  */
 export const makeInMemoryProposalStore = (options: {
-  readonly chain: InMemoryVersionChain;
-  readonly leaves: InMemoryLeafStore;
+  readonly chain: Pick<InMemoryVersionChain, "head">;
+  readonly leaves: Pick<InMemoryLeafStore, "owners">;
 }): InMemoryProposalStore => {
   const table = plainRowTable<ProposalRow>({
     prefix: "9000",
@@ -2884,7 +2892,7 @@ export interface InMemoryPurgeStoreOptions {
    * purged node's rows are erased from each, and a hash is unreferenced when
    * no row left in any of them carries it.
    */
-  readonly chains: ReadonlyArray<InMemoryVersionChain>;
+  readonly chains: ReadonlyArray<Pick<InMemoryVersionChain, "rows">>;
   /** The documents an unreferenced hash is deleted from; omitted, none is deleted (or reported). */
   readonly documents?: Pick<InMemoryDocumentStore<Schema.Json>, "remove">;
   /** The state columns that carry a `DocumentHash`; omitted, none do. */
@@ -4736,5 +4744,349 @@ export const makeInMemoryContributionStore = (): InMemoryContributionStore => {
       }),
     contributions: () => contributions,
     reviews: () => reviews,
+  };
+};
+
+// ── The stores as one layer ───────────────────────────────────────────
+
+/** What a leaf's own chain refuses a write with: any tagged error. */
+interface LeafRefusal {
+  readonly _tag: string;
+}
+
+/**
+ * One content type of {@link makeInMemoryStores}.
+ *
+ * @since 0.7.0
+ */
+export interface InMemoryStoredType extends Pick<
+  InMemoryLeafStoreOptions,
+  "columns" | "localised"
+> {
+  /** Whether the type is publish-gated: its view then computes `draft` from the publication log. */
+  readonly publishGated?: boolean;
+  /**
+   * The chain, for a leaf declared with `./Leaf` ({@link makeInMemoryLeafChain});
+   * {@link makeInMemoryVersionChain}'s when absent. The set's layer knows no
+   * `refuses`, so also merge the type's own `Stores.chain` layer over it.
+   */
+  readonly chain?: InMemoryVersionChain<LeafRefusal>;
+}
+
+/**
+ * Options for {@link makeInMemoryStores}: what the application declares, by
+ * the names it gives `./Stores`.
+ *
+ * @since 0.7.0
+ */
+export interface InMemoryStoresOptions<
+  Type extends string,
+  Namespace extends string,
+  Family extends string,
+  Collection extends string,
+  Name extends string,
+  Document extends Schema.Json,
+  Kind extends string,
+> {
+  readonly types: { readonly [T in Type]: InMemoryStoredType };
+  /** The routable namespaces. */
+  readonly paths?: ReadonlyArray<Namespace>;
+  /** The edge families: each end's column and content type, and the unique key. */
+  readonly edges?: {
+    readonly [F in Family]: {
+      readonly ends: {
+        readonly [alias: string]: { readonly column: string; readonly type: NoInfer<Type> };
+      };
+      readonly uniqueKey: ReadonlyArray<string>;
+    };
+  };
+  /** The collection families. */
+  readonly collections?: ReadonlyArray<Collection>;
+  /** The document family. Merge a layer for each further one. */
+  readonly documents?: Stores.DocumentsService<Name, Document>;
+  /** The notification kinds; the kernel's own when absent. */
+  readonly kinds?: ReadonlyArray<Kind>;
+  /** The state columns that carry a `DocumentHash`, for a purge. */
+  readonly documentColumns?: ReadonlyArray<string>;
+  /** The state columns that carry a `ContentHash`, for a purge and the image embeddings. */
+  readonly blobColumns?: ReadonlyArray<string>;
+}
+
+/** The seams with one store per name, in `./Stores`' {@link Stores.Seams}. */
+type PerName =
+  | "Leaves"
+  | "LiveView"
+  | "Publication"
+  | "Paths"
+  | "Edges"
+  | "EdgeValidity"
+  | "Collection";
+
+/** The service of each seam, for each name. */
+type Named<Seam extends string, Name extends string> = Seam extends string
+  ? Name extends string
+    ? Stores.Store<Seam, Name>
+    : never
+  : never;
+
+/** The service of each seam with one store, over `Of`. */
+type Single<Seam extends string, Of = never> = Seam extends string
+  ? Stores.Store<Seam, never, Of>
+  : never;
+
+/**
+ * Every service {@link makeInMemoryStores}' layer provides.
+ *
+ * @since 0.7.0
+ */
+export type InMemoryServices<
+  Type extends string,
+  Namespace extends string,
+  Family extends string,
+  Collection extends string,
+  Name extends string,
+  Document,
+  Kind extends string,
+> =
+  | Named<"VersionChain" | "Leaves" | "LiveView" | "Publication", Type>
+  | Named<"Paths", Namespace>
+  | Named<"Edges" | "EdgeValidity", Family>
+  | Named<"Collection", Collection>
+  | Stores.Store<"Documents", Name, Document>
+  | Single<"Outbox" | "Inbox", Kind>
+  | Single<Exclude<keyof Stores.Seams<never, never>, PerName>>;
+
+/** One of `./Stores`' relations over its rows. */
+const relationOver = (
+  { key, columns }: { readonly key: string; readonly columns: ReadonlyArray<string> },
+  rows: () => ReadonlyArray<FilterRow>,
+) => ({ key, columns: HashSet.make(key, ...columns), rows });
+
+/** The stored rows each of `./Stores`' relations reads, for the leaf views' filters. */
+const relationsOver = (stores: {
+  readonly social: InMemorySocialStore;
+  readonly memberships: InMemoryMembershipStore;
+  readonly areaRoles: InMemoryAreaRoleStore;
+  readonly tags: InMemoryTagStore;
+}): NonNullable<EvaluationContext["relations"]> => {
+  const { relationships, memberships, areaRoles, taggings } = Stores.relations;
+
+  return {
+    // What the stores' own `tagged` names, for a family given the fake itself.
+    ...stores.tags.relations,
+    [relationships.name]: relationOver(relationships, () =>
+      Array.map(stores.social.rows(), ({ kind, from, to }) => ({ kind, fromId: from, toId: to })),
+    ),
+    [memberships.name]: relationOver(memberships, () => [
+      ...Array.map(stores.memberships.rows(), ({ groupId, accountId }) => ({
+        groupId,
+        accountId,
+        status: "active",
+      })),
+      ...Array.map(stores.memberships.pending(), ({ groupId, accountId }) => ({
+        groupId,
+        accountId,
+        status: "pending",
+      })),
+    ]),
+    [areaRoles.name]: relationOver(areaRoles, () =>
+      Array.map(stores.areaRoles.rows(), ({ area, accountId, role }) => ({
+        accountId,
+        areaType: area.type,
+        areaId: area.id,
+        role,
+      })),
+    ),
+    [taggings.name]: relationOver(taggings, () =>
+      Array.map(stores.tags.taggings(), ({ nodeId, tag }) => ({ nodeId, tagId: tag.id })),
+    ),
+  };
+};
+
+/**
+ * In-memory stores for a whole application, and the one layer that provides
+ * them to every ready-made store in `./Stores`. The stores share their
+ * rows, as one database would: a leaf's list reads the follows, memberships,
+ * area roles and tags written to the others, an edge joins its ends' views,
+ * and a purge and an account erasure read every type.
+ *
+ * Each call makes empty stores. The layer provides those same stores however
+ * often it is built, so make one set per test. In memory only; not for
+ * production.
+ *
+ * @example
+ * ```ts
+ * import { deepStrictEqual } from "node:assert";
+ * import * as Effect from "effect/Effect";
+ * import * as Option from "effect/Option";
+ * import * as Stores from "@thomasfosterau/pulpit/Stores";
+ * import { defineVersionChain } from "@thomasfosterau/pulpit/VersionChain";
+ * import { makeInMemoryStores } from "@thomasfosterau/pulpit/testing";
+ *
+ * const notes = defineVersionChain("notes", Stores.chain("notes").store);
+ * const stores = makeInMemoryStores({ types: { notes: { columns: ["title"] } } });
+ *
+ * const program = notes.create({
+ *   id: Option.none(),
+ *   state: { title: "Hello" },
+ *   actorId: Option.none(),
+ * });
+ * const { id } = Effect.runSync(program.pipe(Effect.provide(stores.layer)));
+ * deepStrictEqual(
+ *   stores.types.notes.chain.rows().map((row) => [row.id, row.version]),
+ *   [[id, 0n]],
+ * );
+ * ```
+ *
+ * @since 0.7.0
+ */
+export const makeInMemoryStores = <
+  const Type extends string,
+  const Namespace extends string = never,
+  const Family extends string = never,
+  const Collection extends string = never,
+  Name extends string = never,
+  Document extends Schema.Json = never,
+  const Kind extends string = KernelNotificationKind,
+>(
+  options: InMemoryStoresOptions<Type, Namespace, Family, Collection, Name, Document, Kind>,
+) => {
+  const single = {
+    reports: makeInMemoryReportStore(),
+    reactions: makeInMemoryReactionStore(),
+    tags: makeInMemoryTagStore(),
+    shareLinks: makeInMemoryShareLinkStore(),
+    writeCounts: makeInMemoryWriteCountStore(),
+    workingCopies: makeInMemoryWorkingCopyStore(),
+    social: makeInMemorySocialStore(),
+    memberships: makeInMemoryMembershipStore(),
+    groupOwners: makeInMemoryGroupOwners(),
+    areaRoles: makeInMemoryAreaRoleStore(),
+    preferences: makeInMemoryPreferenceStore(),
+    externalIds: makeInMemoryExternalIdStore(),
+    embeddings: makeInMemoryEmbeddingStore(),
+    contributions: makeInMemoryContributionStore(),
+    blobs: makeInMemoryBlobStore(),
+    outbox: makeInMemoryOutbox<Kind>(),
+    inbox: makeInMemoryInbox<Kind>(),
+    documents: makeInMemoryDocumentStore<Document>(),
+  };
+  const relations = relationsOver(single);
+
+  const types = Record.map(options.types, (declared: InMemoryStoredType, type) => {
+    const chain: InMemoryVersionChain<LeafRefusal> =
+      declared.chain ?? makeInMemoryVersionChain(type);
+    const leaves = makeInMemoryLeafStore(chain, { ...declared, relations });
+
+    const publication = makeInMemoryPublication({ chain, leaves });
+    /** The view the type's operations read. */
+    const view = declared.publishGated === true ? publication.leaves : leaves;
+
+    return { type, chain, leaves, view, publication };
+  });
+  const all = Record.values(types);
+  const chains = Array.map(all, ({ chain }) => chain);
+  const owners = () =>
+    Array.reduce(all, HashMap.empty<string, string>(), (merged, { leaves }) =>
+      HashMap.union(merged, leaves.owners()),
+    );
+  /** The head of the one type that has the node. */
+  const head = (id: string) =>
+    Option.match(
+      Array.findFirst(chains, (chain) => Array.some(chain.rows(), (row) => row.id === id)),
+      { onNone: () => Effect.succeedNone, onSome: (chain) => Effect.orDie(chain.head(id)) },
+    );
+  const { blobColumns = [], documentColumns = [] } = options;
+
+  const perName = {
+    paths: recordOf(options.paths ?? [], makeInMemoryPathStore),
+    collections: recordOf(options.collections ?? [], makeInMemoryCollectionStore),
+    edges:
+      options.edges === undefined
+        ? recordOf<Family, InMemoryEdgeStore>([], () =>
+            makeInMemoryEdgeStore({ uniqueKey: [], ends: {} }),
+          )
+        : Record.map(options.edges, ({ ends, uniqueKey }) =>
+            makeInMemoryEdgeStore({
+              uniqueKey,
+              ends: Record.map(ends, ({ column, type }) => ({ column, nodes: types[type].leaves })),
+            }),
+          ),
+  };
+  const derived = {
+    proposals: makeInMemoryProposalStore({ chain: { head }, leaves: { owners } }),
+    accountErasure: makeInMemoryAccountErasureStore(all),
+    purge: makeInMemoryPurgeStore({
+      chains,
+      documents: single.documents,
+      documentColumns,
+      blobColumns,
+      dependents: [
+        (id) => Effect.sync(() => Array.forEach(all, ({ leaves }) => leaves.dropOwner(id))),
+      ],
+    }),
+    imageEmbeddings: makeInMemoryImageEmbeddingStore({
+      images: () =>
+        Array.filter(
+          hashesIn(
+            Array.flatMap(chains, (chain) => chain.rows()),
+            blobColumns,
+          ),
+          Schema.is(ContentHash),
+        ),
+    }),
+  };
+
+  const layers: Array.NonEmptyReadonlyArray<Layer.Layer<never>> = [
+    Stores.Reports.layer(single.reports),
+    Stores.Reactions.layer(single.reactions),
+    Stores.Tags.layer(single.tags),
+    Stores.ShareLinks.layer(single.shareLinks),
+    Stores.WriteCounts.layer(single.writeCounts),
+    Stores.WorkingCopies.layer(single.workingCopies),
+    Stores.Social.layer(single.social),
+    Stores.Memberships.layer(single.memberships),
+    Stores.GroupOwners.layer(single.groupOwners),
+    Stores.AreaRoles.layer(single.areaRoles),
+    Stores.Preferences.layer(single.preferences),
+    Stores.ExternalIds.layer(single.externalIds),
+    Stores.Embeddings.layer(single.embeddings),
+    Stores.Contributions.layer(single.contributions),
+    Stores.blobs(single.blobs.publicUrl).layer(single.blobs),
+    Stores.BlobListing.layer(single.blobs),
+    Stores.outbox<Kind>().layer(single.outbox),
+    Stores.inbox<Kind>().layer(single.inbox),
+    Stores.Proposals.layer(derived.proposals),
+    Stores.AccountErasure.layer(derived.accountErasure),
+    Stores.Purge.layer(derived.purge),
+    Stores.ImageEmbeddings.layer(derived.imageEmbeddings),
+    ...(options.documents === undefined ? [] : [options.documents.layer(single.documents)]),
+    ...Array.flatMap(all, ({ type, chain, view, publication }) => [
+      Stores.chain(type).layer(chain),
+      Stores.leaves(type, []).layer(view),
+      Stores.liveView(type).layer(publication.live),
+      Stores.publication(type).layer(publication.facts),
+    ]),
+    ...Array.map(Record.toEntries(perName.paths), ([name, store]) =>
+      Stores.paths(name).layer(store),
+    ),
+    ...Array.map(Record.toEntries(perName.collections), ([name, store]) =>
+      Stores.collection(name).layer(store),
+    ),
+    ...Array.flatMap(Record.toEntries(perName.edges), ([name, store]) => [
+      Stores.edges(name).layer(store),
+      Stores.edgeValidity(name).layer(store),
+    ]),
+  ];
+
+  return {
+    ...single,
+    ...derived,
+    ...perName,
+    /** Each content type's chain, current-version view and publication log. */
+    types,
+    /** Every service, over these stores: one layer above for each `InMemoryServices` names. */
+    layer:
+      mergeAs<InMemoryServices<Type, Namespace, Family, Collection, Name, Document, Kind>>(layers),
   };
 };

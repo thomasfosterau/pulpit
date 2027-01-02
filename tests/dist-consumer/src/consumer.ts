@@ -11,6 +11,7 @@ import type * as Query from "@thomasfosterau/effect-ext/Query";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import type * as HashSet from "effect/HashSet";
+import type * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { Guard } from "@thomasfosterau/effect-auth";
@@ -40,6 +41,7 @@ import {
   Links,
   Social,
   AreaRoles,
+  Stores,
   Audience,
   Discovery,
   Relations,
@@ -376,6 +378,7 @@ import {
   type SocialStore,
 } from "@thomasfosterau/pulpit/Social";
 import { defineAreaRoles } from "@thomasfosterau/pulpit/AreaRoles";
+import { chain as chainService, type Store } from "@thomasfosterau/pulpit/Stores";
 import {
   audienceSeam,
   defineAudience,
@@ -1753,6 +1756,19 @@ export const groupAudience: FollowerSeam<StoreFailure, Transaction> = {
   ...socialSeam,
   ...audienceSeam(membershipStore),
 };
+
+// ── stores ──────────────────────────────────────────────────
+
+const PostChain = chainService("posts");
+export type _StoresBarrel = Assert<Equals<typeof Stores.chain, typeof chainService>>;
+export type _StoreService = Assert<
+  Equals<Stores.ServiceOf<typeof PostChain>, Store<"VersionChain", "posts">>
+>;
+// What the store requires, its layer requires.
+export const postChainLayer = PostChain.layer(port);
+export type _StoreLayer = Assert<
+  Equals<typeof postChainLayer, Layer.Layer<Store<"VersionChain", "posts">, never, Transaction>>
+>;
 
 // ── links ───────────────────────────────────────────────────
 

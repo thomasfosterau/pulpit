@@ -34,6 +34,7 @@
     "packages/pulpit/src/Social.ts",
     "packages/pulpit/src/Audience.ts",
     "packages/pulpit/src/AreaRoles.ts",
+    "packages/pulpit/src/Stores.ts",
     "packages/pulpit/src/Discovery.ts",
     "packages/pulpit/src/Relations.ts",
     "packages/pulpit/src/Translation.ts",
