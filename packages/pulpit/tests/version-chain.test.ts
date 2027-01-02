@@ -32,15 +32,19 @@ import {
   type ChainPatch,
   type ChainState,
   type StateDiff,
+  type UpdateInput,
   type VersionChain,
 } from "../src/VersionChain.ts";
 import {
   makeInMemoryLeafStore,
   makeInMemoryVersionChain,
   versionChainConformance,
+  type ChainOperation,
   type ConformanceFailure,
+  type ConformanceHarness,
   type InMemoryVersionChain,
 } from "../src/testing.ts";
+import { StoreFailure, Unsupported } from "../src/Stores.ts";
 
 const ACTOR = Option.some("u-author");
 const ID = "00000000-0000-4000-8000-00000000abcd";
@@ -775,7 +779,10 @@ versionChainConformance(
 );
 
 /** The messages of the cases that fail against the chain `broken` makes of a sound one. */
-const failures = (broken: (chain: InMemoryVersionChain) => Partial<VersionChain<never, never>>) =>
+const failures = <E = never>(
+  broken: (chain: InMemoryVersionChain) => Partial<VersionChain<E, never>>,
+  leavesOut: Pick<ConformanceHarness<E, never>, "raceSafe" | "unsupported"> = {},
+) =>
   Effect.gen(function* () {
     const cases: Array<Effect.Effect<void, ConformanceFailure>> = [];
     versionChainConformance(
@@ -786,6 +793,7 @@ const failures = (broken: (chain: InMemoryVersionChain) => Partial<VersionChain<
           return { chain: { ...chain, ...broken(chain) } };
         }),
         run: identity,
+        ...leavesOut,
       },
       {
         describe: (_name, body) => body(),
@@ -835,6 +843,85 @@ describe("the conformance suite fails a chain that breaks its contract", () => {
         delete: (id) => new NodeNotFound({ type: "posts", id }),
       }));
       expect(messages).toContain("unexpected failure");
+    }),
+  );
+});
+
+const refuse = (operation: ChainOperation) => new Unsupported({ store: "posts", operation });
+
+const byHand = () => ({
+  history: () => refuse("history"),
+  getVersion: () => refuse("getVersion"),
+  purge: () => refuse("purge"),
+});
+
+const wrapped = () => ({
+  history: () =>
+    new StoreFailure({ store: "posts", operation: "history", cause: refuse("history") }),
+});
+
+// Compares the version before it writes, with a gap in between, as a
+// backend without a conditional write has to.
+const lastSaveWins = (chain: InMemoryVersionChain) => ({
+  update: Effect.fnUntraced(function* (input: UpdateInput) {
+    const { expectedVersion, ...rest } = input;
+    const head = Option.map(yield* chain.head(input.id), (entry) => entry.version);
+    const stale = Option.exists(
+      head,
+      (version) => expectedVersion !== undefined && version !== expectedVersion,
+    );
+    if (stale) return yield* chain.update(input);
+    yield* Effect.yieldNow;
+    return yield* chain.update(rest);
+  }),
+});
+
+describe("the conformance suite for a backend that can't do everything", () => {
+  it.effect("passes one that refuses what it leaves out, by hand or through a service", () =>
+    Effect.gen(function* () {
+      const unsupported = ["history", "getVersion", "purge"] as const;
+      expect(yield* failures(byHand, { unsupported })).toBe("");
+      expect(yield* failures(wrapped, { unsupported: ["history"] })).toBe("");
+    }),
+  );
+  it.effect("fails one that answers with less instead of refusing", () =>
+    Effect.gen(function* () {
+      const messages = yield* failures(() => ({ history: () => Effect.succeed([]) }), {
+        unsupported: ["history"],
+      });
+      expect(messages).toContain("expected history to fail Unsupported, got []");
+    }),
+  );
+  it.effect("fails one that refuses an operation it didn't list", () =>
+    Effect.gen(function* () {
+      const messages = yield* failures(() => ({ purge: () => refuse("purge") }));
+      expect(messages).toContain("unexpected failure");
+    }),
+  );
+  it.effect("fails one that refuses after it wrote", () =>
+    Effect.gen(function* () {
+      const messages = yield* failures(
+        (chain) => ({
+          delete: (id, actorId) => Effect.andThen(chain.delete(id, actorId), refuse("delete")),
+        }),
+        { unsupported: ["delete"] },
+      );
+      expect(messages).toContain(`got Success(some({"version":1n,"action":"delete"`);
+    }),
+  );
+  it.effect("still checks the cases that never reach what it leaves out", () =>
+    Effect.gen(function* () {
+      const messages = yield* failures(
+        () => ({ history: () => refuse("history"), head: () => Effect.succeedNone }),
+        { unsupported: ["history"] },
+      );
+      expect(messages).toContain('expected some([1n,"delete"])');
+    }),
+  );
+  it.effect("lets the last of two saves at once win only where the harness says so", () =>
+    Effect.gen(function* () {
+      expect(yield* failures(lastSaveWins)).toContain("expected 1, got 2");
+      expect(yield* failures(lastSaveWins, { raceSafe: false })).toBe("");
     }),
   );
 });

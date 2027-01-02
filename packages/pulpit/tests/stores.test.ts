@@ -28,6 +28,7 @@ import { defineSubtype, type LeafRow, type LeafStore } from "../src/Subtype.ts";
 import { NodeNotFound, StaleVersion, type VersionChain } from "../src/VersionChain.ts";
 import type { Viewer, ViewerAccount } from "../src/Viewer.ts";
 import {
+  makeInMemoryLeafStore,
   makeInMemoryPathStore,
   makeInMemorySocialStore,
   makeInMemoryStores,
@@ -275,6 +276,41 @@ describe("a store's failures", () => {
         yield* failureOf(Notes.store.create(draft)).pipe(Effect.provide(Notes.layer(refusing))),
       ).toBeInstanceOf(Stores.StoreFailure);
     }),
+  );
+});
+
+describe("a store that can't do everything", () => {
+  it.effect("its refusal reaches the family's caller, by hand and through a service", () =>
+    Effect.gen(function* () {
+      const fakes = inMemory();
+      const store = makeInMemoryVersionChain("notes");
+      const refusal = new Stores.Unsupported({ store: "notes", operation: "getVersion" });
+      const chain: VersionChain<Stores.Unsupported, never> = {
+        ...store,
+        getVersion: () => refusal,
+      };
+      const notes = familyOver<Stores.Unsupported, CurrentViewer>({
+        chain,
+        leaves: makeInMemoryLeafStore(store, { columns: [...COLUMNS, "ownerId"] }),
+        social: fakes.social,
+        memberships: fakes.memberships,
+        viewer: CurrentViewer,
+      });
+      const { id } = yield* notes.create({
+        id: Option.none(),
+        state: { title: "A", visibility: "public", groupId: null },
+      });
+
+      const direct = yield* failureOf(notes.getVersion(id, 0n));
+      expect(Stores.unsupportedOf(direct)).toEqual(Option.some(refusal));
+
+      const served = yield* failureOf(Notes.store.getVersion(id, 0n)).pipe(
+        Effect.provide(Notes.layer(chain)),
+      );
+      expect(served).toBeInstanceOf(Stores.StoreFailure);
+      expect(Stores.unsupportedOf(served)).toEqual(Option.some(refusal));
+      expect(Stores.unsupportedOf(new Offline())).toEqual(Option.none());
+    }).pipe(as(member)),
   );
 });
 

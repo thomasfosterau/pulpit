@@ -77,6 +77,7 @@ import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import type * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -132,6 +133,26 @@ export class StoreFailure extends Schema.TaggedError<
   store: Schema.String,
   operation: Schema.String,
   cause: Schema.Defect(),
+}) {}
+
+/**
+ * What a store fails with for an operation its backend can't do: one with no
+ * history, or one that can't delete for good. It belongs in that store's own
+ * error type, so an application whose stores do everything never sees it. A
+ * store service wraps it in a {@link StoreFailure} like any other error, and
+ * {@link unsupportedOf} finds it either way.
+ *
+ * Fail with it before changing anything. Never answer with less instead: an
+ * empty history reads as "nothing happened".
+ *
+ * @since 0.7.0
+ */
+export class Unsupported extends Schema.TaggedError<
+  Unsupported,
+  { readonly brand: unique symbol }
+>()("Unsupported", {
+  store: Schema.String,
+  operation: Schema.String,
 }) {}
 
 /**
@@ -273,6 +294,36 @@ export type ServiceOf<Service extends { readonly key: { readonly Identifier: unk
   Service["key"]["Identifier"];
 
 const isStoreFailure = Schema.is(StoreFailure);
+
+const isUnsupported = Schema.is(Unsupported);
+
+/**
+ * The {@link Unsupported} in an operation's failure, whether the store was
+ * passed by hand or reached through its service. Use it where a failure
+ * becomes a response, to answer "this site can't do that" (HTTP 501) rather
+ * than "something broke".
+ *
+ * @example
+ * ```ts
+ * import { deepStrictEqual } from "node:assert";
+ * import * as Option from "effect/Option";
+ * import * as Stores from "@thomasfosterau/pulpit/Stores";
+ *
+ * const cause = new Stores.Unsupported({ store: "notes", operation: "history" });
+ * const failure = new Stores.StoreFailure({ store: "notes", operation: "history", cause });
+ *
+ * deepStrictEqual(Stores.unsupportedOf(failure), Option.some(cause));
+ * deepStrictEqual(Stores.unsupportedOf(cause), Option.some(cause));
+ * ```
+ *
+ * @since 0.7.0
+ */
+export const unsupportedOf = Match.type<unknown>().pipe(
+  Match.withReturnType<Option.Option<Unsupported>>(),
+  Match.when(isUnsupported, (error) => Option.some(error)),
+  Match.when(isStoreFailure, ({ cause }) => Option.liftPredicate(cause, isUnsupported)),
+  Match.orElse(() => Option.none()),
+);
 const never = () => false;
 
 /** The service under `name`: a failure `isRefusal` doesn't know is a {@link StoreFailure}'s cause. */
