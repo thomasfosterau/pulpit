@@ -445,7 +445,7 @@ Its security policy is `serveablePolicy({ owned, publishGated })` from `./Public
 
 ## `./Stores`
 
-Every store above is a value you pass to a `define*`. `./Stores` also has an Effect service for each, so an application can take a whole backend as one layer. Both ways work, and one application can mix them.
+Every store above is a value you pass to a `define*`. `./Stores` also has an Effect service for each, so an application can take a whole backend as one layer. Both ways work, and one application can mix them. [Wiring a backend](wiring-a-backend.md) compares the two and shows how to move a type from one to the other.
 
 Each entry has a ready-made `store`, which any `define*` accepts and which reads the service on each call, and a `layer(store)`, which fills the service from a store you have:
 

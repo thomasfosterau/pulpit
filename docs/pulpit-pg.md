@@ -73,7 +73,7 @@ const posts = defineSubtype({
 
 An ungated leaf takes `makeLeafStores({ tree, tables, views, owners, client })[leaf]` as its `leaves` instead, and a localised one also passes `keyed` (see [`./Publication`](#publication)).
 
-The stores can also come as one Effect layer, with the tree and tables named in one place: see [`./Stores`](#stores).
+The stores can also come as one Effect layer, with the tree and tables named in one place: see [`./Stores`](#stores), and [wiring a backend](wiring-a-backend.md) for when to choose which.
 
 ## `./VersionChain`
 

@@ -20,6 +20,7 @@ The cross-cutting prose behind the packages: each module's guide (how its export
 
 | Page | What it covers |
 | --- | --- |
+| [Wiring a backend](wiring-a-backend.md) | Passing stores by hand or taking a backend as one layer, moving a type from one to the other, and keeping content in one place and the rest in another. |
 | [Weaker backends](weaker-backends.md) | Keeping content in a backend that lacks history or a safe save, such as WordPress or a hosted CMS: what to refuse, which operations need what, and testing it. |
 
 ## The optional packages
