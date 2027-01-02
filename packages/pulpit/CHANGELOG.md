@@ -1,5 +1,44 @@
 # @thomasfosterau/pulpit
 
+## 0.7.0
+
+### Minor Changes
+
+- [#599](https://github.com/thomasfosterau/pulpit/pull/599) [`29a6609`](https://github.com/thomasfosterau/pulpit/commit/29a660940570e93fcafb69fc5162102b95976b65) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **An area's moderators can moderate it.** Give a leaf `areaModerators`, and someone who is a moderator of one forum category can read the unapproved posts there, approve or reject them, and edit or delete any post there that they can read. Nothing outside their area opens, and nor do private rows or drafts in it. `targetModerators` does the same for comments and member reports, by the area of the thing they name. Moving a post to another area sends it back for review. All of it is opt-in: `moderationHook`, `defineModeration`, `defineReports`, `defineComments`, `defineReplies` and `reviewQueueFilter` each take the moderators, and without them nothing changes.
+
+  In pulpit-pg, `makeReportStore` takes `relations`, which the report list needs for this.
+
+- [#597](https://github.com/thomasfosterau/pulpit/pull/597) [`157fd8d`](https://github.com/thomasfosterau/pulpit/commit/157fd8d80252791d8a6b8759e829ddb60ce4a4a0) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **Roles for one part of a site.** The new `./AreaRoles` module stores who holds which role in an area, such as a forum category's moderators, and gates who may change that. The role names are yours, an area's manager can change only roles below their own, and `holds` and `areasWhere` answer who holds what, for one area and for a list. pulpit-pg's `./AreaRoles` is the table and the store. Account erasure deletes the roles an account holds when you pass `areaRoles`.
+
+- [#575](https://github.com/thomasfosterau/pulpit/pull/575) [`153592e`](https://github.com/thomasfosterau/pulpit/commit/153592eb57278a20e032072d695cd7fe498484a3) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **Image search.** The new `./ImageSearch` finds images by what they show, with or without alt text. You supply a model that embeds images and text in one space (an `ImageEmbedder`); `sweepImageEmbeddings` embeds the library a batch at a time from small renditions, and `imageSearchBranch` joins `hybridSearch` as one more branch. Images have their own model and vectors, so text search and its embeddings don't change.
+
+  - `renditionImages` shows the model what your `RenditionTransform` already renders.
+  - `withImageEmbeddings` wraps a `PurgeStore` so a purge deletes an image's vector with its bytes. Use it wherever you embed images.
+
+  **On PostgreSQL**, `@thomasfosterau/pulpit-pg/ImageEmbeddings` has `makeImageEmbeddingTable`, `makeImageEmbeddingStore` and `makeImageRanking`, with pgvector or `double precision[]` vectors. The ranking is exact, over every image the viewer may see.
+
+  `./Search` also exports `matchEmbeddings`, the check `embedPending` runs on a model's answer.
+
+- [#579](https://github.com/thomasfosterau/pulpit/pull/579) [`509cd3b`](https://github.com/thomasfosterau/pulpit/commit/509cd3b32b6e1e67940d781e9cabbe85e8120c47) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **Breaking: `LocaleWire` is just the leaf's `level` and `defaultLocale`.** `subtypeResourceHandlers`' localised handlers now negotiate the locale from the request effect-jsonapi serves them in: they read `Accept-Language` and `Content-Language` from the `HttpServerRequest` its `HttpApiBuilder` provides, and set the response's `Content-Language` and `Vary: Accept-Language` themselves via `HttpEffect.appendPreResponseHandler`. The `acceptLanguage`, `contentLanguage`, `served` and `varied` members are gone, and `LocaleWire` is no longer generic; the fallback order (`localePreferences`) is unchanged. The handlers the factory returns now require `HttpServerRequest` in their environment, which an `HttpApi` server always provides. `docs/read-model.md` → "On the wire" shows the new two-field wire.
+
+- [#580](https://github.com/thomasfosterau/pulpit/pull/580) [`63cb280`](https://github.com/thomasfosterau/pulpit/commit/63cb28091c33e3918c19abc441ba225ccf91024a) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **Mentions as an edge family, and node references in the extractor.** "Where was I mentioned" is now a gated edge list, and the reference seam knows about backlinks.
+
+  - `mentionEdgesHook` (in `./Notifications`) is a sibling before hook of `mentionCreatedHook` that keeps a mention edge family (node → account) in step with the head's documents inside the write's transaction: one edge inserted per account the resulting documents newly mention, and a hard delete (`EDGE-002`) per mention they no longer hold. The diff is over the head the write extends, across every declared field and locale, so an edit that keeps or moves a mention changes nothing and a `restoreVersion` re-adds a restored mention. Declare the family with `./Edges`' `defineEdgeOps` (ends `node` and `account`); `EDGE-001` on the node end then guarantees a mention on a node the viewer can't read is never listed — "where was I mentioned" is just that family's `list` at the account end.
+  - The extractor seam is widened to `DocumentReferencesExtractor<Document>` (`(document) => { accounts, nodes }`) alongside `MentionExtractor`: a document's node references (backlinks) are now extractable too. `mentionsOf` derives a `MentionExtractor` from it, `referencesFromMentions` widens one into it, and `./testing`'s `jsonDocumentReferencesExtractor` is the new reference fake (mention atoms → `accounts`, `node-ref` atoms → `nodes`).
+  - `./testing`'s `makeInMemoryEdgeStore` gains a `transact` test hook that rolls a failed effect's writes back, as the caller's transaction does in SQL.
+
+- [#589](https://github.com/thomasfosterau/pulpit/pull/589) [`a3227f9`](https://github.com/thomasfosterau/pulpit/commit/a3227f9156e0f97ea76ebf3fbcc281fa3987aee6) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **Any content type can be a reply.** The new `./Replies` module gives a leaf a place in a thread, so a forum reply under a topic and a social post that answers another post share the rules comments already had. `defineReplies` takes your leaf and what it may answer; `startsThreads` lets a node answer nothing and begin a thread. Callers pass only the node being answered, and the kernel works out the thread's root, the parent and the depth.
+
+  `defineComments` is now a preset of it. Its API and its stored columns don't change.
+
+  **Fixed:** commenting on, or listing, a target type such as `constructor` now fails `NodeNotFound`. It was looked up on the object's prototype and crashed.
+
+- [#600](https://github.com/thomasfosterau/pulpit/pull/600) [`71c82be`](https://github.com/thomasfosterau/pulpit/commit/71c82be19c0357e4f8210062c6faba1e7cc1363d) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - **The stores as services.** The new `./Stores` module has an Effect service for each store seam, with a ready-made store that any `define*` accepts and a layer that fills it, so an application can take a whole backend as one layer. A store nobody provides is a type error. Passing stores by hand works as before, and the two can be mixed. `./testing` has `makeInMemoryStores`, one layer that provides every in-memory store.
+
+### Patch Changes
+
+- [#586](https://github.com/thomasfosterau/pulpit/pull/586) [`b7fd65a`](https://github.com/thomasfosterau/pulpit/commit/b7fd65a9d18f07f6bb6370b9a281172c44278c8b) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - Spell out the one-letter parameter names in the declarations and doc comments, so an editor shows what each argument is. Behaviour is unchanged.
+
 ## 0.6.0
 
 ### Minor Changes
