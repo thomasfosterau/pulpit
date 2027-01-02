@@ -57,13 +57,18 @@ beforeEach(() =>
   }),
 );
 
-/** Run one call against both stores: the SQL one in a transaction of its own, so each `queued_at` is later than the last. */
+/** Run one call against both stores: the SQL one in a transaction of its own. */
 const both = <A, E>(fromSql: Effect.Effect<A, E, Db>, fromMemory: Effect.Effect<A>) =>
   Effect.gen(function* () {
     return { sql: yield* run(fromSql), memory: yield* fromMemory };
   });
 
-const enqueueBoth = (hash: string) => both(store.enqueue(hash), memory.enqueue(hash));
+/**
+ * Enqueue on both, each `queued_at` later than the last: PGlite's clock has
+ * only milliseconds, and `pending` orders a tie by hash.
+ */
+const enqueueBoth = (hash: string) =>
+  Effect.andThen(Effect.sleep("2 millis"), both(store.enqueue(hash), memory.enqueue(hash)));
 const pendingBoth = (limit: number, by: EmbeddingModel = model) =>
   both(store.pending(limit, by), memory.pending(limit, by));
 
