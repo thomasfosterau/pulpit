@@ -52,14 +52,14 @@
  */
 
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import type { BlobStore, ContentHash } from "./Blobs.ts";
 import type { CacheEvictionFailed, ResourceCacheSeam } from "./Cache.ts";
 import { purgeNode } from "./internal/purge-node.ts";
 import type { DocumentHash } from "./Documents.ts";
-import { Forbidden, Unauthorized, type Viewer, type ViewerAccount } from "./Viewer.ts";
+import { Forbidden, type Unauthorized, type Viewer, type ViewerAccount } from "./Viewer.ts";
 import { NodeNotFound, type VersionChain } from "./VersionChain.ts";
 import { knownViewerOf } from "./internal/delegated-access.ts";
+import { writing } from "./internal/plain-rows.ts";
 
 // ── The seam ──────────────────────────────────────────────────────────
 
@@ -256,17 +256,10 @@ export const definePurge = <E, EB, R>(definition: PurgeDefinition<E, EB, R>): Pu
   const { type } = definition;
 
   /** The purge rung, checked before any row is read. */
-  const gate = Effect.flatMap(
-    knownViewerOf(definition.viewer),
-    (viewer): Effect.Effect<ViewerAccount, Unauthorized | Forbidden> =>
-      Option.match(viewer, {
-        onNone: () =>
-          Effect.fail(new Unauthorized({ message: "This operation needs a signed-in viewer." })),
-        onSome: (account) =>
-          definition.canPurge(account)
-            ? Effect.succeed(account)
-            : Effect.fail(new Forbidden({ message: "The viewer may not purge this node." })),
-      }),
+  const gate = Effect.filterOrFail(
+    writing(knownViewerOf(definition.viewer)),
+    definition.canPurge,
+    () => new Forbidden({ message: "The viewer may not purge this node." }),
   );
 
   const eraseNode = purgeNode(definition);

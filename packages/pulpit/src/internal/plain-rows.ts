@@ -12,7 +12,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { always, and, eq, pageWindow, type ListFilter } from "../Filter.ts";
-import { Unauthorized, type Viewer, type ViewerAccount } from "../Viewer.ts";
+import { Forbidden, Unauthorized, type Viewer, type ViewerAccount } from "../Viewer.ts";
 
 export const dateAt = (millis: number): Date => DateTime.toDate(DateTime.makeUnsafe(millis));
 
@@ -25,6 +25,26 @@ export const accountOf = (viewer: Viewer): Effect.Effect<ViewerAccount, Unauthor
     viewer,
     () => new Unauthorized({ message: "This operation needs a signed-in viewer." }),
   );
+
+/** The signed-in account for a write: `Forbidden` while it is suspended (`SUSPEND-001`). */
+export const writingAccountOf = (
+  viewer: Viewer,
+): Effect.Effect<ViewerAccount, Unauthorized | Forbidden> =>
+  Effect.filterOrFail(
+    accountOf(viewer),
+    (account) => account.suspended !== true,
+    () => new Forbidden({ message: "This account is suspended." }),
+  );
+
+/** {@link writingAccountOf} over the request's viewer effect. */
+export const writing = <R>(
+  viewer: Effect.Effect<Viewer, never, R>,
+): Effect.Effect<ViewerAccount, Unauthorized | Forbidden, R> =>
+  Effect.flatMap(viewer, writingAccountOf);
+
+/** The viewer as a read that passes a write gate sees it: a suspension doesn't count. */
+export const asReader = (viewer: Viewer): Viewer =>
+  Option.map(viewer, (account) => ({ ...account, suspended: false }));
 
 /** {@link accountOf} over the request's viewer effect. */
 export const signedIn = <R>(

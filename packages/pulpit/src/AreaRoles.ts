@@ -53,7 +53,7 @@ import {
   type Page,
 } from "./Filter.ts";
 import { knownViewer, knownViewerOf } from "./internal/delegated-access.ts";
-import { nowDate, signedIn as signedInAs } from "./internal/plain-rows.ts";
+import { nowDate, signedIn as signedInAs, writing } from "./internal/plain-rows.ts";
 import { Forbidden, type Unauthorized, type Viewer, type ViewerAccount } from "./Viewer.ts";
 
 // ── Vocabulary ────────────────────────────────────────────────────────
@@ -246,7 +246,7 @@ export interface AreaRolesOps<Rung extends string, E, R> {
   /** Give up the viewer's own role in the area. Fails {@link AreaRoleNotFound} without one. */
   readonly resign: (
     area: Area,
-  ) => Effect.Effect<void, Unauthorized | AreaRoleNotFound | AreaRoleChanged | E, R>;
+  ) => Effect.Effect<void, Unauthorized | Forbidden | AreaRoleNotFound | AreaRoleChanged | E, R>;
   /** One page of the area's roles, oldest first, for an administrator or anyone with a role there; `Forbidden` to others. */
   readonly list: (
     area: Area,
@@ -325,6 +325,7 @@ export const defineAreaRoles = <Rung extends string, E, R>(
 ): AreaRolesOps<Rung, E, R> => {
   const { store, ladder, administers } = definition;
   const signedIn = signedInAs(knownViewerOf(definition.viewer));
+  const writer = writing(knownViewerOf(definition.viewer));
   const top = ladder.rungs.length - 1;
 
   const existing = (area: Area) =>
@@ -339,8 +340,11 @@ export const defineAreaRoles = <Rung extends string, E, R>(
    * for an administrator, who is told when there is no such area. An area
    * the viewer has no role in reads the same whether or not it exists.
    */
-  const standing = Effect.fnUntraced(function* (area: Area) {
-    const account = yield* signedIn;
+  const standing = Effect.fnUntraced(function* (
+    area: Area,
+    actor: typeof signedIn | typeof writer = writer,
+  ) {
+    const account = yield* actor;
     if (administers(account)) {
       yield* existing(area);
 
@@ -401,7 +405,7 @@ export const defineAreaRoles = <Rung extends string, E, R>(
   });
 
   const resign = Effect.fn("areaRoles.resign")(function* (area: Area) {
-    const account = yield* signedIn;
+    const account = yield* writer;
     const current = yield* Effect.fromOption(
       yield* store.roleOf(area, account.id),
       () => new AreaRoleNotFound({ ...named(area), accountId: account.id }),
@@ -410,7 +414,7 @@ export const defineAreaRoles = <Rung extends string, E, R>(
   });
 
   const list = Effect.fn("areaRoles.list")(function* (area: Area, request: AreaRolesPageRequest) {
-    if ((yield* standing(area)) < 0) {
+    if ((yield* standing(area, signedIn)) < 0) {
       return yield* new Forbidden({ message: "Only those with a role here may list the roles." });
     }
 

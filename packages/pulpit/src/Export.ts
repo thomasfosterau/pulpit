@@ -680,7 +680,7 @@ export const exportFamily = <Row extends LeafRow, Resource, E, R>(
           );
     const readHistory = (id: string) =>
       request.history
-        ? ops.authorize(id).pipe(
+        ? ops.authorize(id, { reading: true }).pipe(
             Effect.as(true),
             // A reader who may not write a node isn't shown its history.
             Effect.catchIf(isRefused, () => Effect.succeed(false)),

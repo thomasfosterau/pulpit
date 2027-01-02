@@ -1664,7 +1664,7 @@ export type _React = Assert<
     ReturnType<ReactionOps<StoreFailure, Transaction>["react"]>,
     Effect.Effect<
       { readonly replaced: Option.Option<string> },
-      Unauthorized | InvalidReactionKind | NodeNotFound | StoreFailure,
+      Unauthorized | Forbidden | InvalidReactionKind | NodeNotFound | StoreFailure,
       Transaction
     >
   >
@@ -1714,7 +1714,12 @@ export type _Follow = Assert<
     ReturnType<SocialOps<StoreFailure, Transaction>["follow"]>,
     Effect.Effect<
       FollowResult,
-      Unauthorized | SelfRelationship | AccountNotVisible | InteractionBlocked | StoreFailure,
+      | Unauthorized
+      | Forbidden
+      | SelfRelationship
+      | AccountNotVisible
+      | InteractionBlocked
+      | StoreFailure,
       Transaction
     >
   >

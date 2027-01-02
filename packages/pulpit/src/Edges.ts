@@ -111,6 +111,7 @@ import {
 } from "./Filter.ts";
 import { renameColumns } from "./internal/filter-columns.ts";
 import { knownViewer, knownViewerOf } from "./internal/delegated-access.ts";
+import { writingAccountOf } from "./internal/plain-rows.ts";
 import { canViewOwnedRow, declaresColumns, ownedFacts } from "./internal/owned-columns.ts";
 import { canViewReferenceRow, referenceListFilter } from "./internal/reference-columns.ts";
 import { ownedListFilter, readScopeFor, type LeafAccess } from "./Access.ts";
@@ -1015,8 +1016,17 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, E, R>(
       },
     });
 
+  /**
+   * The viewer a write acts for. A suspended account is refused here, so an
+   * application's own `writeGate` needn't ask (`SUSPEND-001`); an anonymous
+   * one is the gate's to refuse, after the ends are read.
+   */
+  const writingViewer = Effect.tap(knownViewerOf(definition.viewer), (viewer) =>
+    Option.isSome(viewer) ? writingAccountOf(viewer) : Effect.void,
+  );
+
   const create = Effect.fn(`${type}.create`)(function* (input: Create) {
-    const viewer = yield* knownViewerOf(definition.viewer);
+    const viewer = yield* writingViewer;
     const values = definition.values(input);
     // The interval is the input's own shape: checked first, it reads nothing.
     const interval = yield* intervalOf(values);
@@ -1069,7 +1079,7 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, E, R>(
   });
 
   const closeValidity = Effect.fn(`${type}.closeValidity`)(function* (id: string, at: Date) {
-    const viewer = yield* knownViewerOf(definition.viewer);
+    const viewer = yield* writingViewer;
     const row = yield* visibleEdge(viewer, id);
     if (Option.isNone(row)) return yield* new EdgeNotFound({ type, id });
     yield* writeGate({ viewer, policy, edge: row.value });
@@ -1093,7 +1103,7 @@ export const defineEdgeOps = <Create, Row extends EdgeRow, Resource, E, R>(
   });
 
   const remove = Effect.fn(`${type}.delete`)(function* (id: string) {
-    const viewer = yield* knownViewerOf(definition.viewer);
+    const viewer = yield* writingViewer;
     const row = yield* visibleEdge(viewer, id);
     if (Option.isNone(row)) return yield* new EdgeNotFound({ type, id });
     yield* writeGate({ viewer, policy, edge: row.value });

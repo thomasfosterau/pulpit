@@ -28,6 +28,14 @@ import { noMembers, type MemberSet } from "./Filter.ts";
 export interface ViewerAccount {
   readonly id: string;
   readonly role: string;
+  /**
+   * `true` refuses the account every write with `Forbidden`, whatever its role
+   * or what it owns; it still reads as before (`SUSPEND-001`). The application
+   * sets it on the viewer. Absent is `false`.
+   *
+   * @since 0.7.0
+   */
+  readonly suspended?: boolean;
 }
 
 /**

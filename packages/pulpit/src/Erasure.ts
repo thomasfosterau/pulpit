@@ -144,6 +144,7 @@ import {
 } from "./VersionChain.ts";
 import type { WorkingCopyStore } from "./WorkingCopy.ts";
 import { knownViewerOf } from "./internal/delegated-access.ts";
+import { writing } from "./internal/plain-rows.ts";
 
 // ── Vocabulary ────────────────────────────────────────────────────────
 
@@ -770,21 +771,14 @@ export const defineAccountErasure = <E, EB, R>(
   /** The rung, checked before anything is read. */
   const gate = (accountId: string) =>
     Effect.flatMap(
-      knownViewerOf(definition.viewer),
-      (viewer): Effect.Effect<void, Unauthorized | Forbidden | TombstoneErasure> =>
-        Option.match(viewer, {
-          onNone: () =>
-            Effect.fail(new Unauthorized({ message: "This operation needs a signed-in viewer." })),
-          onSome: (actor) => {
-            if (!definition.canErase(actor, accountId))
-              return Effect.fail(
-                new Forbidden({ message: "This viewer may not erase this account." }),
-              );
-            return accountId === tombstoneAccountId
-              ? Effect.fail(new TombstoneErasure({ accountId }))
-              : Effect.void;
-          },
-        }),
+      writing(knownViewerOf(definition.viewer)),
+      (actor): Effect.Effect<void, Forbidden | TombstoneErasure> => {
+        if (!definition.canErase(actor, accountId))
+          return Effect.fail(new Forbidden({ message: "This viewer may not erase this account." }));
+        return accountId === tombstoneAccountId
+          ? Effect.fail(new TombstoneErasure({ accountId }))
+          : Effect.void;
+      },
     );
 
   const erase = Effect.fn("account.erase")(function* (

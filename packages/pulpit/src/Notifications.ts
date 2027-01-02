@@ -67,7 +67,7 @@ import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { DocumentHash, DocumentStore } from "./Documents.ts";
-import { nowDate, signedIn } from "./internal/plain-rows.ts";
+import { nowDate, signedIn, writing } from "./internal/plain-rows.ts";
 import type { ProposalStore } from "./Proposals.ts";
 import type { ReportStore } from "./Moderation.ts";
 import { hasAny, type SocialStore } from "./Social.ts";
@@ -82,7 +82,7 @@ import {
 } from "./Filter.ts";
 import type { EdgeRow, EdgeStore } from "./Edges.ts";
 import type { BeforeWriteEvent, BeforeWriteHook } from "./Hooks.ts";
-import type { Unauthorized, Viewer } from "./Viewer.ts";
+import type { Forbidden, Unauthorized, Viewer } from "./Viewer.ts";
 import {
   applyLocalePatch,
   applyPatch,
@@ -1081,13 +1081,15 @@ export interface NotificationOps<Kind extends string, E, R> {
     readonly offset: number;
   }) => Effect.Effect<Page<InboxEntry<Kind>>, Unauthorized | E, R>;
   /** Mark the viewer's own entries read; how many changed. Another account's ids change nothing. */
-  readonly markRead: (ids: ReadonlyArray<string>) => Effect.Effect<number, Unauthorized | E, R>;
+  readonly markRead: (
+    ids: ReadonlyArray<string>,
+  ) => Effect.Effect<number, Unauthorized | Forbidden | E, R>;
   readonly unreadCount: Effect.Effect<number, Unauthorized | E, R>;
   /** The viewer's preferences (the declared defaults until set). */
   readonly preferences: Effect.Effect<NotificationPreferences, Unauthorized | E, R>;
   readonly setPreferences: (
     preferences: NotificationPreferences,
-  ) => Effect.Effect<void, Unauthorized | E, R>;
+  ) => Effect.Effect<void, Unauthorized | Forbidden | E, R>;
 }
 
 /**
@@ -1161,6 +1163,7 @@ export const defineNotifications = <Kind extends string, E, R>(
   });
 
   const me = signedIn(knownViewerOf(definition.viewer));
+  const writer = writing(knownViewerOf(definition.viewer));
 
   return {
     sweep,
@@ -1173,11 +1176,12 @@ export const defineNotifications = <Kind extends string, E, R>(
         }),
       ),
     markRead: (ids) =>
-      Effect.flatMap(me, (account) =>
+      Effect.flatMap(writer, (account) =>
         Effect.flatMap(nowDate, (at) => inbox.markRead(account.id, ids, at)),
       ),
     unreadCount: Effect.flatMap(me, (account) => inbox.unreadCount(account.id)),
     preferences: Effect.flatMap(me, (account) => preferencesOf(account.id)),
-    setPreferences: (prefs) => Effect.flatMap(me, (account) => preferences.set(account.id, prefs)),
+    setPreferences: (prefs) =>
+      Effect.flatMap(writer, (account) => preferences.set(account.id, prefs)),
   };
 };

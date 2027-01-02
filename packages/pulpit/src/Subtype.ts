@@ -172,7 +172,7 @@ import {
   PUBLICATION_COLUMNS,
 } from "./internal/locale-level.ts";
 import { canViewOwnedRow, declaresColumns, ownedFacts } from "./internal/owned-columns.ts";
-import { nowDate } from "./internal/plain-rows.ts";
+import { asReader, nowDate } from "./internal/plain-rows.ts";
 import { listScope, ownHeadsOf, readableFilter, readsEveryHead } from "./internal/read-scope.ts";
 import { canViewReferenceRow } from "./internal/reference-columns.ts";
 import { runBefore, runBeforeLocales } from "./internal/run-hooks.ts";
@@ -1044,9 +1044,14 @@ export interface SubtypeOps<Resource, E, R> {
   /**
    * The leaf's write gate on `id`, as `update` runs it: the acting account,
    * or the gate's failure. For a surface outside the chain (a working copy)
-   * that must gate like a write.
+   * that must gate like a write. `reading` is for a surface that only reads
+   * behind that gate, as the version history does: a suspended account
+   * passes it where a write refuses it (`SUSPEND-001`).
    */
-  readonly authorize: (id: string) => Effect.Effect<ViewerAccount, Gate | NodeNotFound | E, R>;
+  readonly authorize: (
+    id: string,
+    options?: { readonly reading?: boolean },
+  ) => Effect.Effect<ViewerAccount, Gate | NodeNotFound | E, R>;
   /**
    * Create the node at version 0, stamping the viewer as owner on an owned
    * leaf. Fails `Unauthorized` when anonymous, `Forbidden` below the
@@ -1577,11 +1582,12 @@ const boundGates = <Row extends LeafRow, Resource, E, R>(
   /**
    * A history read (`READ-009`): the viewer's {@link writer} gate on `id`,
    * then `read`. `getVersion` and `compare` both run through it, so their
-   * gate is one code path and `read` never runs for a caller it refuses.
+   * gate is one code path and `read` never runs for a caller it refuses. A
+   * suspended account still reads history (`SUSPEND-001`).
    */
   const historyRead = <A, E2>(id: string, read: Effect.Effect<A, E2, R>) =>
     Effect.andThen(
-      Effect.flatMap(knownViewerOf(definition.viewer), (viewer) => writer(viewer, id)),
+      Effect.flatMap(knownViewerOf(definition.viewer), (viewer) => writer(asReader(viewer), id)),
       read,
     );
 
@@ -2093,8 +2099,13 @@ export const defineSubtype = <Row extends LeafRow, Resource, E, R>(
     });
   });
 
-  const authorize = Effect.fn(`${type}.authorize`)(function* (id: string) {
-    return yield* writer(yield* knownViewerOf(definition.viewer), id);
+  const authorize = Effect.fn(`${type}.authorize`)(function* (
+    id: string,
+    options: { readonly reading?: boolean } = {},
+  ) {
+    const viewer = yield* knownViewerOf(definition.viewer);
+
+    return yield* writer(options.reading === true ? asReader(viewer) : viewer, id);
   });
 
   const publicationOps = Option.map(publication, (declared) =>

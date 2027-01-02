@@ -80,7 +80,7 @@ import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import type { BoundBudget } from "./Budgets.ts";
 import { always, eq, never, or, type ListFilter, type Page } from "./Filter.ts";
-import { nowDate, plainRowQuery, signedIn as signedInAs } from "./internal/plain-rows.ts";
+import { nowDate, asReader, plainRowQuery, writing } from "./internal/plain-rows.ts";
 import { requireWriter } from "./Access.ts";
 import type { WriteRejected } from "./Hooks.ts";
 import type { SubtypeOps } from "./Subtype.ts";
@@ -851,14 +851,14 @@ export const defineProposals = <Resource, E, R>(
       }),
     );
 
-  const signedIn = signedInAs(knownViewerOf(definition.viewer));
+  const writer = writing(knownViewerOf(definition.viewer));
 
   /** The target's write gate: before any proposal state is disclosed to the caller. */
-  const writerOf = (targetId: string) =>
+  const writerOf = (targetId: string, reading = false) =>
     Effect.flatMap(knownViewerOf(definition.viewer), (viewer) =>
       requireWriter(
         target.access,
-        viewer,
+        reading ? asReader(viewer) : viewer,
         policy,
         { type, id: targetId },
         definition.ownerOf(targetId),
@@ -918,7 +918,7 @@ export const defineProposals = <Resource, E, R>(
     readonly locales?: Schema.Json;
     readonly rationale: Option.Option<string>;
   }) {
-    const account = yield* signedIn;
+    const account = yield* writer;
     if (!definition.canPropose(account)) {
       return yield* new Forbidden({ message: "The viewer may not propose edits to this node." });
     }
@@ -1006,7 +1006,7 @@ export const defineProposals = <Resource, E, R>(
       return yield* new ProposalNotFound({ id });
     }
     const { row } = listing.value;
-    yield* writerOf(row.targetId);
+    yield* writerOf(row.targetId, true);
     if (row.status !== "pending") return yield* new ProposalClosed({ id, status: row.status });
     const head = yield* headOf(row.targetId);
     const { conflict } = yield* classify(row, head.version);
@@ -1062,7 +1062,7 @@ export const defineProposals = <Resource, E, R>(
   });
 
   const withdraw = Effect.fn(`${type}.proposals.withdraw`)(function* (id: string) {
-    const account = yield* signedIn;
+    const account = yield* writer;
     const row = yield* proposals.lock(id);
     if (Option.isNone(row) || row.value.targetType !== type) {
       return yield* new ProposalNotFound({ id });

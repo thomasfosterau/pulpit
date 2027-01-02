@@ -142,8 +142,8 @@ export const defineWorkingCopy = <Resource, E, R>(definition: {
 }): WorkingCopyOps<E, R> => {
   const { leaf, chain, store } = definition;
   const type = leaf.type;
-  const keyFor = (id: string) =>
-    Effect.map(leaf.authorize(id), (account) => ({ id, userId: account.id }));
+  const keyFor = (id: string, reading = false) =>
+    Effect.map(leaf.authorize(id, { reading }), (account) => ({ id, userId: account.id }));
 
   const save = Effect.fn(`${type}.workingCopy.save`)(function* (id: string, patch: ChainPatch) {
     const key = yield* keyFor(id);
@@ -173,7 +173,7 @@ export const defineWorkingCopy = <Resource, E, R>(definition: {
   });
 
   const get = Effect.fn(`${type}.workingCopy.get`)(function* (id: string) {
-    return yield* store.get(yield* keyFor(id));
+    return yield* store.get(yield* keyFor(id, true));
   });
 
   const discard = Effect.fn(`${type}.workingCopy.discard`)(function* (id: string) {

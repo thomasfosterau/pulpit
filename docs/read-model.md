@@ -6,6 +6,26 @@ How a leaf is read and written: who the viewer is (`./Viewer`) and what a leaf l
 
 Who a request acts for: `Viewer`, the four role axes (`AccessPolicy`), whom an account follows and which groups it is in (`FollowerSeam`), and the two errors a gate fails with, `Unauthorized` and `Forbidden`. `viewerFromGuards` and `accessPolicyFromGuards` read the first two from effect-auth's guard kit. See [Seams → The viewer](seams.md#the-viewer-the-role-axes-and-the-follower-seam).
 
+### Suspending an account
+
+Set `suspended: true` on the viewer's account and every write it makes fails `Forbidden`, whatever its role and whatever it owns (`SUSPEND-001`). It still reads what it read before, its own drafts and version history included.
+
+```ts
+const viewer = Effect.map(
+  CurrentUser,
+  Option.map(({ id, role, suspendedAt }) => ({
+    id,
+    role,
+    suspended: Option.isSome(suspendedAt),
+  })),
+);
+```
+
+- **The application decides who is suspended** and keeps the record. The kernel reads only the flag on the viewer, so the flag must be current on each request: don't copy it into a long-lived session token.
+- **It isn't a ban.** A ban in effect-auth ends the account's sessions, so it can't read as itself either.
+- **What it already wrote stays.** Moderate that content on its own. Share links it made stay open while `./ShareLinks`' `account` still finds it.
+- **It can't erase itself.** Run an erasure it asks for as an account `canErase` admits.
+
 ## `./Access`
 
 A leaf declares its `LeafAccess`, one of two kinds:
