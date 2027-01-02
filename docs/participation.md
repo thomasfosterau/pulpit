@@ -174,6 +174,41 @@ social.silencedFilter("ownerId"); // drop the authors the viewer muted or blocke
 - **The follower seam (`PUB-009`).** `socialFollowers(store)` is `./Viewer`'s `FollowerSeam` over approved `follow` rows alone. A pending request neither answers `isFollower` nor appears in `following`, so it reads no `followers` row. Access starts only when an open account's immediate follow or a locked account's approved follow lands, and stops when that follow ends.
 - **Account erasure** deletes every relationship, pending requests included, from or to a member through the store's `eraseAccount`.
 
+### A home timeline
+
+The posts of the accounts a reader follows, newest first, without the ones they muted or blocked. It is one leaf's `list`:
+
+```ts
+const followers = socialFollowers(socialStore);
+const newestFirst = [{ column: "createdAt", direction: "desc" }] as const;
+
+const timeline = Effect.fn("timeline")(function* (me: string, limit: number, after: ListFilter) {
+  const where = and(
+    or(isIn("ownerId", followers.following(me)), eq("ownerId", me)), // and the reader's own
+    yield* social.silencedFilter("ownerId"),
+    after, // `always` on the first page
+  );
+
+  return yield* posts.list({
+    where,
+    orderBy: newestFirst,
+    limit,
+    offset: 0,
+    total: false, // answers `more`, without counting the whole timeline
+    includeDeleted: false,
+  });
+});
+
+/** The rows after the last one of a page. */
+const afterRow = ({ at, id }: { readonly at: Date; readonly id: string }) =>
+  or(lt("createdAt", at), and(gte("createdAt", at), lte("createdAt", at), gt("id", id)));
+```
+
+- **The leaf's own read gate still applies**, so a followed account's `private` rows and drafts stay hidden, and its `followers` rows show. A pending follow shows nothing.
+- **Page by the last row, not by `offset`**: new posts arrive at the top, and an offset would show the ones it pushed down twice. Keep the `id` in the cursor, since two posts can share a moment.
+- **Several kinds in one timeline:** ask each leaf for `limit` rows with the same `where`, then sort them together by `createdAt` descending and `id` ascending, and keep the first `limit`. There is a next page if the merge dropped a row or any leaf answered `more`, and its cursor is the last row kept. Each page costs one query per leaf. Give every leaf a `createdAt` column with the same meaning.
+- **On PostgreSQL**, pass the social store's `relations` to each leaf store (`makeLeafStores`' `relations`). A store that doesn't know the relation lists nothing.
+
 **Entry points:** `defineSocial`, `SocialDefinition`, `SocialOps`, `AccountVisibility`, `FollowResult`. Each export's contract, error channel and invariant IDs are in its TSDoc (`vp run -r docgen`).
 
 ## `./Audience`
